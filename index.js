@@ -1999,7 +1999,7 @@ const isDirty = () => {
     if (t.kind === 'preset') return !!pz.tgt?.dirty;
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -2018,6 +2018,7 @@ function ensureShell() {
         <option value="regex">正则</option>
         <option value="css">美化</option>
         <option value="fav">收藏</option>
+        <option value="gen">生成记录</option>
         <option value="bin">回收站</option>
         <option value="set">设置</option>
       </select>
@@ -2144,6 +2145,7 @@ function ensureShell() {
     </div>
     <div class="rs_bin"></div>
     <div class="rs_fav"></div>
+    <div class="rs_gen"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
       <div class="rs_bar rs_pz_head">
@@ -2219,8 +2221,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav') {
+        .toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -2228,6 +2230,9 @@ function showTarget(t) {
         else if (t.kind === 'fav') {
             fav.open = null;
             favRender();
+        } else if (t.kind === 'gen') {
+            gen.open = null;
+            genRender();
         } else binRender();
         return;
     }
@@ -4945,17 +4950,31 @@ const BZ_GLOBAL = /^(?::root|html|body|\*)$/;
 const BZ_TEXT_TAGS = /^(?:q|em|strong|i|b|u|s|del|p|blockquote|code|pre|hr|h[1-6]|a|span|small|mark|ul|ol|li|table|td|th|tr|img|font|summary|details)$/i;
 const BZ_PARTS = [
     [/#send_form|#send_textarea|#form_sheld|#leftSendForm|#rightSendForm|#send_but|#options_button|#extensionsMenuButton|#nonQRFormItems/, '输入框'],
+    [/#qr--|\.qr--|#quickReply/, '快捷回复'],
+    [/#options(?![\w-])|#extensionsMenu(?![\w-])|\.options-content|\.list-group/, '菜单'],
     [/\.avatar|\.mesAvatarWrapper/, '头像'],
     [/\.ch_name|\.name_text|\.timestamp|\.mesIDDisplay|\.tokenCounterDisplay|\.mes_timer/, '名字栏'],
     [/\.mes_buttons|\.extraMesButtons|\.mes_button|\.mes_edit|\.swipe_left|\.swipe_right|\.swipes-counter|\.swipe_right_block/, '楼层按钮'],
     [/\.mes_reasoning/, '思维链'],
     [/\.mes_text|\.mes_block/, '正文'],
-    [/\.mes(?![\w-])|#chat(?![\w-])|\.last_mes|is_user|is_system/, '楼层'],
+    [/#expression|\.expression|#visual-novel|#zoomed_avatar/, '立绘'],
+    [/\.mes(?![\w-])|\.last_mes|is_user|is_system/, '楼层'],
+    [/#sheld|#chat(?![\w-])/, '聊天区'],
+    [/welcomePanel|welcomeRecent|\.welcome/, '欢迎页'],
+    [/#bg1|#bg_custom|#bg(?![\w])|#bg[-_]|\.bg_|BGSample|#Backgrounds/, '背景'],
+    [/completion_prompt|prompt-manager|#openai_settings|#ai_response_configuration|#respective-presets/, '预设面板'],
+    [/character_select|group_select|#rm_print_characters|bogus_folder|#rm_characters_block/, '角色列表'],
+    [/#world_info|world_entry|#WorldInfo|#wi_|\.wi-/, '世界书'],
+    [/#extensions_settings|extension_block|#extensionTopBar|#rm_extensions_block/, '扩展面板'],
     [/#top-bar|#top-settings-holder|\.drawer-toggle|\.drawer-icon/, '顶栏'],
     [/#left-nav-panel|#right-nav-panel|\.drawer-content|#rm_|#character_popup/, '侧栏'],
     [/\.popup|dialog|#dialogue_popup|#toast/, '弹窗'],
-    [/#bg1|#bg_custom|#bg(?![\w-])/, '背景'],
+    [/inline-drawer|standoutHeader|#user-settings-block|#UI-presets/, '设置面板'],
+    [/\.fa-|\.fa(?![\w-])/, '图标'],
     [/scrollbar/, '滚动条'],
+    [/::selection/, '全局'],
+    [/(?:^|[\s,>+~])(?:pre|code)(?![\w-])/, '代码块'],
+    [/(?:^|[\s,>+~])(?:select|option|input|textarea|button|label)(?![\w-])|\.menu_button|\.text_pole|checkbox/, '控件'],
 ];
 const bz = { tab: 'seg', blocks: [], base: '', orig: '', undo: [], redo: [], open: null, part: 0, q: '', rq: '', typing: false, tt: 0, raf: 0, half: false, live: false, merging: false, themeAdd: false, qt: 0, varLive: false };
 
@@ -5038,8 +5057,14 @@ function bzCatSel(sel) {
         const root = m[1].split(/[-_]/)[0];
         return root.length >= 2 ? root : m[1];
     }
-    const tags = s.split(/[\s,>+~]+/).map(x => x.replace(/[:[].*$/, '')).filter(Boolean);
+    const tags = s.split(/[\s,>+~]+/).map(x => x.replace(/[:[].*$/, '')).filter(t => t && t !== '*');
     return tags.length && tags.every(t => BZ_TEXT_TAGS.test(t)) ? '正文' : '其他';
+}
+
+function bzAutoTitle(name, it) {
+    if (name === '其他') return true;
+    if (!/^[A-Za-z][\w-]*$/.test(name) || it.t !== 'r') return false;
+    return new RegExp(`[.#]${name}`).test(it.head);
 }
 
 function bzCat(it) {
@@ -5070,16 +5095,33 @@ function bzSplit(src) {
         cur.e = it.e;
         pend = null;
     };
+    let cand = null;
+    const flush = () => {
+        open(cand.tt.name, { text: cand.it.text, off: false });
+        titled = true;
+        cand = null;
+    };
     for (const it of bzItems(css)) {
         const tt = bzTitle(it);
         if (tt) {
+            if (cand) flush();
             if (pend) {
                 if (!cur || cur.off) open('其他', null);
                 take(pend);
             }
+            if (!tt.off && (tt.name === '其他' || /^[A-Za-z][\w-]*$/.test(tt.name))) {
+                cand = { it, tt };
+                continue;
+            }
             open(tt.name, { text: it.text, off: tt.off });
             titled = true;
             continue;
+        }
+        if (cand && it.t === 'r') {
+            if (bzAutoTitle(cand.tt.name, it)) {
+                cand = null;
+                titled = false;
+            } else flush();
         }
         if (it.t === 'c' && it.text.startsWith('/*@off') && cur?.offTitle && cur.s < 0 && !cur.off) {
             cur.off = true;
@@ -5097,6 +5139,7 @@ function bzSplit(src) {
         }
         take(it);
     }
+    if (cand) flush();
     if (pend) {
         if (!cur || cur.off) open('其他', null);
         take(pend);
@@ -6636,6 +6679,168 @@ async function favAct(a) {
     }
 }
 
+const GEN_MAX = 20;
+const GEN_TYPES = { normal: '新回复', regenerate: '重新生成', swipe: '换一版', continue: '继续', impersonate: '代写', quiet: '后台生成' };
+const GEN_WI_POS = ['角色前', '角色后', '作者注释前', '作者注释后', '按深度插入', '示例前', '示例后', '出口'];
+const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文' };
+const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展' };
+const GEN_TC = [['instruction', '系统提示', '预设'], ['charDescription', '角色描述', '角色卡'], ['charPersonality', '角色性格', '角色卡'], ['scenarioText', '场景', '角色卡'], ['userPersona', '用户人设', '人设'], ['worldInfoString', '世界书', '世界书'], ['examplesString', '对话示例', '角色卡'], ['summarizeString', '总结', '扩展'], ['authorsNoteString', '作者注释', '扩展'], ['chatVectorsString', '向量记忆', '扩展'], ['dataBankVectorsString', '资料库', '扩展'], ['mesSendString', '聊天记录', '聊天']];
+const gen = { list: [], cur: null, open: null, tab: 'wi', exp: new Set() };
+
+function genText(c) {
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.map(x => typeof x === 'string' ? x : x?.text ?? (x?.type ? `[${x.type}]` : '')).join('\n');
+    return c == null ? '' : String(c);
+}
+
+function genStart(type, _opts, dryRun) {
+    if (dryRun) return;
+    gen.cur = { id: pzUid(), at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatLabel: favChatLabel(), wi: [], parts: null, mesid: null };
+}
+
+function genWi(list) {
+    if (!gen.cur || !Array.isArray(list)) return;
+    gen.cur.wi = list.map(e => ({
+        world: String(e?.world ?? ''),
+        uid: e?.uid,
+        name: String(e?.comment || ''),
+        keys: Array.isArray(e?.key) ? e.key.map(String).filter(Boolean) : [],
+        constant: !!e?.constant,
+        vec: !!e?.vectorized,
+        pos: Number(e?.position),
+        depth: e?.depth,
+        order: e?.order,
+        content: String(e?.content ?? ''),
+    }));
+}
+
+function genFlat(x, out) {
+    if (!x) return out;
+    if (Array.isArray(x.collection)) x.collection.forEach(y => genFlat(y, out));
+    else if (x.content !== undefined) out.push({ role: String(x.role || ''), text: genText(x.content), tokens: Number(x.tokens) || 0 });
+    return out;
+}
+
+async function genParts(msgs) {
+    let pm = null;
+    try { pm = (await import('/scripts/openai.js')).promptManager; } catch { }
+    const coll = pm?.messages?.collection;
+    if (!Array.isArray(coll) || !coll.length) return [{ id: '', name: '整个提示词', src: '其他', msgs: msgs.map(m => ({ role: String(m?.role || ''), text: genText(m?.content), tokens: 0 })) }];
+    const prompts = Array.isArray(pm.serviceSettings?.prompts) ? pm.serviceSettings.prompts : [];
+    const parts = [];
+    for (const x of coll) {
+        const id = String(x?.identifier ?? '');
+        const ms = genFlat(x, []).filter(m => m.text.trim());
+        if (!ms.length) continue;
+        const pr = prompts.find(y => y.identifier === id);
+        const name = GEN_NAMES[id] || pr?.name || id || '（没名字）';
+        parts.push({ id, name, src: GEN_SRC[id] || (pr ? '预设' : '其他'), msgs: ms });
+    }
+    return parts;
+}
+
+async function genData(data, dryRun) {
+    const cur = gen.cur;
+    if (dryRun || !cur || cur.parts) return;
+    const p = data?.prompt;
+    if (Array.isArray(p)) cur.parts = await genParts(p);
+    else if (typeof p === 'string') cur.parts = [{ id: '', name: '整个提示词', src: '其他', msgs: [{ role: '', text: p, tokens: 0 }] }];
+    else return;
+    gen.list.unshift(cur);
+    if (gen.list.length > GEN_MAX) gen.list.length = GEN_MAX;
+    genRefresh();
+}
+
+async function genEnd() {
+    const cur = gen.cur;
+    if (!cur) return;
+    gen.cur = null;
+    if (!gen.list.includes(cur) || cur.type === 'impersonate' || cur.type === 'quiet' || cur.chat !== favChatId()) return;
+    const chat = ctx().chat;
+    const i = chat.length - 1;
+    if (i < 0 || chat[i].is_user) return;
+    cur.mesid = i;
+    if (cur.parts.length === 1 && !cur.parts[0].id) {
+        try {
+            const set = (await import('/script.js')).itemizedPrompts?.find(x => Number(x.mesId) === i);
+            const extra = set ? GEN_TC.filter(([k]) => String(set[k] ?? '').trim()).map(([k, name, src]) => ({ id: k, name, src, msgs: [{ role: '', text: String(set[k]), tokens: 0 }] })) : [];
+            if (extra.length) cur.parts = [...extra, ...cur.parts];
+        } catch { }
+    }
+    genRefresh();
+}
+
+function genRefresh() {
+    if (state.target?.kind === 'gen' && $('#rs_overlay').length) genRender();
+}
+
+const genTime = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const genTok = ms => ms.reduce((a, m) => a + m.tokens, 0);
+const genLen = ms => ms.reduce((a, m) => a + m.text.length, 0);
+const genSize = ms => genTok(ms) ? `${genTok(ms)} token` : `${genLen(ms)} 字`;
+
+function genWiTag(e) {
+    const tags = [];
+    tags.push(e.constant ? '常驻' : e.vec ? '向量' : '关键词');
+    const pos = GEN_WI_POS[e.pos];
+    if (pos) tags.push(e.pos === 4 && e.depth != null ? `深度 ${e.depth}` : pos);
+    return tags.map(t => `<span class="rs_pz_cat_tag">${t}</span>`).join('');
+}
+
+function genRender() {
+    const $box = $('#rs_panel .rs_gen');
+    const r = gen.list.find(x => x.id === gen.open);
+    if (!r) {
+        gen.open = null;
+        const here = favChatId();
+        const row = x => {
+            const where = x.mesid != null ? `第 ${x.mesid} 楼` : GEN_TYPES[x.type] || x.type;
+            const all = x.parts.flatMap(p => p.msgs);
+            return `<div class="rs_pz_row rs_gen_row" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
+        };
+        $box.html(`<div class="rs_fav_note">记下打开酒馆以后最近 ${GEN_MAX} 次生成用到的世界书条目和提示词，刷新页面会清空</div><div class="rs_pz_list">${gen.list.map(row).join('') || '<div class="rs_empty">还没有记录。发一条消息或者重新生成一次，这里就会出现。</div>'}</div>`);
+        return;
+    }
+    const live = r.mesid != null && r.chat === favChatId() && r.mesid < ctx().chat.length;
+    const head = `<div class="rs_bar rs_fav_head"><span class="rs_icon rs_gen_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(r.mesid != null ? `第 ${r.mesid} 楼` : GEN_TYPES[r.type] || r.type)} · ${genTime(r.at)}</div>${live ? '<span class="rs_icon rs_gen_jump fa-solid fa-location-arrow" title="跳到聊天里这楼"></span>' : ''}<span class="rs_icon rs_gen_copy fa-solid fa-copy" title="复制整个提示词"></span></div>
+<div class="rs_bar"><div class="rs_rx_tabs rs_gen_tabs"><span data-t="wi" class="${gen.tab === 'wi' ? 'rs_on' : ''}">世界书 ${r.wi.length}</span><span data-t="pr" class="${gen.tab === 'pr' ? 'rs_on' : ''}">提示词 ${r.parts.length}</span></div></div>`;
+    let body = '';
+    const pre = (k, html) => gen.exp.has(k) ? `<div class="rs_gen_body">${html}</div>` : '';
+    if (gen.tab === 'wi') {
+        const books = new Map();
+        r.wi.forEach((e, i) => {
+            if (!books.has(e.world)) books.set(e.world, []);
+            books.get(e.world).push([e, i]);
+        });
+        body = [...books].map(([w, list]) => `<div class="rs_gen_grp">${escapeHtml(w || '（不知道是哪本）')} · ${list.length} 条</div>` + list.map(([e, i]) => {
+            const k = `${r.id}:w${i}`;
+            const keys = !e.constant && e.keys.length ? `<div class="rs_pz_pv">关键词：${escapeHtml(e.keys.join('、'))}</div>` : '';
+            return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || `条目 ${e.uid}`)}</span>${genWiTag(e)}</div>${keys}<div class="rs_pz_pv">${e.content.length} 字${e.order != null ? ` · 顺序 ${e.order}` : ''}</div>${pre(k, `<pre class="rs_fav_raw">${escapeHtml(e.content)}</pre>`)}</div></div>`;
+        }).join('')).join('') || '<div class="rs_empty">这次没有触发世界书条目</div>';
+    } else {
+        const all = r.parts.flatMap(p => p.msgs);
+        body = `<div class="rs_fav_note">按发出去的顺序排，一共 ${all.length} 条消息，${genSize(all)}</div>` + r.parts.map((p, i) => {
+            const k = `${r.id}:p${i}`;
+            const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
+            const inner = p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
+            return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span><span class="rs_pz_cat_tag">${p.src}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${pre(k, inner)}</div></div>`;
+        }).join('');
+    }
+    const top = $box.find('.rs_gen_scroll').scrollTop() || 0;
+    $box.html(`${head}<div class="rs_gen_scroll">${body}</div>`);
+    $box.find('.rs_gen_scroll').scrollTop(top);
+}
+
+async function genAct(a) {
+    const r = gen.list.find(x => x.id === gen.open);
+    if (!r) return;
+    if (a === 'copy') return copyText(r.parts.flatMap(p => p.msgs).map(m => m.role ? `[${m.role}]\n${m.text}` : m.text).join('\n\n'));
+    if (a === 'jump' && r.mesid != null) {
+        await closePanel(true);
+        return jumpTo(r.mesid);
+    }
+}
+
 const SHELF_TABS = { char: [['all', '全部'], ['tag', '标签'], ['fav', '收藏'], ['recent', '最近']], persona: [['all', '全部'], ['tag', '标题'], ['fav', '收藏']] };
 const SHELF_RECENT = 30;
 const SHELF_STACK = 3;
@@ -7467,7 +7672,9 @@ function shelfHoldMove(e) {
         return shelfMore(true);
     }
     return shelfEdit(id);
-}const LOADERS = {
+}
+
+const LOADERS = {
     msg: async () => {
         const id = lastAiIndex();
         if (id < 0) {
@@ -7490,6 +7697,7 @@ function shelfHoldMove(e) {
     css: async () => ({ kind: 'css', subtitle: '自定义 CSS', initial: '' }),
     set: async () => ({ kind: 'set', subtitle: '插件设置', initial: '' }),
     fav: async () => ({ kind: 'fav', subtitle: '收藏的楼层', initial: '' }),
+    gen: async () => ({ kind: 'gen', subtitle: '每次生成用了什么', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
 
@@ -7992,6 +8200,29 @@ function bindPanelEvents() {
             favRender();
         })
         .on('click', '#rs_panel .rs_fav_act', function () { favAct(this.dataset.a); })
+        .on('click', '#rs_panel .rs_gen_row', function () {
+            gen.open = this.dataset.id;
+            gen.exp.clear();
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_back', () => {
+            gen.open = null;
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_tabs span', function () {
+            gen.tab = this.dataset.t;
+            $('#rs_panel .rs_gen_scroll').scrollTop(0);
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_item', function (e) {
+            if ($(e.target).closest('.rs_gen_body').length) return;
+            const k = this.dataset.k;
+            if (gen.exp.has(k)) gen.exp.delete(k);
+            else gen.exp.add(k);
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_jump', () => genAct('jump'))
+        .on('click', '#rs_panel .rs_gen_copy', () => genAct('copy'))
         .on('input', '#rs_panel .rs_fav_q', function () {
             fav.q = this.value;
             clearTimeout(fav.qt);
@@ -8858,6 +9089,11 @@ jQuery(() => {
     });
 
     c.eventSource.on(ev.GENERATION_STARTED, onGenStarted);
+    c.eventSource.on(ev.GENERATION_STARTED, genStart);
+    if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
+    if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
+    c.eventSource.on(ev.GENERATION_ENDED, genEnd);
+    c.eventSource.on(ev.GENERATION_STOPPED, genEnd);
     c.eventSource.on(ev.GENERATION_STARTED, (_t, _o, dryRun) => scrGenStart(dryRun));
     c.eventSource.on(ev.CHARACTER_MESSAGE_RENDERED, onCharRendered);
     [ev.CHARACTER_MESSAGE_RENDERED, ev.USER_MESSAGE_RENDERED, ev.MESSAGE_SWIPED, ev.MESSAGE_UPDATED, ev.MESSAGE_EDITED]
