@@ -3427,7 +3427,8 @@ body > #rs_cp {
     padding: 6px 14px 16px;
 }
 
-#rs_panel .rs_api_form label {
+#rs_panel .rs_api_form label,
+#rs_panel .rs_api_form .rs_api_lbl {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -3452,4 +3453,10 @@ body > #rs_cp {
 #rs_panel .rs_api > .rs_bz_acts {
     padding: 10px 14px;
     border-top: 1px solid var(--rs-line);
+}
+
+#rs_panel .rs_api_json {
+    font-family: monospace;
+    font-size: 12px;
+    resize: vertical;
 }

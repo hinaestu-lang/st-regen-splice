@@ -6877,6 +6877,11 @@ const apiList = () => {
 const apiSources = () => [...($('#chat_completion_source')[0]?.options || [])].map(o => [o.value, o.textContent.trim()]);
 const apiSrcName = v => apiSources().find(x => x[0] === v)?.[1] || v || '（没选）';
 const apiModelSel = src => src === 'custom' ? '#model_custom_select' : src === 'makersuite' ? '#model_google_select' : `#model_${src}_select`;
+const apiVx = src => src === 'vertexai';
+const apiSecretKey = p => apiVx(p.src) ? (p.auth === 'express' ? 'api_key_vertexai' : 'vertexai_service_account_json') : `api_key_${p.src}`;
+const apiSa = p => {
+    try { return JSON.parse(p.key); } catch { return null; }
+};
 const apiNorm = u => String(u || '').trim().replace(/\/+$/, '');
 const apiHost = u => {
     try { return new URL(u).host; } catch { return String(u || ''); }
@@ -6888,17 +6893,20 @@ function apiCurrent() {
     return {
         on: $('#main_api').val() === 'openai',
         src,
+        auth: String($('#vertexai_auth_mode').val() || 'express'),
+        region: String($('#vertexai_region').val() || ''),
         url: String((custom ? $('#custom_api_url_text').val() : $('#openai_reverse_proxy').val()) || ''),
         model: String((custom ? $('#custom_model_id').val() || $('#model_custom_select').val() : $(apiModelSel(src)).val()) || ''),
     };
 }
 
 function apiIsCur(p, cur = apiCurrent()) {
-    return cur.on && cur.src === p.src && apiNorm(cur.url) === apiNorm(p.url) && (!p.model || cur.model === p.model);
+    if (!cur.on || cur.src !== p.src || (p.model && cur.model !== p.model)) return false;
+    return apiVx(p.src) ? cur.auth === (p.auth || 'full') : apiNorm(cur.url) === apiNorm(p.url);
 }
 
 async function apiSetSecret(p) {
-    const key = `api_key_${p.src}`;
+    const key = apiSecretKey(p);
     const r = await apiPost('/api/secrets/read', {});
     const state = r?.ok ? await r.json().catch(() => null) : null;
     const list = Array.isArray(state?.[key]) ? state[key] : null;
@@ -6952,12 +6960,16 @@ async function apiUse(p, quiet) {
             await wait(500);
         }
         const custom = p.src === 'custom';
-        if (custom) $('#custom_api_url_text').val(p.url).trigger('input');
+        const vx = apiVx(p.src);
+        if (vx) {
+            $('#vertexai_auth_mode').val(p.auth || 'full').trigger('change');
+            if (p.region) $('#vertexai_region').val(p.region).trigger('input');
+        } else if (custom) $('#custom_api_url_text').val(p.url).trigger('input');
         else {
             $('#openai_reverse_proxy').val(p.url).trigger('input');
             $('#openai_proxy_password').val(p.url ? p.key : '').trigger('input');
         }
-        if (p.key && (custom || !p.url) && !(await apiSetSecret(p))) {
+        if (p.key && (custom || vx || !p.url) && !(await apiSetSecret(p))) {
             toastr.error('密钥没写进酒馆，没切换成功');
             return false;
         }
@@ -6993,7 +7005,9 @@ function apiRender() {
             api.ed = null;
             return apiRender();
         }
-        const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '' };
+        const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '', auth: 'full', region: '' };
+        const vx = apiVx(d.src);
+        const sa = vx && d.auth !== 'express';
         const cur = apiCurrent();
         const models = d.src === cur.src ? [...($(apiModelSel(d.src))[0]?.options || [])].map(o => o.value).filter(Boolean) : [];
         $box.html(`
@@ -7001,10 +7015,11 @@ function apiRender() {
 <div class="rs_api_form">
   <label>名字<input type="text" class="text_pole rs_api_f" data-f="name" placeholder="比如 主力、备用、便宜的" value="${escapeHtml(d.name)}"></label>
   <label>类型<select class="text_pole rs_api_f" data-f="src">${apiSources().map(([v, t]) => `<option value="${escapeHtml(v)}"${v === d.src ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>
-  <label>${d.src === 'custom' ? '接口地址' : '反代地址（不用反代就空着）'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>
-  <label>密钥<span class="rs_api_keyrow"><input type="password" class="text_pole rs_api_f" data-f="key" autocapitalize="off" autocomplete="off" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>
+  ${vx ? `<label>认证方式<select class="text_pole rs_api_f" data-f="auth"><option value="full"${sa ? ' selected' : ''}>服务账号 JSON</option><option value="express"${sa ? '' : ' selected'}>Express（API 密钥）</option></select></label>
+  <label>区域（空着就不改，比如 us-central1、global）<input type="text" class="text_pole rs_api_f" data-f="region" autocapitalize="off" value="${escapeHtml(d.region || '')}"></label>` : `<label>${d.src === 'custom' ? '接口地址' : '反代地址（不用反代就空着）'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>`}
+  ${sa ? `<div class="rs_api_lbl"><span class="rs_api_keyrow"><span>服务账号 JSON</span><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></div>` : `<label>密钥<span class="rs_api_keyrow"><input type="password" class="text_pole rs_api_f" data-f="key" autocapitalize="off" autocomplete="off" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
   <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" list="rs_api_models" autocapitalize="off" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"><datalist id="rs_api_models">${models.map(m => `<option value="${escapeHtml(m)}">`).join('')}</datalist></label>
-  <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
+  <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、Vertex、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
 </div>
 <div class="rs_bz_acts">
   <span class="rs_pz_card_btn" data-a="save">保存</span>
@@ -7014,12 +7029,20 @@ function apiRender() {
         return;
     }
     const cur = apiCurrent();
-    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
+    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${apiVx(p.src) ? ` · ${p.auth === 'express' ? 'Express' : escapeHtml(apiSa(p)?.project_id || '服务账号')}` : ''}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
     const now = cur.on ? `现在：${apiSrcName(cur.src)}${cur.model ? ` · ${cur.model}` : ''}${cur.url ? ` · ${apiHost(cur.url)}` : ''}` : '现在用的不是聊天补全接口';
     $box.html(`
 <div class="rs_fav_note">${escapeHtml(now)}${api.busy ? ' · 正在切换…' : ''}</div>
 <div class="rs_pz_list">${list.map(row).join('') || '<div class="rs_empty">还没有存 API。点下面「新加」自己填，或者「存下现在的」把酒馆现在连着的存成一条。</div>'}</div>
 <div class="rs_bz_acts"><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
+}
+
+function apiFormData() {
+    const $f = $('#rs_panel .rs_api_form');
+    const val = f => String($f.find(`[data-f="${f}"]`).val() ?? '').trim();
+    const src = val('src');
+    const vx = apiVx(src);
+    return { name: val('name'), src, url: vx ? '' : val('url'), key: val('key'), model: val('model'), auth: vx ? val('auth') || 'full' : '', region: vx ? val('region') : '' };
 }
 
 async function apiAct(a) {
@@ -7032,26 +7055,29 @@ async function apiAct(a) {
     if (a === 'grab') {
         const cur = apiCurrent();
         if (!cur.on) return toastr.warning('酒馆现在用的不是聊天补全接口');
-        let key = cur.src !== 'custom' && cur.url ? String($('#openai_proxy_password').val() || '') : '';
+        const vx = apiVx(cur.src);
+        let key = !vx && cur.src !== 'custom' && cur.url ? String($('#openai_proxy_password').val() || '') : '';
         if (!key) {
-            const r = await apiPost('/api/secrets/find', { key: `api_key_${cur.src}` });
+            const r = await apiPost('/api/secrets/find', { key: apiSecretKey({ src: cur.src, auth: cur.auth }) });
             if (r?.ok) key = String((await r.json().catch(() => null))?.value || '');
         }
-        api.draft = { name: apiSrcName(cur.src), src: cur.src, url: cur.url, key, model: cur.model };
+        api.draft = { name: apiSrcName(cur.src), src: cur.src, url: vx ? '' : cur.url, key, model: cur.model, auth: cur.auth, region: cur.region };
         api.ed = 'new';
         apiRender();
         if (!key) toastr.info('酒馆不让读已经存的密钥，密钥要你自己填一下');
         return;
     }
-    const $f = $('#rs_panel .rs_api_form');
-    const val = f => String($f.find(`[data-f="${f}"]`).val() || '').trim();
     const p = list.find(x => x.id === api.ed);
     if (a === 'save' || a === 'saveuse') {
-        const d = { name: val('name'), src: val('src'), url: val('url'), key: val('key'), model: val('model') };
+        const d = apiFormData();
         if (d.src === 'custom' && !d.url) return toastr.warning('自定义接口要填地址');
+        if (apiVx(d.src) && d.auth === 'full' && d.key) {
+            const j = apiSa(d);
+            if (!j?.private_key || !j?.client_email) return toastr.warning('这不像服务账号 JSON，要把下载的 .json 文件内容整个贴进来');
+        }
         let x = p;
         if (x) {
-            if (x.key !== d.key || x.src !== d.src) d.keyDirty = true;
+            if (x.key !== d.key || x.src !== d.src || x.auth !== d.auth) d.keyDirty = true;
             Object.assign(x, d);
         } else {
             x = { id: pzUid(), ...d, keyDirty: true };
@@ -8567,11 +8593,18 @@ function bindPanelEvents() {
             el.type = el.type === 'password' ? 'text' : 'password';
             $(this).toggleClass('fa-eye fa-eye-slash');
         })
-        .on('change', '#rs_panel .rs_api_f[data-f="src"]', () => {
-            const $f = $('#rs_panel .rs_api_form');
-            const val = f => String($f.find(`[data-f="${f}"]`).val() || '');
-            api.draft = { name: val('name'), src: val('src'), url: val('url'), key: val('key'), model: val('model') };
+        .on('change', '#rs_panel .rs_api_f[data-f="src"], #rs_panel .rs_api_f[data-f="auth"]', function () {
+            const d = apiFormData();
+            if (this.dataset.f === 'auth' || apiVx(d.src) !== apiVx(api.draft?.src ?? apiList().find(x => x.id === api.ed)?.src)) d.key = '';
+            api.draft = d;
             apiRender();
+        })
+        .on('click', '#rs_panel .rs_api_filebtn', () => $('#rs_panel .rs_api_file').trigger('click'))
+        .on('change', '#rs_panel .rs_api_file', async function () {
+            const f = this.files?.[0];
+            this.value = '';
+            if (!f) return;
+            $('#rs_panel .rs_api_json').val((await f.text()).trim());
         })
         .on('input', '#rs_panel .rs_fav_q', function () {
             fav.q = this.value;
