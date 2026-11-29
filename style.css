@@ -3488,3 +3488,15 @@ body > #rs_cp {
 #chat .mes[is_user="true"] .rs_gen_btn {
     display: none;
 }
+
+#rs_panel .rs_api_pre {
+    gap: 10px;
+    padding: 0 14px 8px;
+    font-size: 13px;
+}
+
+#rs_panel .rs_api_pre select {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}

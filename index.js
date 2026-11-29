@@ -4027,17 +4027,29 @@ async function pzChangeTarget(name, type = pz.tgt?.type || 'p') {
         pzRender();
     }
 }
+async function presetSwitch(name) {
+    const pm = await pzPM();
+    if (!pm) return false;
+    if (pm.getSelectedPresetName() === name) return true;
+    const v = pm.findPreset?.(name);
+    if (v === undefined || v === null || !pm.selectPreset) {
+        toastr.warning(`切不到预设「${name}」`);
+        return false;
+    }
+    pm.selectPreset(v);
+    await wait(600);
+    if (pm.getSelectedPresetName() !== name) {
+        toastr.warning(`没切到预设「${name}」`);
+        return false;
+    }
+    return true;
+}
+
 async function pzUsePreset() {
     const t = pz.tgt;
     if (t?.type !== 'p') return;
     if (t.dirty) return toastr.warning('先保存或撤回改动再切换');
-    const pm = await pzPM();
-    if (!pm || pm.getSelectedPresetName() === t.name) return;
-    const v = pm.findPreset?.(t.name);
-    if (v === undefined || v === null || !pm.selectPreset) return toastr.warning('这个版本的酒馆切不了预设');
-    pm.selectPreset(v);
-    await wait(600);
-    if (pm.getSelectedPresetName() !== t.name) return toastr.warning('没切过去');
+    if (!(await presetSwitch(t.name))) return;
     if (pz.src?.v === 'cur') await pzSetSource('cur');
     await pzFillSelects();
     pzRender();
@@ -7057,6 +7069,7 @@ async function apiUse(p, quiet) {
     api.busy = true;
     apiRefresh();
     try {
+        if (p.preset) await presetSwitch(p.preset);
         if ($('#main_api').val() !== 'openai') {
             $('#main_api').val('openai').trigger('change');
             await wait(300);
@@ -7089,7 +7102,7 @@ async function apiUse(p, quiet) {
         ctx().saveSettingsDebounced();
         const ok = ctx().onlineStatus !== 'no_connection';
         if (ok) {
-            if (!quiet) toastr.success(`切到「${p.name || apiSrcName(p.src)}」了${p.model ? ` · ${p.model}` : ''}`);
+            if (!quiet) toastr.success(`切到「${p.name || apiSrcName(p.src)}」了${p.model ? ` · ${p.model}` : ''}${p.preset ? ` · 预设「${p.preset}」` : ''}`);
         } else toastr.warning(`已经切到「${p.name || apiSrcName(p.src)}」，但是没连上，看看地址和密钥对不对`);
         return ok;
     } finally {
@@ -7102,7 +7115,10 @@ function apiRefresh() {
     if (state.target?.kind === 'api' && $('#rs_overlay').length) apiRender();
 }
 
-function apiRender() {
+async function apiRender() {
+    const pm = await pzPM();
+    const presets = pm ? pzNames(pm) : [];
+    const curPreset = pm?.getSelectedPresetName() || '';
     const $box = $('#rs_panel .rs_api');
     const list = apiList();
     if (api.ed) {
@@ -7111,7 +7127,7 @@ function apiRender() {
             api.ed = null;
             return apiRender();
         }
-        const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '', auth: 'full', region: '' };
+        const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '', auth: 'full', region: '', preset: '' };
         const vx = apiVx(d.src);
         const sa = vx && d.auth !== 'express';
         const canFetch = !vx && (d.src === 'custom' || !!d.url);
@@ -7128,6 +7144,7 @@ function apiRender() {
   <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"></label>
   ${canFetch ? `<div class="rs_api_keyrow"><span class="rs_pz_card_btn rs_api_fetch">${got?.busy ? '正在连…' : '测试连接并拉取模型'}</span><span class="rs_api_msg">${escapeHtml(got?.msg || '')}</span></div>` : ''}
   ${models.length ? `<select class="text_pole rs_api_mlist"><option value="">从 ${models.length} 个模型里选…</option>${models.map(m => `<option value="${escapeHtml(m)}"${m === d.model ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
+  <label>同时切到预设<select class="text_pole rs_api_f" data-f="preset"><option value="">不切预设</option>${[...new Set([...presets, d.preset].filter(Boolean))].map(n => `<option value="${escapeHtml(n)}"${n === d.preset ? ' selected' : ''}>${escapeHtml(n)}${presets.includes(n) ? '' : '（找不到了）'}</option>`).join('')}</select></label>
   <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、Vertex、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
 </div>
 <div class="rs_bz_acts">
@@ -7138,10 +7155,11 @@ function apiRender() {
         return;
     }
     const cur = apiCurrent();
-    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${apiVx(p.src) ? ` · ${p.auth === 'express' ? 'Express' : escapeHtml(apiSa(p)?.project_id || '服务账号')}` : ''}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
+    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${apiVx(p.src) ? ` · ${p.auth === 'express' ? 'Express' : escapeHtml(apiSa(p)?.project_id || '服务账号')}` : ''}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.preset ? `<div class="rs_pz_pv">预设：${escapeHtml(p.preset)}</div>` : ''}${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
     const now = cur.on ? `现在：${apiSrcName(cur.src)}${cur.model ? ` · ${cur.model}` : ''}${cur.url ? ` · ${apiHost(cur.url)}` : ''}` : '现在用的不是聊天补全接口';
     $box.html(`
 <div class="rs_fav_note">${escapeHtml(now)}${api.busy ? ' · 正在切换…' : ''}</div>
+${presets.length ? `<div class="rs_bar rs_api_pre"><span>预设</span><select class="text_pole rs_api_psel">${presets.map(n => `<option value="${escapeHtml(n)}"${n === curPreset ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></div>` : ''}
 <div class="rs_pz_list">${list.map(row).join('') || '<div class="rs_empty">还没有存 API。点下面「新加」自己填，或者「存下现在的」把酒馆现在连着的存成一条。</div>'}</div>
 <div class="rs_bz_acts"><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
 }
@@ -7154,11 +7172,24 @@ async function apiFetchModels() {
     if (!url) return toastr.warning('先填地址');
     api.models = { busy: true, list: [], msg: '' };
     apiRender();
-    const r = await apiPost('/api/backends/chat-completions/status', { chat_completion_source: 'openai', reverse_proxy: url, proxy_password: d.key });
-    const j = r?.ok ? await r.json().catch(() => null) : null;
-    const raw = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
-    const list = [...new Set(raw.map(m => String(m?.id ?? m?.name ?? m ?? '')).filter(Boolean))].sort();
-    api.models = { list, msg: !r?.ok || !j || j.error ? '连不上，看看地址和密钥' : list.length ? `连上了，有 ${list.length} 个模型` : '连上了，但没拿到模型列表' };
+    const pick = j => {
+        const raw = Array.isArray(j?.data) ? j.data : Array.isArray(j?.data?.data) ? j.data.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
+        return [...new Set(raw.map(m => String(m?.id ?? m?.name ?? m ?? '').replace(/^models\//, '')).filter(Boolean))].sort();
+    };
+    const tries = [
+        { chat_completion_source: 'custom', custom_url: url, custom_include_headers: d.key ? `Authorization: ${JSON.stringify(`Bearer ${d.key}`)}` : '' },
+        { chat_completion_source: 'openai', reverse_proxy: url, proxy_password: d.key },
+    ];
+    let reached = false;
+    let list = [];
+    for (const body of tries) {
+        const r = await apiPost('/api/backends/chat-completions/status', body);
+        const j = r?.ok ? await r.json().catch(() => null) : null;
+        if (j && !j.error) reached = true;
+        list = pick(j);
+        if (list.length) break;
+    }
+    api.models = { list, msg: list.length ? `连上了，有 ${list.length} 个模型` : reached ? '连上了，但没拿到模型列表' : '连不上，看看地址和密钥' };
     apiRender();
 }
 
@@ -7167,7 +7198,7 @@ function apiFormData() {
     const val = f => String($f.find(`[data-f="${f}"]`).val() ?? '').trim();
     const src = val('src');
     const vx = apiVx(src);
-    return { name: val('name'), src, url: vx ? '' : val('url'), key: val('key'), model: val('model'), auth: vx ? val('auth') || 'full' : '', region: vx ? val('region') : '' };
+    return { name: val('name'), src, url: vx ? '' : val('url'), key: val('key'), model: val('model'), auth: vx ? val('auth') || 'full' : '', region: vx ? val('region') : '', preset: val('preset') };
 }
 
 async function apiAct(a) {
@@ -8725,6 +8756,12 @@ function bindPanelEvents() {
             $(this).toggleClass('fa-eye fa-eye-slash');
         })
         .on('click', '#rs_panel .rs_api_fetch', apiFetchModels)
+        .on('change', '#rs_panel .rs_api_psel', async function () {
+            const name = this.value;
+            if (api.busy) return apiRender();
+            if (await presetSwitch(name)) toastr.success(`现在用的是预设「${name}」`);
+            apiRender();
+        })
         .on('change', '#rs_panel .rs_api_mlist', function () {
             if (this.value) $('#rs_panel .rs_api_f[data-f="model"]').val(this.value);
         })
