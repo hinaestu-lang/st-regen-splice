@@ -3484,3 +3484,7 @@ body > #rs_cp {
     font-size: 13px;
     opacity: 0.6;
 }
+
+#chat .mes[is_user="true"] .rs_gen_btn {
+    display: none;
+}
