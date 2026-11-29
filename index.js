@@ -6866,7 +6866,7 @@ const RETRY_CHECK_MS = 300;
 const RETRY_MAX = 5;
 const RETRY_DELAY_MAX = 60;
 const RETRY_MINE_MS = 5000;
-const api = { ed: null, draft: null, busy: false };
+const api = { ed: null, draft: null, busy: false, models: null };
 const rty = { mine: 0, n: 0, swapped: 0, type: '', stopped: false, timer: 0 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const apiList = () => {
@@ -6912,19 +6912,19 @@ async function apiSetSecret(p) {
     const list = Array.isArray(state?.[key]) ? state[key] : null;
     let ok;
     if (list) {
-        const label = `${API_LABEL}·${p.id}`;
-        const mine = list.filter(x => x?.label === label);
-        if (mine.length && !p.keyDirty) ok = (await apiPost('/api/secrets/rotate', { key, id: mine[0].id }))?.ok;
+        const mine = list.filter(x => x && (x.id === p.secretId || x.label === `${API_LABEL}·${p.id}`));
+        if (mine.length && !p.keyDirty) ok = (await apiPost('/api/secrets/rotate', { key, id: (mine.find(x => x.id === p.secretId) || mine[0]).id }))?.ok;
         else {
             for (const x of mine) await apiPost('/api/secrets/delete', { key, id: x.id });
-            ok = (await apiPost('/api/secrets/write', { key, value: p.key, label }))?.ok;
+            const w = await apiPost('/api/secrets/write', { key, value: p.key, label: `${p.name || apiSrcName(p.src)}（${API_LABEL}）` });
+            ok = w?.ok;
+            const id = ok ? (await w.json().catch(() => null))?.id : null;
+            if (id) p.secretId = id;
         }
     } else ok = (await apiPost('/api/secrets/write', { key, value: p.key }))?.ok;
     if (!ok) return false;
-    if (p.keyDirty) {
-        p.keyDirty = false;
-        ctx().saveSettingsDebounced();
-    }
+    p.keyDirty = false;
+    ctx().saveSettingsDebounced();
     try { await (await import('/scripts/secrets.js')).readSecretState?.(); } catch { }
     return true;
 }
@@ -7008,8 +7008,9 @@ function apiRender() {
         const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '', auth: 'full', region: '' };
         const vx = apiVx(d.src);
         const sa = vx && d.auth !== 'express';
-        const cur = apiCurrent();
-        const models = d.src === cur.src ? [...($(apiModelSel(d.src))[0]?.options || [])].map(o => o.value).filter(Boolean) : [];
+        const canFetch = !vx && (d.src === 'custom' || !!d.url);
+        const got = api.models;
+        const models = canFetch ? got?.list || [] : [...($(apiModelSel(d.src))[0]?.options || [])].map(o => o.value).filter(Boolean);
         $box.html(`
 <div class="rs_bar rs_fav_head"><span class="rs_icon rs_api_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${p ? '改这个 API' : '新加 API'}</div></div>
 <div class="rs_api_form">
@@ -7017,8 +7018,10 @@ function apiRender() {
   <label>类型<select class="text_pole rs_api_f" data-f="src">${apiSources().map(([v, t]) => `<option value="${escapeHtml(v)}"${v === d.src ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>
   ${vx ? `<label>认证方式<select class="text_pole rs_api_f" data-f="auth"><option value="full"${sa ? ' selected' : ''}>服务账号 JSON</option><option value="express"${sa ? '' : ' selected'}>Express（API 密钥）</option></select></label>
   <label>区域（空着就不改，比如 us-central1、global）<input type="text" class="text_pole rs_api_f" data-f="region" autocapitalize="off" value="${escapeHtml(d.region || '')}"></label>` : `<label>${d.src === 'custom' ? '接口地址' : '反代地址（不用反代就空着）'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>`}
-  ${sa ? `<div class="rs_api_lbl"><span class="rs_api_keyrow"><span>服务账号 JSON</span><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></div>` : `<label>密钥<span class="rs_api_keyrow"><input type="password" class="text_pole rs_api_f" data-f="key" autocapitalize="off" autocomplete="off" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
-  <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" list="rs_api_models" autocapitalize="off" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"><datalist id="rs_api_models">${models.map(m => `<option value="${escapeHtml(m)}">`).join('')}</datalist></label>
+  ${sa ? `<div class="rs_api_lbl"><span class="rs_api_keyrow"><span>服务账号 JSON</span><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></div>` : `<label>密钥<span class="rs_api_keyrow"><input type="text" class="text_pole rs_api_f rs_api_secret" data-f="key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
+  <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"></label>
+  ${canFetch ? `<div class="rs_api_keyrow"><span class="rs_pz_card_btn rs_api_fetch">${got?.busy ? '正在连…' : '测试连接并拉取模型'}</span><span class="rs_api_msg">${escapeHtml(got?.msg || '')}</span></div>` : ''}
+  ${models.length ? `<select class="text_pole rs_api_mlist"><option value="">从 ${models.length} 个模型里选…</option>${models.map(m => `<option value="${escapeHtml(m)}"${m === d.model ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
   <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、Vertex、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
 </div>
 <div class="rs_bz_acts">
@@ -7037,6 +7040,22 @@ function apiRender() {
 <div class="rs_bz_acts"><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
 }
 
+async function apiFetchModels() {
+    if (api.models?.busy) return;
+    const d = apiFormData();
+    api.draft = d;
+    const url = apiNorm(d.url);
+    if (!url) return toastr.warning('先填地址');
+    api.models = { busy: true, list: [], msg: '' };
+    apiRender();
+    const r = await apiPost('/api/backends/chat-completions/status', { chat_completion_source: 'openai', reverse_proxy: url, proxy_password: d.key });
+    const j = r?.ok ? await r.json().catch(() => null) : null;
+    const raw = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
+    const list = [...new Set(raw.map(m => String(m?.id ?? m?.name ?? m ?? '')).filter(Boolean))].sort();
+    api.models = { list, msg: !r?.ok || !j || j.error ? '连不上，看看地址和密钥' : list.length ? `连上了，有 ${list.length} 个模型` : '连上了，但没拿到模型列表' };
+    apiRender();
+}
+
 function apiFormData() {
     const $f = $('#rs_panel .rs_api_form');
     const val = f => String($f.find(`[data-f="${f}"]`).val() ?? '').trim();
@@ -7049,6 +7068,7 @@ async function apiAct(a) {
     const list = apiList();
     if (a === 'new') {
         api.draft = null;
+        api.models = null;
         api.ed = 'new';
         return apiRender();
     }
@@ -7061,6 +7081,7 @@ async function apiAct(a) {
             const r = await apiPost('/api/secrets/find', { key: apiSecretKey({ src: cur.src, auth: cur.auth }) });
             if (r?.ok) key = String((await r.json().catch(() => null))?.value || '');
         }
+        api.models = null;
         api.draft = { name: apiSrcName(cur.src), src: cur.src, url: vx ? '' : cur.url, key, model: cur.model, auth: cur.auth, region: cur.region };
         api.ed = 'new';
         apiRender();
@@ -8578,6 +8599,7 @@ function bindPanelEvents() {
             if ($(e.target).closest('.rs_api_edit').length) {
                 api.ed = p.id;
                 api.draft = null;
+                api.models = null;
                 return apiRender();
             }
             if (!apiIsCur(p)) apiUse(p);
@@ -8589,14 +8611,18 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_api .rs_bz_acts .rs_pz_card_btn', function () { apiAct(this.dataset.a); })
         .on('click', '#rs_panel .rs_api_eye', function () {
-            const el = $(this).siblings('input')[0];
-            el.type = el.type === 'password' ? 'text' : 'password';
+            $(this).siblings('input').toggleClass('rs_show');
             $(this).toggleClass('fa-eye fa-eye-slash');
+        })
+        .on('click', '#rs_panel .rs_api_fetch', apiFetchModels)
+        .on('change', '#rs_panel .rs_api_mlist', function () {
+            if (this.value) $('#rs_panel .rs_api_f[data-f="model"]').val(this.value);
         })
         .on('change', '#rs_panel .rs_api_f[data-f="src"], #rs_panel .rs_api_f[data-f="auth"]', function () {
             const d = apiFormData();
             if (this.dataset.f === 'auth' || apiVx(d.src) !== apiVx(api.draft?.src ?? apiList().find(x => x.id === api.ed)?.src)) d.key = '';
             api.draft = d;
+            api.models = null;
             apiRender();
         })
         .on('click', '#rs_panel .rs_api_filebtn', () => $('#rs_panel .rs_api_file').trigger('click'))
