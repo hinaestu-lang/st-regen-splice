@@ -1208,7 +1208,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}`,
+            pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}<span class="rs_pick_br"></span><span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -1223,9 +1223,9 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>
+        pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}<span class="rs_pick_br"></span>
 <select class="rs_pick text_pole" data-pick="entry">${entryOpts}</select>
-${wiToggleHtml(!entry.disable)}${WI_DEL}`,
+${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}`,
         book,
         uid: entry.uid,
         save: async text => {
@@ -1247,6 +1247,52 @@ ${wiToggleHtml(!entry.disable)}${WI_DEL}`,
 const WI_FIND = '<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索世界书"></span>';
 
 const WI_DEL = '<span class="rs_icon rs_wi_delbook fa-solid fa-trash-can" title="删除这本世界书"></span>';
+const WI_REN = '<span class="rs_icon rs_wi_act fa-solid fa-pen" data-a="ren" title="改条目名字"></span>';
+const WI_ADD = '<span class="rs_icon rs_wi_act fa-solid fa-plus" data-a="add" title="新建条目"></span>';
+const WI_EDEL = '<span class="rs_icon rs_wi_act fa-solid fa-xmark" data-a="del" title="删除这个条目"></span>';
+
+async function wiEntryAct(a) {
+    const t = state.target;
+    if (t?.kind !== 'world') return;
+    const c = ctx();
+    if (a !== 'ren' && isDirty() && !(await askConfirm('这个条目还有没保存的改动，继续会丢掉，继续吗？'))) return;
+    const data = await c.loadWorldInfo(t.book);
+    if (!data?.entries) return toastr.error('读不到这本世界书');
+    const e = t.uid === undefined ? null : data.entries[t.uid];
+    if (a !== 'add' && !e) return toastr.error('这个条目已经不存在了');
+    const save = async () => {
+        await c.saveWorldInfo(t.book, data, true);
+        try { c.reloadWorldInfoEditor?.(t.book, false); } catch { }
+    };
+    if (a === 'ren') {
+        const name = await askInput('条目名字', e.comment || '');
+        if (name === null || name.trim() === String(e.comment || '')) return;
+        e.comment = name.trim();
+        await save();
+        $(`#rs_panel .rs_pick[data-pick="entry"] option[value="${t.uid}"]`).text(wiName(e) + (e.disable ? '（已禁用）' : ''));
+        return toastr.success('名字改好了');
+    }
+    if (a === 'add') {
+        const name = await askInput('新条目的名字', '');
+        if (name === null) return;
+        const made = await pzNewWorldEntry(data);
+        made.comment = name.trim();
+        made.displayIndex = Math.max(-1, ...pzWorldList(data).filter(w => w !== made).map(w => Number(w.displayIndex ?? w.uid) || 0)) + 1;
+        await save();
+        clearDraft();
+        showTarget(await worldTarget(t.book, made.uid));
+        return toastr.success('新条目建好了，写内容后点保存');
+    }
+    if (!(await askConfirm(`删除条目「${wiName(e)}」？会放进回收站，${BIN_DAYS} 天内能恢复。`))) return;
+    const list = pzWorldList(data);
+    const i = list.indexOf(e);
+    if (!(await binAdd({ type: 'wi', label: wiName(e), sub: `世界书「${t.book}」`, data: { name: t.book, item: structuredClone(e), after: list[i - 1]?.uid ?? null } }))) return toastr.error('没放进回收站，没删');
+    delete data.entries[t.uid];
+    await save();
+    clearDraft();
+    showTarget(await worldTarget(t.book, (list[i + 1] || list[i - 1])?.uid));
+    toastr.success('删了，回收站里能找回');
+}
 
 const wfind = { all: false, seq: 0, timer: 0 };
 
@@ -2121,6 +2167,7 @@ function ensureShell() {
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="tgt" title="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_tokbtn fa-solid fa-chart-simple" title="统计 token"></div>
           <div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案"></div>
+          <div class="rs_icon rs_pz_use fa-solid fa-circle-play" title="切换到这个预设"></div>
         </div>
         <div class="rs_pz_tokbar"></div>
         <div class="rs_pz_tokopts"><span class="rs_chip rs_pz_toksort">按 token 从多到少排</span></div>
@@ -3073,6 +3120,7 @@ async function pzFillSelects() {
     $('#rs_panel .rs_pz_tgt').html(tt === 'w'
         ? worldNames().map(n => opt(n, n)).join('')
         : names.map(n => opt(n, n + (n === cur ? '（当前）' : ''))).join('')).val(pz.tgt?.name || '');
+    $('#rs_panel .rs_pz_use').toggle(tt === 'p' && !!pz.tgt && pz.tgt.name !== cur);
 }
 
 async function pzSetKind(kind) {
@@ -3979,6 +4027,23 @@ async function pzChangeTarget(name, type = pz.tgt?.type || 'p') {
         pzRender();
     }
 }
+async function pzUsePreset() {
+    const t = pz.tgt;
+    if (t?.type !== 'p') return;
+    if (t.dirty) return toastr.warning('先保存或撤回改动再切换');
+    const pm = await pzPM();
+    if (!pm || pm.getSelectedPresetName() === t.name) return;
+    const v = pm.findPreset?.(t.name);
+    if (v === undefined || v === null || !pm.selectPreset) return toastr.warning('这个版本的酒馆切不了预设');
+    pm.selectPreset(v);
+    await wait(600);
+    if (pm.getSelectedPresetName() !== t.name) return toastr.warning('没切过去');
+    if (pz.src?.v === 'cur') await pzSetSource('cur');
+    await pzFillSelects();
+    pzRender();
+    toastr.success(`现在用的是「${t.name}」`);
+}
+
 function pzReset() {
     pz.tgt = null;
     if (!pz.src?.v.startsWith('f:')) pz.src = null;
@@ -8479,6 +8544,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_rx_ed_act', function () { rxEdAct(this.dataset.a); })
         .on('change', '#rs_panel .rs_pz_tgt', function () { pzChangeTarget(this.value); })
+        .on('click', '#rs_panel .rs_pz_use', pzUsePreset)
         .on('change', '#rs_panel .rs_pz_tkind', function () { pzChangeTarget('', this.value); })
         .on('click', '#rs_panel .rs_pz_undo', () => pzStep(true))
         .on('click', '#rs_panel .rs_pz_redo', () => pzStep(false))
@@ -8667,6 +8733,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_wi_toggle', toggleWorldEntry)
         .on('click', '#rs_panel .rs_wi_find', wfindToggle)
         .on('click', '#rs_panel .rs_wi_delbook', wiDeleteBook)
+        .on('click', '#rs_panel .rs_wi_act', function () { wiEntryAct(this.dataset.a); })
         .on('input', '#rs_panel .rs_wfind_q', () => {
             clearTimeout(wfind.timer);
             wfind.timer = setTimeout(wfindRender, 150);
