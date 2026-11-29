@@ -41,6 +41,11 @@ const DEFAULTS = {
     holdScroll: true,
     clicheWhole: true,
     pzDividers: '',
+    apiList: [],
+    retryOn: true,
+    retryTimes: 2,
+    retryDelay: 3,
+    retryNextApi: false,
     clicheWords: [
         '猎人', '猎物', '共犯', '极其', '居高临下', '语气', '这是一个', '那是一个',
         '投石', '/投入.{0,8}(石子|石头)/', '/石子.{0,8}(湖|水)面/',
@@ -286,7 +291,7 @@ const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
 const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
-const BIN_TYPES = { theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
+const BIN_TYPES = { api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
 async function binAll() {
     const cut = Date.now() - BIN_DAYS * 864e5;
@@ -1999,7 +2004,7 @@ const isDirty = () => {
     if (t.kind === 'preset') return !!pz.tgt?.dirty;
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -2019,6 +2024,7 @@ function ensureShell() {
         <option value="css">美化</option>
         <option value="fav">收藏</option>
         <option value="gen">生成记录</option>
+        <option value="api">API</option>
         <option value="bin">回收站</option>
         <option value="set">设置</option>
       </select>
@@ -2146,6 +2152,7 @@ function ensureShell() {
     <div class="rs_bin"></div>
     <div class="rs_fav"></div>
     <div class="rs_gen"></div>
+    <div class="rs_api"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
       <div class="rs_bar rs_pz_head">
@@ -2221,8 +2228,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen') {
+        .toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -2233,6 +2240,10 @@ function showTarget(t) {
         } else if (t.kind === 'gen') {
             gen.open = null;
             genRender();
+        } else if (t.kind === 'api') {
+            api.ed = null;
+            api.draft = null;
+            apiRender();
         } else binRender();
         return;
     }
@@ -6176,7 +6187,7 @@ async function thUse(name) {
         return toastr.error('没能备份现在的 CSS，为了安全没有换');
     }
     $('#themes').val(name).trigger('change');
-    await new Promise(r => setTimeout(r, 200));
+    await wait(200);
     bzLoad();
     bz.live = true;
     th.cur = name;
@@ -6344,6 +6355,13 @@ async function binRestore(x) {
     const d = x.data;
     const c = ctx();
     if (x.type === 'theme') return thRestore(d);
+    if (x.type === 'api') {
+        const list = apiList();
+        if (!list.some(y => y.id === d.id)) list.push({ ...d, keyDirty: true });
+        c.saveSettingsDebounced();
+        apiRefresh();
+        return true;
+    }
     if (x.type === 'css') {
         const cur = bzLiveCss();
         if (cur && !(await binAdd({ type: 'css', label: '自定义 CSS', sub: `${cur.length} 字`, data: { css: cur } }))) return false;
@@ -6839,6 +6857,310 @@ async function genAct(a) {
         await closePanel(true);
         return jumpTo(r.mesid);
     }
+}
+
+const API_LABEL = '重生成拼接';
+const API_WAIT_MS = 15000;
+const API_POLL_MS = 300;
+const RETRY_CHECK_MS = 300;
+const RETRY_MAX = 5;
+const RETRY_DELAY_MAX = 60;
+const RETRY_MINE_MS = 5000;
+const api = { ed: null, draft: null, busy: false };
+const rty = { mine: 0, n: 0, swapped: 0, type: '', stopped: false, timer: 0 };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const apiList = () => {
+    const s = settings();
+    if (!Array.isArray(s.apiList)) s.apiList = [];
+    return s.apiList;
+};
+const apiSources = () => [...($('#chat_completion_source')[0]?.options || [])].map(o => [o.value, o.textContent.trim()]);
+const apiSrcName = v => apiSources().find(x => x[0] === v)?.[1] || v || '（没选）';
+const apiModelSel = src => src === 'custom' ? '#model_custom_select' : src === 'makersuite' ? '#model_google_select' : `#model_${src}_select`;
+const apiNorm = u => String(u || '').trim().replace(/\/+$/, '');
+const apiHost = u => {
+    try { return new URL(u).host; } catch { return String(u || ''); }
+};
+
+function apiCurrent() {
+    const src = String($('#chat_completion_source').val() || '');
+    const custom = src === 'custom';
+    return {
+        on: $('#main_api').val() === 'openai',
+        src,
+        url: String((custom ? $('#custom_api_url_text').val() : $('#openai_reverse_proxy').val()) || ''),
+        model: String((custom ? $('#custom_model_id').val() || $('#model_custom_select').val() : $(apiModelSel(src)).val()) || ''),
+    };
+}
+
+function apiIsCur(p, cur = apiCurrent()) {
+    return cur.on && cur.src === p.src && apiNorm(cur.url) === apiNorm(p.url) && (!p.model || cur.model === p.model);
+}
+
+async function apiSetSecret(p) {
+    const key = `api_key_${p.src}`;
+    const r = await apiPost('/api/secrets/read', {});
+    const state = r?.ok ? await r.json().catch(() => null) : null;
+    const list = Array.isArray(state?.[key]) ? state[key] : null;
+    let ok;
+    if (list) {
+        const label = `${API_LABEL}·${p.id}`;
+        const mine = list.filter(x => x?.label === label);
+        if (mine.length && !p.keyDirty) ok = (await apiPost('/api/secrets/rotate', { key, id: mine[0].id }))?.ok;
+        else {
+            for (const x of mine) await apiPost('/api/secrets/delete', { key, id: x.id });
+            ok = (await apiPost('/api/secrets/write', { key, value: p.key, label }))?.ok;
+        }
+    } else ok = (await apiPost('/api/secrets/write', { key, value: p.key }))?.ok;
+    if (!ok) return false;
+    if (p.keyDirty) {
+        p.keyDirty = false;
+        ctx().saveSettingsDebounced();
+    }
+    try { await (await import('/scripts/secrets.js')).readSecretState?.(); } catch { }
+    return true;
+}
+
+function apiSetModel(p) {
+    if (!p.model) return;
+    if (p.src === 'custom') $('#custom_model_id').val(p.model).trigger('input');
+    const sel = $(apiModelSel(p.src));
+    if (!sel.length) return;
+    if (![...sel[0].options].some(o => o.value === p.model)) sel.append(new Option(p.model, p.model));
+    sel.val(p.model).trigger('change');
+}
+
+async function apiUse(p, quiet) {
+    if (api.busy) return false;
+    if (!$('#chat_completion_source').length) {
+        toastr.warning('这个酒馆版本找不到 API 设置');
+        return false;
+    }
+    if (!$('#chat_completion_source option').filter((_, o) => o.value === p.src).length) {
+        toastr.warning(`这个酒馆版本没有「${apiSrcName(p.src)}」这种 API`);
+        return false;
+    }
+    api.busy = true;
+    apiRefresh();
+    try {
+        if ($('#main_api').val() !== 'openai') {
+            $('#main_api').val('openai').trigger('change');
+            await wait(300);
+        }
+        if ($('#chat_completion_source').val() !== p.src) {
+            $('#chat_completion_source').val(p.src).trigger('change');
+            await wait(500);
+        }
+        const custom = p.src === 'custom';
+        if (custom) $('#custom_api_url_text').val(p.url).trigger('input');
+        else {
+            $('#openai_reverse_proxy').val(p.url).trigger('input');
+            $('#openai_proxy_password').val(p.url ? p.key : '').trigger('input');
+        }
+        if (p.key && (custom || !p.url) && !(await apiSetSecret(p))) {
+            toastr.error('密钥没写进酒馆，没切换成功');
+            return false;
+        }
+        apiSetModel(p);
+        ctx().saveSettingsDebounced();
+        $('#api_button_openai').trigger('click');
+        await wait(800);
+        const end = Date.now() + API_WAIT_MS;
+        while (ctx().onlineStatus === 'no_connection' && Date.now() < end) await wait(API_POLL_MS);
+        apiSetModel(p);
+        ctx().saveSettingsDebounced();
+        const ok = ctx().onlineStatus !== 'no_connection';
+        if (ok) {
+            if (!quiet) toastr.success(`切到「${p.name || apiSrcName(p.src)}」了${p.model ? ` · ${p.model}` : ''}`);
+        } else toastr.warning(`已经切到「${p.name || apiSrcName(p.src)}」，但是没连上，看看地址和密钥对不对`);
+        return ok;
+    } finally {
+        api.busy = false;
+        apiRefresh();
+    }
+}
+
+function apiRefresh() {
+    if (state.target?.kind === 'api' && $('#rs_overlay').length) apiRender();
+}
+
+function apiRender() {
+    const $box = $('#rs_panel .rs_api');
+    const list = apiList();
+    if (api.ed) {
+        const p = api.ed === 'new' ? null : list.find(x => x.id === api.ed);
+        if (api.ed !== 'new' && !p) {
+            api.ed = null;
+            return apiRender();
+        }
+        const d = api.draft || p || { name: '', src: 'custom', url: '', key: '', model: '' };
+        const cur = apiCurrent();
+        const models = d.src === cur.src ? [...($(apiModelSel(d.src))[0]?.options || [])].map(o => o.value).filter(Boolean) : [];
+        $box.html(`
+<div class="rs_bar rs_fav_head"><span class="rs_icon rs_api_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${p ? '改这个 API' : '新加 API'}</div></div>
+<div class="rs_api_form">
+  <label>名字<input type="text" class="text_pole rs_api_f" data-f="name" placeholder="比如 主力、备用、便宜的" value="${escapeHtml(d.name)}"></label>
+  <label>类型<select class="text_pole rs_api_f" data-f="src">${apiSources().map(([v, t]) => `<option value="${escapeHtml(v)}"${v === d.src ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>
+  <label>${d.src === 'custom' ? '接口地址' : '反代地址（不用反代就空着）'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>
+  <label>密钥<span class="rs_api_keyrow"><input type="password" class="text_pole rs_api_f" data-f="key" autocapitalize="off" autocomplete="off" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>
+  <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" list="rs_api_models" autocapitalize="off" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"><datalist id="rs_api_models">${models.map(m => `<option value="${escapeHtml(m)}">`).join('')}</datalist></label>
+  <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
+</div>
+<div class="rs_bz_acts">
+  <span class="rs_pz_card_btn" data-a="save">保存</span>
+  <span class="rs_pz_card_btn" data-a="saveuse">保存并切换</span>
+  ${p ? '<span class="rs_pz_card_btn" data-a="up">排到最前</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span>' : ''}
+</div>`);
+        return;
+    }
+    const cur = apiCurrent();
+    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
+    const now = cur.on ? `现在：${apiSrcName(cur.src)}${cur.model ? ` · ${cur.model}` : ''}${cur.url ? ` · ${apiHost(cur.url)}` : ''}` : '现在用的不是聊天补全接口';
+    $box.html(`
+<div class="rs_fav_note">${escapeHtml(now)}${api.busy ? ' · 正在切换…' : ''}</div>
+<div class="rs_pz_list">${list.map(row).join('') || '<div class="rs_empty">还没有存 API。点下面「新加」自己填，或者「存下现在的」把酒馆现在连着的存成一条。</div>'}</div>
+<div class="rs_bz_acts"><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
+}
+
+async function apiAct(a) {
+    const list = apiList();
+    if (a === 'new') {
+        api.draft = null;
+        api.ed = 'new';
+        return apiRender();
+    }
+    if (a === 'grab') {
+        const cur = apiCurrent();
+        if (!cur.on) return toastr.warning('酒馆现在用的不是聊天补全接口');
+        let key = cur.src !== 'custom' && cur.url ? String($('#openai_proxy_password').val() || '') : '';
+        if (!key) {
+            const r = await apiPost('/api/secrets/find', { key: `api_key_${cur.src}` });
+            if (r?.ok) key = String((await r.json().catch(() => null))?.value || '');
+        }
+        api.draft = { name: apiSrcName(cur.src), src: cur.src, url: cur.url, key, model: cur.model };
+        api.ed = 'new';
+        apiRender();
+        if (!key) toastr.info('酒馆不让读已经存的密钥，密钥要你自己填一下');
+        return;
+    }
+    const $f = $('#rs_panel .rs_api_form');
+    const val = f => String($f.find(`[data-f="${f}"]`).val() || '').trim();
+    const p = list.find(x => x.id === api.ed);
+    if (a === 'save' || a === 'saveuse') {
+        const d = { name: val('name'), src: val('src'), url: val('url'), key: val('key'), model: val('model') };
+        if (d.src === 'custom' && !d.url) return toastr.warning('自定义接口要填地址');
+        let x = p;
+        if (x) {
+            if (x.key !== d.key || x.src !== d.src) d.keyDirty = true;
+            Object.assign(x, d);
+        } else {
+            x = { id: pzUid(), ...d, keyDirty: true };
+            list.push(x);
+        }
+        ctx().saveSettingsDebounced();
+        api.ed = null;
+        api.draft = null;
+        apiRender();
+        if (a === 'saveuse') await apiUse(x);
+        return;
+    }
+    if (!p) return;
+    if (a === 'up') {
+        list.splice(list.indexOf(p), 1);
+        list.unshift(p);
+        ctx().saveSettingsDebounced();
+        api.ed = null;
+        return apiRender();
+    }
+    if (a === 'del') {
+        if (!(await binAdd({ type: 'api', label: p.name || apiSrcName(p.src), sub: apiSrcName(p.src), data: p }))) return toastr.error('没放进回收站，没删');
+        list.splice(list.indexOf(p), 1);
+        ctx().saveSettingsDebounced();
+        api.ed = null;
+        toastr.info('删了，回收站里能找回');
+        apiRender();
+    }
+}
+
+function rtyStart(type, _opts, dryRun) {
+    if (dryRun) return;
+    if (Date.now() - rty.mine > RETRY_MINE_MS) {
+        rty.n = 0;
+        rty.swapped = 0;
+        clearTimeout(rty.timer);
+    }
+    rty.mine = 0;
+    rty.stopped = false;
+    rty.type = String(type || 'normal');
+}
+
+function rtyStop() {
+    rty.stopped = true;
+    clearTimeout(rty.timer);
+}
+
+function rtyFailed() {
+    const chat = ctx().chat;
+    const last = chat[chat.length - 1];
+    if (!last) return false;
+    if (last.is_user) return true;
+    const t = String(last.mes ?? '').trim();
+    return !t || t === '...';
+}
+
+function rtyBusy() {
+    return $('#mes_stop').is(':visible');
+}
+
+function rtyGo(type) {
+    if (rty.stopped || rtyBusy() || !rtyFailed()) return;
+    rty.mine = Date.now();
+    const last = ctx().chat.at(-1);
+    if (type === 'swipe' && last && !last.is_user) ctx().generate('swipe');
+    else $('#option_regenerate').trigger('click');
+}
+
+function rtyCancel() {
+    rtyStop();
+    rty.n = 0;
+    rty.swapped = 0;
+    toastr.info('不重试了');
+}
+
+function rtyEnded() {
+    const s = settings();
+    const type = rty.type;
+    if (!s.retryOn || rty.stopped || !['normal', 'regenerate', 'swipe'].includes(type)) return;
+    setTimeout(() => {
+        if (rty.stopped || rtyBusy() || !rtyFailed()) {
+            rty.n = 0;
+            return;
+        }
+        const times = Math.min(RETRY_MAX, Math.max(1, Number(s.retryTimes) || 1));
+        const sec = Math.min(RETRY_DELAY_MAX, Math.max(1, Number(s.retryDelay) || 1));
+        if (rty.n < times) {
+            rty.n++;
+            toastr.info(`生成失败，${sec} 秒后第 ${rty.n} 次重试（点这条取消）`, '', { timeOut: sec * 1000, onclick: rtyCancel });
+            rty.timer = setTimeout(() => rtyGo(type), sec * 1000);
+            return;
+        }
+        const list = apiList();
+        const at = list.findIndex(p => apiIsCur(p));
+        if (s.retryNextApi && list.length > 1 && rty.swapped < list.length - 1) {
+            const next = list[(at + 1) % list.length];
+            rty.swapped++;
+            rty.n = 0;
+            toastr.info(`重试 ${times} 次都失败，换到「${next.name || apiSrcName(next.src)}」再试（点这条取消）`, '', { timeOut: sec * 1000, onclick: rtyCancel });
+            rty.timer = setTimeout(async () => {
+                if (rty.stopped) return;
+                if (await apiUse(next, true)) rtyGo(type);
+            }, sec * 1000);
+            return;
+        }
+        rty.n = 0;
+        rty.swapped = 0;
+        toastr.warning('自动重试都失败了');
+    }, RETRY_CHECK_MS);
 }
 
 const SHELF_TABS = { char: [['all', '全部'], ['tag', '标签'], ['fav', '收藏'], ['recent', '最近']], persona: [['all', '全部'], ['tag', '标题'], ['fav', '收藏']] };
@@ -7698,6 +8020,7 @@ const LOADERS = {
     set: async () => ({ kind: 'set', subtitle: '插件设置', initial: '' }),
     fav: async () => ({ kind: 'fav', subtitle: '收藏的楼层', initial: '' }),
     gen: async () => ({ kind: 'gen', subtitle: '每次生成用了什么', initial: '' }),
+    api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
 
@@ -8223,6 +8546,33 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_gen_jump', () => genAct('jump'))
         .on('click', '#rs_panel .rs_gen_copy', () => genAct('copy'))
+        .on('click', '#rs_panel .rs_api_row', function (e) {
+            const p = apiList().find(x => x.id === this.dataset.id);
+            if (!p) return;
+            if ($(e.target).closest('.rs_api_edit').length) {
+                api.ed = p.id;
+                api.draft = null;
+                return apiRender();
+            }
+            if (!apiIsCur(p)) apiUse(p);
+        })
+        .on('click', '#rs_panel .rs_api_back', () => {
+            api.ed = null;
+            api.draft = null;
+            apiRender();
+        })
+        .on('click', '#rs_panel .rs_api .rs_bz_acts .rs_pz_card_btn', function () { apiAct(this.dataset.a); })
+        .on('click', '#rs_panel .rs_api_eye', function () {
+            const el = $(this).siblings('input')[0];
+            el.type = el.type === 'password' ? 'text' : 'password';
+            $(this).toggleClass('fa-eye fa-eye-slash');
+        })
+        .on('change', '#rs_panel .rs_api_f[data-f="src"]', () => {
+            const $f = $('#rs_panel .rs_api_form');
+            const val = f => String($f.find(`[data-f="${f}"]`).val() || '');
+            api.draft = { name: val('name'), src: val('src'), url: val('url'), key: val('key'), model: val('model') };
+            apiRender();
+        })
         .on('input', '#rs_panel .rs_fav_q', function () {
             fav.q = this.value;
             clearTimeout(fav.qt);
@@ -8889,6 +9239,11 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_bchip_on"> 有分支的楼层显示分支切换</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
+      <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label"><input type="checkbox" id="rs_retry_on"> API 报错或者回空的时候自动重试</label>
+      <label>重试几次（1–${RETRY_MAX}）<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"></label>
+      <label>每次隔几秒（1–${RETRY_DELAY_MAX}）<input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"></label>
+      <label class="checkbox_label"><input type="checkbox" id="rs_retry_next"> 都失败了就换到下一个 API 再试（按「API」页里的顺序）</label>
       <div class="rs_set_h">编辑</div>
       <label class="checkbox_label"><input type="checkbox" id="rs_cliche_on"> 楼层编辑时标出八股词</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_cliche_whole"> 八股词整句标出</label>
@@ -9010,6 +9365,25 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
         jumpRender();
     });
+    $('#rs_retry_on').prop('checked', s.retryOn).on('change', function () {
+        settings().retryOn = this.checked;
+        ctx().saveSettingsDebounced();
+        if (!this.checked) rtyStop();
+    });
+    $('#rs_retry_next').prop('checked', s.retryNextApi).on('change', function () {
+        settings().retryNextApi = this.checked;
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_retry_n').val(s.retryTimes).on('change', function () {
+        settings().retryTimes = Math.min(RETRY_MAX, Math.max(1, Math.round(Number(this.value)) || 1));
+        this.value = settings().retryTimes;
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_retry_d').val(s.retryDelay).on('change', function () {
+        settings().retryDelay = Math.min(RETRY_DELAY_MAX, Math.max(1, Math.round(Number(this.value)) || 1));
+        this.value = settings().retryDelay;
+        ctx().saveSettingsDebounced();
+    });
     $('#rs_hold_on').prop('checked', s.holdScroll).on('change', function () {
         settings().holdScroll = this.checked;
         ctx().saveSettingsDebounced();
@@ -9090,6 +9464,9 @@ jQuery(() => {
 
     c.eventSource.on(ev.GENERATION_STARTED, onGenStarted);
     c.eventSource.on(ev.GENERATION_STARTED, genStart);
+    c.eventSource.on(ev.GENERATION_STARTED, rtyStart);
+    c.eventSource.on(ev.GENERATION_STOPPED, rtyStop);
+    c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
     c.eventSource.on(ev.GENERATION_ENDED, genEnd);

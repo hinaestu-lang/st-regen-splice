@@ -3387,3 +3387,69 @@ body > #rs_cp {
 #rs_panel .rs_gen_role:first-child {
     margin-top: 0;
 }
+
+#rs_panel.rs_mode_api > :not(.rs_top):not(.rs_api) {
+    display: none !important;
+}
+
+#rs_panel .rs_api {
+    display: none;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+#rs_panel.rs_mode_api .rs_api {
+    display: flex;
+}
+
+#rs_panel .rs_api_row {
+    cursor: pointer;
+}
+
+#rs_panel .rs_api_row.rs_on {
+    background: var(--rs-soft);
+}
+
+#rs_panel .rs_api_now {
+    color: var(--rs-accent);
+    border-color: var(--rs-accent);
+}
+
+#rs_panel .rs_api_form {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 6px 14px 16px;
+}
+
+#rs_panel .rs_api_form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+}
+
+#rs_panel .rs_api_form .text_pole {
+    margin: 0;
+}
+
+#rs_panel .rs_api_keyrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#rs_panel .rs_api_keyrow input {
+    flex: 1;
+    min-width: 0;
+}
+
+#rs_panel .rs_api > .rs_bz_acts {
+    padding: 10px 14px;
+    border-top: 1px solid var(--rs-line);
+}
