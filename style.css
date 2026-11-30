@@ -1088,10 +1088,6 @@
     font-size: 12px;
 }
 
-#rs_panel .rs_pz_legend span {
-    padding: 0 6px;
-    border-radius: 4px;
-}
 
 #rs_panel .rs_pz_dl {
     padding: 1px 10px;
@@ -1101,18 +1097,8 @@
     word-break: break-word;
 }
 
-#rs_panel .rs_pz_dl_del {
-    background: rgba(220, 70, 70, 0.16);
-}
 
-#rs_panel .rs_pz_dl_add {
-    background: rgba(226, 76, 91, .13);
-}
 
-#rs_panel .rs_pz_dl_skip {
-    opacity: 0.5;
-    font-style: italic;
-}
 
 #rs_panel .rs_pz_ed_foot {
     flex: none;
@@ -1691,24 +1677,9 @@
     border-radius: 18px;
 }
 
-#rs_panel .rs_pz_hunk {
-    margin: 4px 0;
-}
 
-#rs_panel .rs_pz_dl mark {
-    padding: 0 1px;
-    border-radius: 3px;
-    color: inherit;
-}
 
-#rs_panel .rs_pz_dl_del mark {
-    background: rgba(220, 70, 70, 0.45);
-    text-decoration: line-through;
-}
 
-#rs_panel .rs_pz_dl_add mark {
-    background: rgba(226, 76, 91, .42);
-}
 
 
 
@@ -3656,8 +3627,9 @@ body > #rs_cp {
 }
 
 #rs_panel .rs_pz_head > .rs_pz_tgt {
-    flex: 1 1 0;
-    max-width: none;
+    flex: 0 1 8em;
+    max-width: 40%;
+    padding-inline: 6px;
 }
 #rs_panel .rs_pz_head > :is(.rs_pz_kind, .rs_pz_src) {
     padding-inline: 6px;
