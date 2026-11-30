@@ -6,6 +6,6 @@
     "js": "native-entry.js",
     "css": "style.css",
     "author": "Masaka",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "homePage": ""
 }
