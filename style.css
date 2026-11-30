@@ -3694,3 +3694,15 @@ body > #rs_cp {
 #rs_panel .rs_pz_open > .rs_pz_card { padding-top: 4px; }
 #rs_panel .rs_pz_edit_head .rs_pz_here { padding-inline: 3px; }
 #rs_panel.rs_editor_zoom .rs_pz_edit_head > :not(.rs_editor_tools) { display: none; }
+
+#rs_panel .rs_pz_sentence:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 4px;
+    font-size: .85em;
+}
+#rs_panel .rs_pz_sentence_origin { overflow-wrap: anywhere; }
+#rs_panel .rs_pz_sentence > button { flex: none; white-space: nowrap; }
+#rs_panel .rs_pz_sentence_picker select { width: 100%; }
