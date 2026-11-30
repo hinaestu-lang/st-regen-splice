@@ -110,10 +110,6 @@
     pointer-events: none;
 }
 
-#rs_panel .rs_icon.rs_diff.rs_on {
-    opacity: 1;
-    color: var(--rs-accent);
-}
 
 #rs_panel .rs_save {
     margin: 0;
@@ -341,11 +337,6 @@
     background: color-mix(in srgb, var(--SmartThemeQuoteColor) 14%, transparent);
 }
 
-#rs_panel .rs_s.rs_gone {
-    text-decoration: line-through;
-    text-decoration-color: var(--rs-accent);
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 8%, transparent);
-}
 
 #rs_panel .rs_grip {
     flex: none;
@@ -415,11 +406,6 @@
 }
 
 
-#rs_panel .rs_body_back .rs_add {
-    color: transparent;
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, transparent);
-    border-radius: 3px;
-}
 
 #rs_panel .rs_body_back .rs_find {
     color: transparent;
@@ -1564,10 +1550,6 @@
     min-height: 26px;
 }
 
-#rs_panel .rs_pz_card_note {
-    font-size: 12px;
-    opacity: 0.55;
-}
 
 #rs_panel .rs_pz_card_btn {
     padding: 3px 10px;
@@ -1729,20 +1711,7 @@
     background: rgba(60, 170, 90, 0.5);
 }
 
-#rs_panel .rs_pz_hunk_act {
-    display: inline-block;
-    margin: 4px 10px 2px;
-    padding: 2px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--rs-accent);
-    color: var(--rs-accent);
-    font-size: 12px;
-    cursor: pointer;
-}
 
-#rs_panel .rs_pz_legend_tip {
-    opacity: 0.55;
-}
 
 #rs_panel .rs_pz_head .rs_pz_tgt,
 #rs_panel .rs_pz_head .rs_pz_src {
@@ -1751,7 +1720,6 @@
     max-width: 60%;
 }
 
-#rs_panel .rs_pz_head .rs_pz_undo,
 #rs_panel .rs_pz_act .rs_pz_insert {
     margin-left: auto;
 }
@@ -1912,15 +1880,6 @@
     color: var(--rs-accent);
 }
 
-#rs_panel .rs_pz_card_same {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 13px;
-    opacity: 0.6;
-    white-space: nowrap;
-    pointer-events: none;
-}
 
 #rs_panel .rs_pz_card .rs_pz_cmpbox {
     max-height: 40vh;
@@ -3588,22 +3547,6 @@ body > #rs_cp {
 #rs_panel .rs_pz_head > :is(.rs_pz_kind,.rs_pz_tkind) { max-width: 25%; min-width: 0; }
 #rs_panel .rs_pz_head > :is(.rs_pz_tgt,.rs_pz_src) { min-width: 40px; }
 #rs_panel .rs_pz_head > .rs_pz_save { flex: none; width: auto; padding-inline: 6px; }
-#rs_panel .rs_pz_tools { flex: none; font-size: 12px; }
-#rs_panel .rs_pz_tools summary { cursor: pointer; white-space: nowrap; }
-#rs_panel .rs_pz_tools_pop {
-    position: absolute;
-    right: 8px;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px;
-    max-width: calc(100% - 16px);
-    background: var(--rs-bg, var(--SmartThemeBlurTintColor));
-    border: 1px solid var(--rs-line);
-    border-radius: 10px;
-}
 #rs_panel .rs_quick_choices { flex-wrap: nowrap; overflow-x: auto; }
 #rs_panel .rs_quick_choices > select {
     width: auto;
@@ -3629,3 +3572,37 @@ body > #rs_cp {
 }
 #rs_panel .rs_gen_order_item header span { opacity: .65; font-size: 12px; }
 #rs_panel .rs_gen_order_item pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#rs_panel :is(.rs_editor_full,.rs_ref_fold,.rs_pz_preview,.rs_plain_action) {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    min-height: 32px;
+    padding: 3px 7px;
+}
+#rs_panel .rs_pz_save { color: var(--rs-accent); font-weight: 600; }
+#rs_panel .rs_pz_save.rs_off { opacity: .55; }
+#rs_panel .rs_pz_category_bar,
+#rs_panel .rs_pz_inline_actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+}
+#rs_panel .rs_pz_category_bar > .rs_pz_cats {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-bottom: none;
+}
+#rs_panel .rs_pz_inline_actions { margin-inline-start: auto; padding-inline-end: 6px; }
+#rs_panel .rs_pz .rs_pz_head > .rs_icon,
+#rs_panel .rs_pz_inline_actions > .rs_icon { min-width: 26px; min-height: 32px; }
+#rs_panel .rs_pz .rs_pz_head { flex-wrap: wrap; }
+#rs_panel .rs_pz .rs_pz_head > select { padding-inline: 5px; }
+#rs_panel .rs_pz_cmpbox[hidden] { display: none; }
+#rs_panel .rs_pz_cmpbox > summary { padding-inline: 8px; cursor: pointer; }
+#rs_panel .rs_pz_card_foot { justify-content: flex-end; }
+
+#rs_panel .rs_pz_cmp_choice { width: auto; margin: 4px 8px; }
