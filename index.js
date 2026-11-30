@@ -3333,13 +3333,14 @@ function pzCardHtml(e, side) {
         ? `<div class="rs_pz_origin">出处 · ${escapeHtml(e.origin.name)}${e.origin.entry ? ' / ' + escapeHtml(e.origin.entry) : ''}</div>`
         : '';
     return `<div class="rs_pz_card">
+  <div class="rs_pz_sentence" hidden><span class="rs_pz_sentence_origin"></span><button type="button" class="rs_pz_card_btn rs_plain_action" data-a="sentence-collect">收录句子</button></div>
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
   ${e.marker ? '' : `<div class="rs_pz_card_foot">
-    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="quote-copy">摘录选中</button>
-    ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_plain_action" data-a="quote-insert">插入摘录</button><button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
-  </div>`}
+    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="sentence-library">句子库</button>
+    ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
+  </div><div class="rs_pz_sentence_picker" hidden><select class="text_pole" aria-label="插入收录的句子"></select></div>`}
 </div>`;
 }
 
@@ -3544,7 +3545,11 @@ function pzCardInput(el) {
     const item = el.closest('.rs_pz_item');
     const side = pzSideOf(item);
     const f = el.dataset.f;
-    if (f === 'content') pzFit(el);
+    if (f === 'content') {
+        const menu = item.querySelector('.rs_pz_sentence');
+        if (menu) menu.hidden = true;
+        pzFit(el);
+    }
     const e = pzEntryOf(side, item.dataset.k);
     if (!e || (f === 'content' && e.marker)) return;
     pzSetField(side, e, f, el.value, true);
@@ -3582,33 +3587,152 @@ function pzQuoteHtml(e) {
     ).join('')}</details>`;
 }
 
-const pzQuoteSelections = new WeakMap();
+const PZ_QUOTE_MIME = 'application/x-regen-splice-quote';
+const pzSentenceSelections = new WeakMap();
 
-function pzQuoteAction(button, item, side, entry) {
-    const field = item.querySelector('.rs_pz_ct');
-    if (!field || field.readOnly) return;
-    const saved = pzQuoteSelections.get(button);
-    pzQuoteSelections.delete(button);
-    const [start, end] = saved?.field === field ? saved.range : [field.selectionStart, field.selectionEnd];
-    if (button.dataset.a === 'quote-copy') {
-        const text = field.value.slice(start, end);
-        if (!text.trim()) return toastr.info('先选中要摘录的句子');
-        const name = side === 'src' ? pz.src.ruleName || pz.src.fileName : pz.tgt.name;
-        pz.clip = { text, name, entry: entry.name };
-        return toastr.success('已摘录，去目标条目点「插入摘录」');
+function pzFieldEntry(field) {
+    const item = field.closest('.rs_pz_item');
+    const side = pzSideOf(item);
+    return { item, side, entry: pzEntryOf(side, item.dataset.k) };
+}
+
+function pzEntryOrigin(side, entry, start, end) {
+    const quote = entry.quotes?.find(q => q.start <= start && q.end >= end);
+    if (quote) return { name: quote.name, entry: quote.entry };
+    return { name: side === 'src' ? pz.src.ruleName || pz.src.fileName : pz.tgt.name, entry: entry.name };
+}
+
+function pzCopyQuote(field, event) {
+    const { side, entry } = pzFieldEntry(field);
+    const { selectionStart: start, selectionEnd: end } = field;
+    const text = field.value.slice(start, end);
+    if (!entry || !text.trim() || !event.clipboardData) return;
+    pz.clip = { text, ...pzEntryOrigin(side, entry, start, end) };
+    try {
+        event.clipboardData.setData('text/plain', text);
+        event.preventDefault();
+        event.clipboardData.setData(PZ_QUOTE_MIME, JSON.stringify(pz.clip));
+    } catch { /* Browser may limit clipboard types. */ }
+}
+
+function pzPasteQuote(field, event) {
+    const clipboard = event.clipboardData;
+    const text = lf(clipboard?.getData('text/plain'));
+    if (!text.trim() || field.readOnly) return;
+    let source;
+    try { source = JSON.parse(clipboard.getData(PZ_QUOTE_MIME)); } catch { }
+    if (lf(source?.text) !== text || typeof source?.name !== 'string' || typeof source?.entry !== 'string') {
+        source = pz.clip?.text === text ? pz.clip : null;
     }
-    if (side !== 'tgt' || !pz.clip) return toastr.info('先摘录一句');
-    const prompt = pzPrompt(entry.id);
-    if (!prompt) return;
-    const { text, name, entry: sourceEntry } = pz.clip;
+    if (!source) {
+        const here = pzFieldEntry(field);
+        const matches = new Map();
+        if (text.trim().length >= 8) {
+            for (const [side, entries] of [['src', pz.src?.entries], ['tgt', pz.tl]]) {
+                for (const entry of entries || []) {
+                    if (entry === here.entry || (side === here.side && entry.id && entry.id === here.entry?.id)) continue;
+                    const offset = lf(entry.content).indexOf(text);
+                    if (offset < 0) continue;
+                    const from = pzEntryOrigin(side, entry, offset, offset + text.length);
+                    matches.set(JSON.stringify([from.name, from.entry, entry.id || entry.key]), from);
+                }
+            }
+        }
+        if (matches.size !== 1) return;
+        source = { ...matches.values().next().value, inferred: true };
+    }
+    if (pzInsertQuote(field, text, source)) event.preventDefault();
+}
+
+function pzInsertQuote(field, text, source, selection = [field.selectionStart, field.selectionEnd]) {
+    const { item, side, entry } = pzFieldEntry(field);
+    if (!entry || field.readOnly) return false;
+    const prompt = side === 'tgt' ? pzPrompt(entry.id) : null;
+    if (side === 'tgt' && !prompt) return false;
+    const [start, end] = selection;
     const quotes = pzShiftQuotes(entry.quotes || [], start, end, text.length - (end - start));
     field.setRangeText(text, start, end, 'end');
     pzSetField(side, entry, 'content', field.value, false);
-    prompt.rsSpliceQuotes = entry.quotes = [...quotes, { start, end: start + text.length, name, entry: sourceEntry }]
+    entry.quotes = [...quotes, { start, end: start + text.length, name: source.name, entry: source.entry, inferred: !!source.inferred }]
         .sort((a, b) => a.start - b.start);
+    if (prompt) prompt.rsSpliceQuotes = entry.quotes;
+    const menu = item.querySelector('.rs_pz_sentence');
+    if (menu) menu.hidden = true;
     pzFit(field);
     pzRefreshCmp(item, side, entry);
-    toastr.success('已插入摘录和出处');
+    return true;
+}
+
+function pzSentenceAt(text, point) {
+    const lineStart = point ? text.lastIndexOf('\n', point - 1) + 1 : 0;
+    const nextLine = text.indexOf('\n', point);
+    const lineEnd = nextLine < 0 ? text.length : nextLine;
+    let start = lineStart;
+    for (const sentence of splitSentences(text.slice(lineStart, lineEnd))) {
+        const end = start + sentence.length;
+        if (point < end || end === lineEnd) {
+            return { start, end, text: sentence.trim() };
+        }
+        start = end;
+    }
+    return null;
+}
+
+function pzSentenceMenu(field) {
+    const { item, side, entry } = pzFieldEntry(field);
+    const menu = item.querySelector('.rs_pz_sentence');
+    if (!menu || !entry) return;
+    menu.hidden = true;
+    const point = field.selectionStart;
+    const text = field.value;
+    const sentence = pzSentenceAt(text, point);
+    if (!sentence?.text) return;
+    const quote = entry.quotes?.find(q => point >= q.start && point <= q.end)
+        || entry.quotes?.find(q => q.start < sentence.end && q.end > sentence.start);
+    const before = pzOriginalChange(entry, side)?.before;
+    const changed = typeof before === 'string' && lf(before) !== text
+        && (editedRanges(lf(before), text).some(([a, b]) => a < sentence.end && b > sentence.start)
+            || !lf(before).includes(sentence.text));
+    if (!quote && !changed) return;
+    const origin = quote || entry.origin;
+    pzSentenceSelections.set(menu, { ...sentence, origin, entry, side });
+    menu.querySelector('.rs_pz_sentence_origin').textContent = origin?.name
+        ? (origin.inferred ? '文字匹配 · ' : '来源 · ') + [origin.name, origin.entry].filter(Boolean).join(' / ')
+        : '来源 · 手动改写或未记录';
+    menu.hidden = false;
+}
+
+async function pzSentenceAct(button) {
+    const card = button.closest('.rs_pz_card');
+    const field = card.querySelector('.rs_pz_ct');
+    if (!field || field.readOnly) return;
+    if (button.dataset.a === 'sentence-collect') {
+        const menu = button.closest('.rs_pz_sentence');
+        const selected = pzSentenceSelections.get(menu);
+        if (!selected || menu.hidden || field.value.slice(selected.start, selected.end).trim() !== selected.text) return;
+        const origin = selected.origin || pzEntryOrigin(selected.side, selected.entry, selected.start, selected.end);
+        return collect(selected.text, [origin.name, origin.entry].filter(Boolean).join(' / '));
+    }
+    const picker = card.querySelector('.rs_pz_sentence_picker');
+    if (!picker.hidden) { picker.hidden = true; return; }
+    const items = await getLib();
+    if (!field.isConnected) return;
+    const list = picker.querySelector('select');
+    list.innerHTML = '<option value="">选择要插入的句子</option>' + items.map(x =>
+        `<option value="${escapeHtml(x.id)}">${escapeHtml(x.text.slice(0, 90))}</option>`).join('');
+    picker.hidden = false;
+    if (!items.length) toastr.info('还没收录句子');
+}
+
+async function pzUseCollected(select) {
+    const id = select.value;
+    if (!id) return;
+    const picker = select.closest('.rs_pz_sentence_picker');
+    const field = picker.closest('.rs_pz_card').querySelector('.rs_pz_ct');
+    const selection = [field.selectionStart, field.selectionEnd];
+    const sentence = (await getLib()).find(x => x.id === id);
+    if (!sentence || !field.isConnected) return;
+    if (pzInsertQuote(field, lf(sentence.text), { name: '句子库', entry: sentence.from || '收录句子' }, selection)) picker.hidden = true;
 }
 
 function pzRefreshCmp(item, side, e) {
@@ -3655,7 +3779,7 @@ async function pzCardAct(btn) {
     const e = pzEntryOf(side, key);
     if (!e) return;
     const a = btn.dataset.a;
-    if (a === 'quote-copy' || a === 'quote-insert') return pzQuoteAction(btn, item, side, e);
+    if (a === 'sentence-collect' || a === 'sentence-library') return pzSentenceAct(btn);
     if (a === 'del') {
         if (!(await askConfirm(`从「${pz.tgt.name}」里删掉「${e.name}」？保存前可以撤回`))) return;
         pzPush();
@@ -8863,13 +8987,10 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_pick_close', () => pzOpenPick(false))
         .on('input', '#rs_panel .rs_pz_cf', function () { pzCardInput(this); })
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
-        .on('pointerdown', '#rs_panel .rs_pz_card [data-a^="quote-"]', function () {
-            const field = this.closest('.rs_pz_card').querySelector('.rs_pz_ct');
-            if (field) pzQuoteSelections.set(this, { field, range: [field.selectionStart, field.selectionEnd] });
-        })
-        .on('pointercancel', '#rs_panel .rs_pz_card [data-a^="quote-"]', function () {
-            pzQuoteSelections.delete(this);
-        })
+        .on('copy', '#rs_panel .rs_pz_ct', function (e) { pzCopyQuote(this, e.originalEvent); })
+        .on('paste', '#rs_panel .rs_pz_ct', function (e) { pzPasteQuote(this, e.originalEvent); })
+        .on('click', '#rs_panel .rs_pz_ct', function () { pzSentenceMenu(this); })
+        .on('change', '#rs_panel .rs_pz_sentence_picker select', function () { pzUseCollected(this); })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
