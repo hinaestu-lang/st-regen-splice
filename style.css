@@ -3763,3 +3763,12 @@ body > #rs_cp {
 #rs_panel.rs_pz_wide .rs_gen_back {
     display: none;
 }
+
+#rs_ball.rs_ball_docked {
+    width: 22px !important;
+    height: 44px !important;
+    border-radius: 0 12px 12px 0;
+    font: 20px/1 system-ui !important;
+}
+#rs_ball.rs_ball_docked[data-edge="right"] { border-radius: 12px 0 0 12px; }
+#rs_panel .rs_api_actions .rs_api_connect { margin-inline-start: auto; order: 1; }

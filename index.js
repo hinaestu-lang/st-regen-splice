@@ -7,6 +7,7 @@ const DEFAULTS = {
     ball: true,
     ballSize: 46,
     ballPos: null,
+    ballDock: '',
     ballImage: '',
     ballImageSize: 600,
     ballShape: 'square',
@@ -7982,7 +7983,7 @@ const RETRY_CHECK_MS = 300;
 const RETRY_MAX = 5;
 const RETRY_DELAY_MAX = 60;
 const RETRY_MINE_MS = 5000;
-const api = { ed: null, draft: null, busy: false, models: null };
+const api = { activeId: null, ed: null, draft: null, busy: false, models: null };
 const rty = { epoch: 0, chat: null, chatId: '', mine: 0, n: 0, swapped: 0, type: '', stopped: false, timer: 0 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const apiList = () => {
@@ -8016,9 +8017,43 @@ function apiCurrent() {
     };
 }
 
-function apiIsCur(p, cur = apiCurrent()) {
+function apiMatchesConnection(p, cur) {
     if (!cur.on || cur.src !== p.src || (p.model && cur.model !== p.model)) return false;
-    return apiVx(p.src) ? cur.auth === (p.auth || 'full') : apiNorm(cur.url) === apiNorm(p.url);
+    return apiVx(p.src)
+        ? cur.auth === (p.auth || 'full') && (!p.region || cur.region === p.region)
+        : apiNorm(cur.url) === apiNorm(p.url);
+}
+
+function apiActiveId(cur = apiCurrent()) {
+    const matches = apiList().filter(p => apiMatchesConnection(p, cur));
+    if (matches.some(p => p.id === api.activeId)) return api.activeId;
+    return matches.length === 1 ? matches[0].id : null;
+}
+
+async function apiConnect() {
+    const button = $('#api_button_openai');
+    if (!apiCurrent().on || !button.length) {
+        toastr.warning('请先选用聊天补全接口');
+        return null;
+    }
+    button.trigger('click');
+    await wait(800);
+    const end = Date.now() + API_WAIT_MS;
+    while (ctx().onlineStatus === 'no_connection' && Date.now() < end) await wait(API_POLL_MS);
+    return ctx().onlineStatus !== 'no_connection';
+}
+
+async function apiReconnect() {
+    if (api.busy) return;
+    api.busy = true;
+    apiRefresh();
+    try {
+        const ok = await apiConnect();
+        if (ok !== null) toastr[ok ? 'success' : 'warning'](ok ? '接口已连接' : '接口未连上');
+    } finally {
+        api.busy = false;
+        apiRefresh();
+    }
 }
 
 async function apiSetSecret(p) {
@@ -8031,11 +8066,15 @@ async function apiSetSecret(p) {
         const mine = list.filter(x => x && (x.id === p.secretId || x.label === `${API_LABEL}·${p.id}`));
         if (mine.length && !p.keyDirty) ok = (await apiPost('/api/secrets/rotate', { key, id: (mine.find(x => x.id === p.secretId) || mine[0]).id }))?.ok;
         else {
-            for (const x of mine) await apiPost('/api/secrets/delete', { key, id: x.id });
             const w = await apiPost('/api/secrets/write', { key, value: p.key, label: `${p.name || apiSrcName(p.src)}（${API_LABEL}）` });
             ok = w?.ok;
             const id = ok ? (await w.json().catch(() => null))?.id : null;
-            if (id) p.secretId = id;
+            if (id) {
+                p.secretId = id;
+                for (const x of mine) {
+                    if (x.id !== id) await apiPost('/api/secrets/delete', { key, id: x.id });
+                }
+            }
         }
     } else ok = (await apiPost('/api/secrets/write', { key, value: p.key }))?.ok;
     if (!ok) return false;
@@ -8067,6 +8106,23 @@ async function apiUse(p, quiet) {
     api.busy = true;
     apiRefresh();
     try {
+        const pm = await pzPM();
+        if (p.preset && (!pm || (pm.getSelectedPresetName() !== p.preset &&
+            (pm.findPreset?.(p.preset) == null || !pm.selectPreset)))) {
+            toastr.warning(`切不到预设「${p.preset}」`);
+            return false;
+        }
+        const custom = p.src === 'custom';
+        const vx = apiVx(p.src);
+        const live = await pzLive(pm);
+        if (!live && (Object.keys(p.params || {}).length || p.extra)) {
+            toastr.warning('这个酒馆版本读不到聊天补全参数');
+            return false;
+        }
+        if (p.key && (custom || vx || !p.url) && !(await apiSetSecret(p))) {
+            toastr.error('密钥没写进酒馆，没切换成功');
+            return false;
+        }
         if (p.preset && !await presetSwitch(p.preset)) return false;
         if ($('#main_api').val() !== 'openai') {
             $('#main_api').val('openai').trigger('change');
@@ -8076,8 +8132,7 @@ async function apiUse(p, quiet) {
             $('#chat_completion_source').val(p.src).trigger('change');
             await wait(500);
         }
-        const custom = p.src === 'custom';
-        const vx = apiVx(p.src);
+        api.activeId = null;
         if (vx) {
             $('#vertexai_auth_mode').val(p.auth || 'full').trigger('change');
             if (p.region) $('#vertexai_region').val(p.region).trigger('input');
@@ -8086,26 +8141,14 @@ async function apiUse(p, quiet) {
             $('#openai_reverse_proxy').val(p.url).trigger('input');
             $('#openai_proxy_password').val(p.url ? p.key : '').trigger('input');
         }
-        if (p.key && (custom || vx || !p.url) && !(await apiSetSecret(p))) {
-            toastr.error('密钥没写进酒馆，没切换成功');
-            return false;
-        }
-        const live = await pzLive(await pzPM());
-        if (!live && (Object.keys(p.params || {}).length || p.extra)) {
-            toastr.warning('这个酒馆版本读不到聊天补全参数');
-            return false;
-        }
         apiSetModel(p);
         if (live) apiApplyParams(p, live);
         ctx().saveSettingsDebounced();
-        $('#api_button_openai').trigger('click');
-        await wait(800);
-        const end = Date.now() + API_WAIT_MS;
-        while (ctx().onlineStatus === 'no_connection' && Date.now() < end) await wait(API_POLL_MS);
+        const ok = await apiConnect();
         apiSetModel(p);
         if (live) apiApplyParams(p, live);
         ctx().saveSettingsDebounced();
-        const ok = ctx().onlineStatus !== 'no_connection';
+        api.activeId = p.id;
         if (ok) {
             if (!quiet) toastr.success(`切到「${p.name || apiSrcName(p.src)}」了${p.model ? ` · ${p.model}` : ''}${p.preset ? ` · 预设「${p.preset}」` : ''}`);
         } else toastr.warning(`已经切到「${p.name || apiSrcName(p.src)}」，但是没连上，看看地址和密钥对不对`);
@@ -8160,13 +8203,14 @@ async function apiRender() {
         return;
     }
     const cur = apiCurrent();
-    const row = p => `<div class="rs_pz_row rs_api_row${apiIsCur(p, cur) ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${apiIsCur(p, cur) ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${apiVx(p.src) ? ` · ${p.auth === 'express' ? 'Express' : escapeHtml(apiSa(p)?.project_id || '服务账号')}` : ''}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.preset ? `<div class="rs_pz_pv">预设：${escapeHtml(p.preset)}</div>` : ''}${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
+    const activeId = apiActiveId(cur);
+    const row = p => `<div class="rs_pz_row rs_api_row${p.id === activeId ? ' rs_on' : ''}" data-id="${p.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name || '（没名字）')}</span>${p.id === activeId ? '<span class="rs_pz_cat_tag rs_api_now">正在用</span>' : ''}</div><div class="rs_pz_pv">${escapeHtml(apiSrcName(p.src))}${apiVx(p.src) ? ` · ${p.auth === 'express' ? 'Express' : escapeHtml(apiSa(p)?.project_id || '服务账号')}` : ''}${p.model ? ` · ${escapeHtml(p.model)}` : ''}</div>${p.preset ? `<div class="rs_pz_pv">预设：${escapeHtml(p.preset)}</div>` : ''}${p.url ? `<div class="rs_pz_pv">${escapeHtml(apiHost(p.url))}</div>` : ''}</div><span class="rs_icon rs_api_edit fa-solid fa-pen" title="修改"></span></div>`;
     const now = cur.on ? `现在：${apiSrcName(cur.src)}${cur.model ? ` · ${cur.model}` : ''}${cur.url ? ` · ${apiHost(cur.url)}` : ''}` : '现在用的不是聊天补全接口';
     $box.html(`
 <div class="rs_fav_note">${escapeHtml(now)}${api.busy ? ' · 正在切换…' : ''}</div>
 ${presets.length ? `<div class="rs_bar rs_api_pre"><span>预设</span><select class="text_pole rs_api_psel">${presets.map(n => `<option value="${escapeHtml(n)}"${n === curPreset ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></div>` : ''}
 <div class="rs_pz_list">${list.map(row).join('') || '<div class="rs_empty">还没有存 API。点下面「新加」自己填，或者「存下现在的」把酒馆现在连着的存成一条。</div>'}</div>
-<div class="rs_bz_acts"><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
+<div class="rs_bz_acts rs_api_actions"><button type="button" class="rs_pz_card_btn rs_api_connect" data-a="connect"${api.busy || !cur.on ? ' disabled' : ''}>连接</button><span class="rs_pz_card_btn" data-a="new">新加</span><span class="rs_pz_card_btn" data-a="grab">存下现在的</span></div>`);
 }
 
 async function apiFetchModels() {
@@ -8208,6 +8252,7 @@ function apiFormData() {
 
 async function apiAct(a) {
     const list = apiList();
+    if (a === 'connect') return apiReconnect();
     if (a === 'new') {
         api.draft = null;
         api.models = null;
@@ -8354,7 +8399,7 @@ function rtyEnded() {
             return;
         }
         const list = apiList();
-        const at = list.findIndex(p => apiIsCur(p));
+        const at = list.findIndex(p => p.id === apiActiveId());
         if (s.retryNextApi && list.length > 1 && rty.swapped < list.length - 1) {
             const next = list[(at + 1) % list.length];
             rty.swapped++;
@@ -9992,7 +10037,7 @@ function bindPanelEvents() {
                 api.models = null;
                 return apiRender();
             }
-            if (!apiIsCur(p)) apiUse(p);
+            apiUse(p);
         })
         .on('click', '#rs_panel .rs_api_back', () => {
             api.ed = null;
@@ -10172,10 +10217,11 @@ function lastAiIndex() {
 
 function clampBall(x, y) {
     const el = document.getElementById('rs_ball');
+    const dock = settings().ballDock;
     const w = el?.offsetWidth || settings().ballSize;
     const h = el?.offsetHeight || settings().ballSize;
     return {
-        x: Math.min(Math.max(0, x), window.innerWidth - w),
+        x: dock === 'left' ? 0 : dock === 'right' ? Math.max(0, window.innerWidth - w) : Math.max(0, Math.min(x, window.innerWidth - w)),
         y: Math.min(Math.max(0, y), window.innerHeight - h),
     };
 }
@@ -10194,7 +10240,9 @@ function renderBall() {
 
     const $b = $('<div id="rs_ball" title="打开编辑面板"></div>').appendTo('body');
     $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px' });
-    if (s.ballImage && s.ballShape !== 'original') {
+    if (s.ballDock) {
+        $b.addClass('rs_ball_docked').attr('data-edge', s.ballDock).attr('title', '打开编辑面板，长按展开悬浮球').text(s.ballDock === 'left' ? '›' : '‹');
+    } else if (s.ballImage && s.ballShape !== 'original') {
         $b.addClass('rs_ball_img').css('background-image', `url("${String(s.ballImage).replace(/"/g, '%22')}")`);
     } else if (s.ballImage) {
         $b.addClass('rs_ball_raw').css({ width: 'auto', height: 'auto' });
@@ -10217,8 +10265,13 @@ function renderBall() {
         drag.timer = setTimeout(() => {
             if (!drag || drag.moved) return;
             drag.long = true;
-            setBallVisible(false);
-            toastr.info('悬浮球已隐藏。从魔棒菜单打开插件，在顶部可以重新打开');
+            const prefs = settings();
+            const wasDocked = prefs.ballDock;
+            prefs.ballDock = wasDocked ? '' : el.offsetLeft + el.offsetWidth / 2 < window.innerWidth / 2 ? 'left' : 'right';
+            const x = el.offsetLeft + (wasDocked === 'right' ? el.offsetWidth - prefs.ballSize : 0);
+            prefs.ballPos = { x, y: el.offsetTop };
+            ctx().saveSettingsDebounced();
+            renderBall();
         }, BALL_LONG_PRESS);
         el.setPointerCapture(e.pointerId);
     });
