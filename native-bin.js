@@ -73,12 +73,13 @@ export function bindNativeBin(c, ev, { binAdd, pzLoadPreset, pzWorldList, wiName
             const name = $('#world_editor_select option:selected').text();
             const uid = $(button).data('uid');
             // Start reading before the native confirmation dialog opens.
-            const candidate = Promise.resolve(c.loadWorldInfo(name)).then(data => {
+            const candidate = prepare(async () => {
+                const data = await c.loadWorldInfo(name);
                 const list = pzWorldList(data);
                 const i = list.findIndex(item => String(item.uid) === String(uid));
                 if (i >= 0) return { type: 'wi', label: wiName(list[i]), sub: name,
                     data: { name, item: structuredClone(list[i]), after: list[i - 1]?.uid ?? null } };
-            }).catch(() => null);
+            });
             entries.set(JSON.stringify([name, uid]), { name, uid, candidate });
             return;
         }
