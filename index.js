@@ -1194,7 +1194,30 @@ async function adoptSnaps(from, to) {
     }
 }
 
-const compareFileNames = new Intl.Collator('zh-Hans-u-co-pinyin', { numeric: true, sensitivity: 'base' }).compare;
+const pinyinNames = new Intl.Collator('zh-Hans-u-co-pinyin', { numeric: true, sensitivity: 'base' });
+const pinyinInitials = Array.from('ABCDEFGHJKLMNOPQRSTWXYZ');
+const pinyinBoundaries = Array.from('阿芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝');
+function fileInitial(name) {
+    const first = String(name).match(/[\p{L}\p{N}]/u)?.[0] || '';
+    if (/^[a-z]$/i.test(first)) return first.toUpperCase();
+    if (/^\p{Script=Han}$/u.test(first)) {
+        for (let i = pinyinBoundaries.length - 1; i >= 0; i--) {
+            if (pinyinNames.compare(first, pinyinBoundaries[i]) >= 0) return pinyinInitials[i];
+        }
+        return 'A';
+    }
+    return /^\p{N}$/u.test(first) ? '0–9' : '#';
+}
+
+function compareFileNames(a, b) {
+    const order = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const rank = name => {
+        const letter = fileInitial(name);
+        const i = order.indexOf(letter);
+        return i >= 0 ? i : letter === '0–9' ? 26 : 27;
+    };
+    return rank(a) - rank(b) || pinyinNames.compare(a, b);
+}
 
 function worldNames() {
     return $('#world_editor_select option').map(function () {
@@ -1218,11 +1241,33 @@ async function worldTarget(book, uid) {
     const data = await c.loadWorldInfo(book);
     const entries = pzWorldList(data || {});
 
-    const bookOpts = names.map(n => `<option ${n === book ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
+    const wi = await pzWorldApi();
+    const owners = new Map();
+    const attach = (name, books) => {
+        for (const title of books.filter(Boolean)) {
+            if (!owners.has(title)) owners.set(title, new Set());
+            owners.get(title).add(name);
+        }
+    };
+    for (const ch of c.characters || []) attach(ch.name, [ch.data?.extensions?.world]);
+    for (const link of wi?.world_info?.charLore || []) {
+        const ch = c.characters?.find(x => x.avatar?.replace(/\\.[^.]+$/, '') === link.name);
+        attach(ch?.name || link.name, link.extraBooks || []);
+    }
+    const groups = names.reduce((out, name) => {
+        const letter = fileInitial(name);
+        if (!out.has(letter)) out.set(letter, []);
+        out.get(letter).push(name);
+        return out;
+    }, new Map());
+    const bookOpts = Array.from(groups, ([letter, books]) => `<optgroup label="${letter}">${books.map(n => {
+        const linked = [...(owners.get(n) || [])].join('、');
+        return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(linked ? n + ' · ' + linked : n)}</option>`;
+    }).join('')}</optgroup>`).join('');
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}<span class="rs_pick_br"></span><span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar">${WI_FIND}<select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${WI_DEL}</div><span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -1232,15 +1277,15 @@ async function worldTarget(book, uid) {
     const entry = entries.find(e => String(e.uid) === String(uid)) || entries[0];
     const ordered = settings().wiByDepth ? [...entries].sort((a, b) => (Number(a.position) === 4 ? a.depth ?? 4 : Infinity) - (Number(b.position) === 4 ? b.depth ?? 4 : Infinity) || 0) : entries;
     const entryOpts = ordered.map(e =>
-        `<option data-depth="${Number(e.position) === 4 ? Number(e.depth ?? 4) : ''}" data-order="${entries.indexOf(e)}" value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))}${e.disable ? '（已禁用）' : ''}</option>`).join('');
+        `<option data-depth="${Number(e.position) === 4 ? Number(e.depth ?? 4) : ''}" data-order="${entries.indexOf(e)}" value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))} · ${GEN_WI_POS[e.position ?? 0] || '其他'}${Number(e.position) === 4 ? ' ' + (e.depth ?? 4) : ''}${e.disable ? '（已禁用）' : ''}</option>`).join('');
     const initial = lf(entry.content);
     const key = `wi:${book}:${entry.uid}`;
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}<span class="rs_pick_br"></span>
-<select class="rs_pick text_pole" data-pick="entry">${entryOpts}</select>
-${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button><span class="rs_pick_br"></span>${wiFields(entry)}`,
+        pickers: `<div class="rs_wi_toolbar">${WI_FIND}<select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${WI_DEL}</div>
+<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
+${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
         book,
         uid: entry.uid,
         save: async text => {
@@ -1264,12 +1309,12 @@ function wiFields(entry) {
     const depth = Number(entry.depth ?? 4);
     const options = GEN_WI_POS.map((name, i) => `<option value="${i}" ${position === i ? 'selected' : ''}>${name}</option>`).join('');
     const label = GEN_WI_POS[position] || '未知位置';
-    return `<details class="rs_wi_fields" style="flex:1 0 100%;max-width:100%">
-      <summary>条目设置 · ${label}${position === 4 ? ' · 深度 ' + depth : ''}</summary>
-      <label>嵌入位置 <select class="text_pole rs_wi_position">${options}</select></label>
-      <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label>
-      <label>关键词（每行一个）<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('\n'))}</textarea></label>
-      <label>辅助关键词（每行一个）<textarea class="text_pole rs_wi_secondary" rows="2">${escapeHtml((entry.keysecondary || []).join('\n'))}</textarea></label>
+    return `<details class="rs_wi_fields" >
+      <summary>嵌入 · ${label}${position === 4 ? ' · 深度 ' + depth : ''}</summary>
+      <div class="rs_wi_meta_row"><label>位置 <select class="text_pole rs_wi_position">${options}</select></label>
+      <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label></div>
+      <label>关键词<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('，'))}</textarea></label>
+      <label>辅助关键词<textarea class="text_pole rs_wi_secondary" rows="2">${escapeHtml((entry.keysecondary || []).join('，'))}</textarea></label>
       <button type="button" class="menu_button rs_wi_meta_save">保存条目设置</button>
     </details>`;
 }
@@ -2108,7 +2153,6 @@ function ensureShell() {
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
       <div class="rs_icon rs_close fa-solid fa-xmark" title="关闭"></div>
     </div>
-    <nav aria-label="管理工具" class="rs_manage_nav" hidden style="padding:4px 10px;gap:6px;flex-wrap:wrap">${[['world','世界书'],['char','角色卡'],['preset','预设缝合'],['regex','正则']].map(([value, label]) => `<button type="button" class="rs_pz_card_btn rs_manage_jump" data-kind="${value}">${label}</button>`).join('')}</nav>
     <div class="rs_pickers"></div>
     <div class="rs_bar">
       <div class="rs_bar_title">参考</div>
@@ -2172,6 +2216,7 @@ function ensureShell() {
         </div>
         <div class="rs_pz_filter">
           <input type="text" class="rs_pz_q" data-side="src" placeholder="搜索名称或内容">
+          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="src" title="全部展开/收起分类" aria-label="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_all fa-solid fa-check-double" title="全选列表里的"></div>
         </div>
@@ -2195,16 +2240,13 @@ function ensureShell() {
         </div>
         <div class="rs_pz_filter">
           <input type="text" class="rs_pz_q" data-side="tgt" placeholder="搜索名称或内容">
+          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="tgt" title="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_tokbtn fa-solid fa-chart-simple" title="统计 token"></div>
           <div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案" aria-label="开关方案"></div>
           <div class="rs_icon rs_pz_use fa-solid fa-circle-play" title="切换到这个预设"></div>
         </div>
-      <details style="padding:4px 12px"><summary>分类设置</summary>
-      <label>分类标题的写法（一行一种；填写完整标题，比如 『文风设置』；用 /.../ 包起来是正则，比如 /^┌.*┐$/）。空正文且标题含连续分隔符的条目会自动识别
-        <textarea id="rs_pz_divs" class="text_pole" rows="4" placeholder="‖&#10;/^┌.*┐$/"></textarea>
-      </label>
-      </details>
+
         <div class="rs_pz_tokbar"></div>
         <div class="rs_pz_tokopts"><span class="rs_chip rs_pz_toksort">按 token 从多到少排</span></div>
         <div class="rs_pz_cats" data-side="tgt"></div>
@@ -2261,9 +2303,10 @@ function ensureShell() {
         <div class="rs_pz_list rs_rx_pick_list"></div>
       </div>
     </div>
+    ${quickInsert('.rs_body_text', [...QUICK_MACROS, '「」', '【】', '——'])}
     <div class="rs_body_wrap">
       <div class="rs_body_back" aria-hidden="true"></div>
-      ${quickInsert('.rs_body_text', [...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_body_text" spellcheck="false"></textarea>
+      <textarea class="rs_body_text" spellcheck="false"></textarea>
     </div>
   </div>
 </div>`);
@@ -2322,7 +2365,7 @@ function applySplitRatio() {
     const pzSec = $('#rs_panel .rs_pz > .rs_pz_sec').first();
     if (pzSec.is(':visible')) {
         const pr = Math.min(0.8, Math.max(0.15, Number(settings().pzRatio) || DEFAULTS.pzRatio));
-        pzSec.css('height', Math.round(pzSec.parent().height() * pr) + 'px');
+        pzSec.css('height', Math.round(Math.max(155, pzSec.parent().height() * pr)) + 'px');
     }
     const ratio = Math.min(0.8, Math.max(0.15, Number(settings().splitRatio) || DEFAULTS.splitRatio));
     const r = $('#rs_overlay').hasClass('rs_kb') ? Math.min(ratio, KEYBOARD_REF_RATIO) : ratio;
@@ -2342,7 +2385,6 @@ function showTarget(t) {
     if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
-        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
         $('#rs_panel .rs_title').text(t.subtitle);
         if (t.kind === 'set') renderSettings();
         else if (t.kind === 'fav') {
@@ -2361,7 +2403,6 @@ function showTarget(t) {
     if (t.kind === 'preset' || t.kind === 'regex' || t.kind === 'css') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
-        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
         $('#rs_panel .rs_title').text(t.subtitle);
         if (settings().lastKind !== t.kind) {
             settings().lastKind = t.kind;
@@ -2376,7 +2417,6 @@ function showTarget(t) {
 
     $('#rs_panel .rs_title').html(t.subtitle || '');
     $('#rs_panel .rs_kind').val(t.kind);
-        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
     if (settings().lastKind !== t.kind) {
         settings().lastKind = t.kind;
         ctx().saveSettingsDebounced();
@@ -2873,7 +2913,7 @@ function pzEntry(p, enabled, inOrder) {
     };
 }
 
-function pzFromPreset(preset) {
+function pzFromPreset(preset, name) {
     const prompts = Array.isArray(preset?.prompts) ? preset.prompts : [];
     const order = (preset && pzOrder(preset, false)?.order) || [];
     const byId = new Map(prompts.map(p => [p.identifier, p]));
@@ -2888,30 +2928,41 @@ function pzFromPreset(preset) {
     prompts.forEach(p => {
         if (!seen.has(p.identifier)) list.push(pzEntry(p, false, false));
     });
-    return pzClassify(list);
+    return pzClassify(list, name);
 }
 
 let pzDivCache = { src: null, rules: [] };
 
-function pzDivRules() {
-    const src = String(settings().pzDividers || '');
+function pzRuleText(name) {
+    const cfg = settings();
+    return name && Object.hasOwn(cfg.pzRulesByPreset || {}, name) ? cfg.pzRulesByPreset[name] : cfg.pzDividers || '';
+}
+function pzDivRules(name) {
+    const src = String(pzRuleText(name));
     if (pzDivCache.src === src) return pzDivCache.rules;
     const rules = src.split('\n').map(x => x.trim()).filter(Boolean).map(line => {
         const m = line.match(/^\/(.+)\/([a-z]*)$/);
-        if (!m) return { text: line };
+        if (!m) {
+            const pairs = { '『': '』', '「': '」', '【': '】', '╔': '╗', '┌': '┐' };
+            const pattern = Object.hasOwn(pairs, line) ? line + '*' + pairs[line] : line;
+            return pattern.includes('*') ? { re: new RegExp('^' + pattern.split('*').map(tyEsc).join('.*') + '$') } : { text: line };
+        }
         try { return { re: new RegExp(m[1], m[2].replace(/[gy]/g, '')) }; } catch { return null; }
     }).filter(Boolean);
     pzDivCache = { src, rules };
     return rules;
 }
 
-const pzIsDivider = e => !e.marker && ((!String(e.content ?? '').trim() && PZ_DIVIDER.test(e.name)) || pzDivRules().some(r => (r.re ? r.re.test(e.name) : e.name.trim() === r.text)));
-const pzCatName = n => pzDivRules().reduce((t, r) => (r.text ? t.split(r.text).join(' ') : t), n).replace(PZ_DECOR, ' ').replace(/[\p{Extended_Pictographic}️‍⬇⬆↓↑▽△]/gu, ' ').replace(/\s+/g, ' ').trim();
 
-function pzClassify(list) {
+const pzCatName = n => n.replace(PZ_DECOR, ' ').trim().replace(/^[『「【╔┌]+|[』」】╗┐]+$/g, '').trim();
+
+function pzClassify(list, name) {
+    const rules = pzDivRules(name);
     let group = '';
     list.forEach(e => {
-        e.div = pzIsDivider(e);
+        e.div = !e.marker && ((!String(e.content ?? '').trim() &&
+            (PZ_DIVIDER.test(e.name) || /^(?:『.+』|「.+」|【.+】)$/.test(e.name.trim()))) ||
+            rules.some(rule => rule.re ? rule.re.test(e.name.trim()) : e.name.trim() === rule.text));
         e.end = false;
         if (e.div) {
             const name = pzCatName(e.name) || e.name.trim();
@@ -3090,11 +3141,13 @@ async function pzSetSource(v) {
         else pz.src = { v: 'f:', entries: [] };
     } else if (v === 'cur') {
         const live = await pzLive(pm);
-        pz.src = { v, entries: pzFromPreset({ prompts: live?.prompts || [], prompt_order: live?.prompt_order || [] }) };
+        const ruleName = pm?.getSelectedPresetName();
+        pz.src = { v, ruleName, entries: pzFromPreset({ prompts: live?.prompts || [], prompt_order: live?.prompt_order || [] }, ruleName) };
     } else if (v === 'p:' || v === 'w:') {
         pz.src = { v, entries: [] };
     } else if (v.startsWith('p:')) {
-        pz.src = { v, entries: pzFromPreset(pzStored(pm, v.slice(2))?.preset || {}) };
+        const ruleName = v.slice(2);
+        pz.src = { v, ruleName, entries: pzFromPreset(pzStored(pm, ruleName)?.preset || {}, ruleName) };
     } else if (v.startsWith('w:')) {
         const data = await ctx().loadWorldInfo(v.slice(2));
         pz.src = { v, entries: pzClassify(pzWorldEntries(data?.entries, 'w:')) };
@@ -3159,7 +3212,7 @@ function pzFromWorld(data) {
 
 function pzTgtEntries() {
     if (!pz.tgt) return [];
-    return pzIsWorld() ? pzFromWorld(pz.tgt.data) : pzFromPreset(pz.tgt.data);
+    return pzIsWorld() ? pzFromWorld(pz.tgt.data) : pzFromPreset(pz.tgt.data, pz.tgt.name);
 }
 
 function pzReorderWorld(ids) {
@@ -3312,7 +3365,7 @@ function pzRenderList(side) {
     const maps = side === 'src' ? pzMaps(pz.tl) : pz.src ? pzMaps(src) : null;
     const rows = pzVisible(list, side, side);
     const empty = side === 'src'
-        ? (src.length ? '没有符合的条目' : '这里没有条目。可以点右上角的文件图标导入 txt、Word 或 json。')
+        ? (src.length ? '没有符合的条目' : '没有来源条目')
         : (pz.tl.length ? '没有符合的条目' : '这个预设还没有条目');
     $(`#rs_panel .rs_pz_${side}_list`).html(rows.length ? rows.map(v => pzItemHtml(v, side, maps)).join('') : `<div class="rs_empty">${empty}</div>`);
     const heads = list.filter(e => e.div);
@@ -3330,8 +3383,17 @@ function pzPosLabel() {
     return e ? `插在「${e.name || '（无名）'}」后` : '插到最后';
 }
 
+function pzRuleName(side) {
+    return side === 'src' ? pz.src?.ruleName : pz.tgt?.type === 'p' ? pz.tgt.name : null;
+}
+
 function pzRender() {
-    $('#rs_pz_divs').val(settings().pzDividers);
+    for (const side of ['src', 'tgt']) {
+        const name = pzRuleName(side);
+        const rules = $(`#rs_panel .rs_pz_rules[data-side="${side}"]`);
+        rules.toggle(!!name);
+        rules.find('textarea').val(name ? pzRuleText(name) : '');
+    }
     pz.editing = null;
     pz.tl = pzTgtEntries();
     pzRenderList('src');
@@ -6096,9 +6158,8 @@ function tfRender() {
   <div class="rs_ty_role"><div class="rs_ty_rh"><b>用在哪</b></div>${sel('font-body', '正文')}${sel('say-font', '对话')}${sel('font-title', '标题')}</div>
   <div class="rs_ty_role"><div class="rs_ty_rh"><b>字体</b><span class="rs_ty_hint">${fonts.length ? `${fonts.length} 种` : '还没有，下面加一个'}</span></div>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
-    <div class="rs_bz_foot rs_tf_add"><input type="url" class="rs_tf_url" placeholder="Google Fonts 链接，或 .ttf / .woff2 文件链接"></div>
-    <div class="rs_bz_foot rs_tf_add"><input type="text" class="rs_tf_name_in" placeholder="字体名（文件链接要填，Google 链接可以不填）"><span class="rs_pz_card_btn rs_tf_addbtn">加上</span></div>
-    <div class="rs_bz_foot rs_tf_add"><span class="rs_pz_card_btn rs_tf_up">上传字体文件</span><span class="rs_ty_hint">ttf / otf / woff / woff2，存在酒馆的用户文件里</span><input type="file" class="rs_tf_file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
+    <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
+    <div class="rs_bz_foot rs_tf_add"><span class="rs_pz_card_btn rs_tf_up">上传字体文件</span><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span><input type="file" class="rs_tf_file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
   </div>
 </div>`);
     tyWrap($m.find('.rsty-sample')[0]);
@@ -6111,20 +6172,42 @@ function tfPutBlock(name, line) {
     else bz.blocks.push(bzNewBlock(name, line));
 }
 
-function tfAdd(url, name) {
-    url = String(url || '').trim();
-    const wrapped = url.match(/^(?:@import\s+)?url\(\s*(["']?)([^"')]+)\1\s*\)\s*;?$/i);
-    if (wrapped) url = wrapped[2].trim();
-    name = String(name || '').trim().replace(/["';{}]/g, '');
-    if (!/^(?:https?:\/\/|\/)/i.test(url)) return toastr.warning('填一个字体链接');
-    const file = TY_FONT_EXT.test(url);
-    if (file && !name) return toastr.warning('文件链接要填字体名');
-    const fam = file ? [name] : name ? [name] : tfFamilyFromUrl(url);
-    if (!fam.length) return toastr.warning('认不出字体名，填一下名字');
+function tfParseInput(input, fallbackName = '') {
+    const value = String(input ?? '').trim();
+    const named = value.match(/^([^|\n]+?)\s*\|\s*((?:https?:\/\/|\/)\S+)$/i);
+    const face = /^@font-face\b/i.test(value);
+    const wrapped = value.match(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/i);
+    const imported = value.match(/^@import\s+(['"])(.*?)\1\s*;?$/i);
+    const cssFamily = face && value.match(/font-family\s*:\s*(?:"([^"]+)"|'([^']+)'|([^;}]+))/i);
+    let name = String(cssFamily?.[1] || cssFamily?.[2] || cssFamily?.[3] || named?.[1] || fallbackName)
+        .trim().replace(/["';{}\\\n\r]/g, '');
+    const address = wrapped?.[1] || wrapped?.[2] || wrapped?.[3] || imported?.[2] || named?.[2] || value;
+    if (!/^(?:https?:\/\/|\/)/i.test(address)) return null;
+    let parsed;
+    try { parsed = new URL(address, location.origin); } catch { return null; }
+    if (!/^https?:$/.test(parsed.protocol) || /["\\]/.test(parsed.href)) return null;
+    const specimen = parsed.hostname === 'fonts.google.com' && parsed.pathname.match(/^\/specimen\/([^/]+)/);
+    if (specimen) parsed = new URL('https://fonts.googleapis.com/css2?family=' + specimen[1] + '&display=swap');
+    const url = parsed.href;
+    const families = tfFamilyFromUrl(url);
+    const file = face || TY_FONT_EXT.test(url) || (!!name && !families.length);
+    if (file && !name) {
+        const stem = parsed.pathname.split('/').pop()?.replace(/\.(ttf|otf|woff2?)$/i, '') || '';
+        try { name = decodeURIComponent(stem).replace(/["';{}\\\n\r]/g, ''); } catch { name = stem; }
+    }
+    const weight = face ? value.match(/font-weight\s*:\s*((?:[1-9]\d{0,2}|1000)(?:\s+(?:[1-9]\d{0,2}|1000))?|normal|bold)\s*[;}]/i)?.[1] : '';
+    const style = face ? value.match(/font-style\s*:\s*(normal|italic|oblique)\s*[;}]/i)?.[1] : '';
+    return { url, file, name, fam: file ? (name ? [name] : []) : families, weight, style };
+}
+
+function tfAdd(input, fallbackName) {
+    const parsed = tfParseInput(input, fallbackName);
+    if (!parsed?.fam.length) return toastr.warning('请填写字体链接，或者粘贴「字体名 | 链接」');
+    const { url, file, name, fam, weight, style } = parsed;
     if (tfFonts().some(f => fam.includes(f.name))) return toastr.info('已经有这个字体了');
     const fmt = { ttf: 'truetype', otf: 'opentype', woff: 'woff', woff2: 'woff2' }[url.match(TY_FONT_EXT)?.[0].replace(/[?#].*$/, '').slice(1).toLowerCase()] || '';
     const line = file
-        ? `@font-face {\n  font-family: "${name}";\n  src: url("${url}")${fmt ? ` format("${fmt}")` : ''};\n  font-display: swap;\n}`
+        ? `@font-face {\n  font-family: "${name}";\n  src: url("${url}")${fmt ? ` format("${fmt}")` : ''};\n  font-display: swap;${weight ? `\n  font-weight: ${weight};` : ''}${style ? `\n  font-style: ${style};` : ''}\n}`
         : `@import url("${url}");`;
     bzPush();
     tfPutBlock(file ? TFF_BLOCK : TF_BLOCK, line);
@@ -7115,7 +7198,7 @@ async function genRender() {
             const all = x.parts.flatMap(p => p.msgs);
             return `<div class="rs_pz_row rs_gen_row" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
         };
-        $box.html(`<div class="rs_fav_note">每次生成用到的世界书条目和提示词。最近 ${GEN_KEEP} 次一直留着；提示词全文只有最近 ${GEN_MAX} 次，刷新后仍可查看</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">还没有记录。发一条消息或者重新生成一次，这里就会出现。聊天里楼层的「…」菜单里点书本图标，也能直接看那一楼的。</div>'}</div>`);
+        $box.html(`<div class="rs_fav_note">保留 ${GEN_KEEP} 次记录 · 最近 ${GEN_MAX} 次可查全文</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">暂无生成记录</div>'}</div>`);
         return;
     }
     const live = r.mesid != null && r.chat === favChatId() && r.mesid < ctx().chat.length;
@@ -8395,15 +8478,11 @@ async function openFromBall() {
 const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::name::value}}'];
 
 function quickInsert(selector, values) {
-    return `<details style="margin:4px 0"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(value => `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div></details>`;
+    return `<details class="rs_quick_tools"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(value => `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div></details>`;
 }
 
 function bindPanelEvents() {
     $(document)
-        .on('click', '#rs_panel .rs_manage_jump', function () {
-            const select = $('#rs_panel .rs_kind');
-            if (select.val() !== this.dataset.kind) select.val(this.dataset.kind).trigger('change');
-        })
         .on('click', '#rs_panel .rs_wi_sort', function () {
             const select = $('#rs_panel [data-pick="entry"]')[0];
             if (!select) return;
@@ -8424,7 +8503,8 @@ function bindPanelEvents() {
             const depth = Number(raw);
             if (!raw || !Number.isInteger(depth) || depth < 0) return toastr.warning('深度须为非负整数');
             const position = Number(fields.find('.rs_wi_position').val());
-            const keys = selector => String(fields.find(selector).val()).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+            const keys = selector => (String(fields.find(selector).val()).match(/(?:^|[,，\n])\s*(\/(?:\\.|[^/\n])+\/[dgimsuvy]*|[^,，\n]+)\s*/g) || [])
+                .map(value => value.replace(/^[,，\n]/, '').trim()).filter(Boolean);
             this.disabled = true;
             try {
                 const data = structuredClone(await ctx().loadWorldInfo(target.book));
@@ -8432,21 +8512,23 @@ function bindPanelEvents() {
                 if (!entry) return toastr.error('找不到这个条目');
                 Object.assign(entry, { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') });
                 if (!await pzWriteWorld(target.book, data)) return;
-                fields.find('summary').text('条目设置 · ' + GEN_WI_POS[position] + (position === 4 ? ' · 深度 ' + depth : ''));
-                if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '');
+                fields.find('summary').text('嵌入 · ' + GEN_WI_POS[position] + (position === 4 ? ' · 深度 ' + depth : ''));
+                if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '')
+                    .text(wiName(entry) + ' · ' + GEN_WI_POS[position] + (position === 4 ? ' ' + depth : '') + (entry.disable ? '（已禁用）' : ''));
                 toastr.success('条目设置已保存');
             } catch (error) {
                 console.error(error);
                 toastr.error('保存条目设置失败');
             } finally { this.disabled = false; }
         })
-        .on('change', '#rs_pz_divs', function () {
-            settings().pzDividers = this.value;
+        .on('change', '#rs_panel .rs_pz_rule', function () {
+            const name = pzRuleName(this.dataset.side);
+            if (!name) return;
+            const cfg = settings();
+            cfg.pzRulesByPreset = { ...cfg.pzRulesByPreset, [name]: this.value };
             ctx().saveSettingsDebounced();
-            if (pz.src?.entries) pzClassify(pz.src.entries);
-            pz.tl = pzTgtEntries();
-            pzRenderList('src');
-            pzRenderList('tgt');
+            if (pz.src?.ruleName === name) pzClassify(pz.src.entries, name);
+            pzRender();
         })
         .on('change', '#rs_panel .rs_pz_kind', function () { pzSetKind(this.value); })
         .on('change', '#rs_panel .rs_pz_src', async function () {
@@ -8772,7 +8854,7 @@ function bindPanelEvents() {
             bz.varLive = false;
             tySet(this.dataset.k, this.value ? `"${this.value}"` : '');
         })
-        .on('click', '#rs_panel .rs_tf_addbtn', () => tfAdd($('#rs_panel .rs_tf_url').val(), $('#rs_panel .rs_tf_name_in').val()))
+        .on('click', '#rs_panel .rs_tf_addbtn', () => tfAdd($('#rs_panel .rs_tf_url').val()))
         .on('click', '#rs_panel .rs_tf_del', async function () {
             if (await askConfirm(`删掉字体「${this.dataset.n}」？写回之前都能撤回`)) tfDel(this.dataset.n);
         })
@@ -9688,7 +9770,7 @@ function renderSettings() {
       <label>正文标签（“只编辑正文”时只留这个标签里的内容，比如 content）<input type="text" id="rs_body_tag" class="text_pole"></label>
       <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
       <div class="rs_set_h">聊天文件</div>
-      <div class="rs_set_note">迁移后坏掉、只在欢迎页显示的聊天，可以在这里找出来删掉</div>
+      
       <div class="menu_button rs_cc_load">检查聊天文件</div>
       <div class="rs_cc"></div>
 </div>`);

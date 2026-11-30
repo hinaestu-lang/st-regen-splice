@@ -3502,3 +3502,73 @@ body > #rs_cp {
     min-width: 0;
     margin: 0;
 }
+
+
+/* Shared panel controls and compact editor rows. */
+#rs_panel .rs_bar,
+#rs_panel .rs_pickers,
+#rs_panel .rs_pz_filter,
+#rs_panel .rs_bz_foot {
+    column-gap: 6px;
+}
+#rs_panel .rs_bar > .rs_icon,
+#rs_panel .rs_wi_toolbar > .rs_icon {
+    flex: 0 0 auto;
+    min-width: 32px;
+    min-height: 36px;
+    text-align: center;
+    align-content: center;
+}
+#rs_panel .rs_bar > select,
+#rs_panel .rs_pz_filter input,
+#rs_panel .rs_tf_url {
+    min-width: 0;
+}
+#rs_panel .rs_pickers:has(.rs_wi_toolbar) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 6px 10px;
+    gap: 5px;
+    max-height: 45%;
+    overflow: auto;
+}
+#rs_panel .rs_wi_toolbar,
+#rs_panel .rs_wi_meta_row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+#rs_panel .rs_wi_toolbar select {
+    width: 0;
+    flex: 1 1 8rem;
+}
+#rs_panel .rs_wi_toolbar .rs_wi_sort {
+    width: auto;
+    padding-inline: 5px;
+    flex: 0 0 auto;
+    font-size: 12px;
+}
+#rs_panel .rs_wi_fields {
+    padding: 4px 6px;
+    font-size: 13px;
+}
+#rs_panel .rs_wi_fields label {
+    display: block;
+    min-width: 0;
+    margin-block: 4px;
+}
+#rs_panel .rs_wi_meta_row > label:first-child { flex: 1; }
+#rs_panel .rs_wi_meta_row > label:last-child { flex: 0 0 72px; }
+#rs_panel .rs_pz_filter { flex-wrap: wrap; }
+#rs_panel .rs_pz_rules summary,
+#rs_panel .rs_quick_tools summary,
+#rs_panel .rs_wi_fields summary {
+    cursor: pointer;
+    padding: 4px 6px;
+}
+#rs_panel .rs_pz_rules[open] { flex: 1 0 100%; order: 1; }
+#rs_panel .rs_quick_tools { flex: none; font-size: 13px; }
+#rs_panel:is(.rs_mode_preset,.rs_mode_regex,.rs_mode_css,.rs_mode_gen,.rs_mode_bin,.rs_mode_api,.rs_mode_fav,.rs_mode_set) > .rs_quick_tools { display: none; }
+#rs_panel .rs_tf_add { align-items: center; gap: 8px; }
+#rs_panel .rs_tf_url { flex: 1; margin: 0; }
