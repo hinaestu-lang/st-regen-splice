@@ -6984,6 +6984,42 @@ async function genRender() {
     const top = $box.find('.rs_gen_scroll').scrollTop() || 0;
     $box.html(`${head}<div class="rs_gen_scroll">${body}</div>`);
     $box.find('.rs_gen_scroll').scrollTop(top);
+    if (gen.tab === 'pr') {
+    if (gen.searchRecord !== r.id) {
+        gen.searchRecord = r.id;
+        gen.keyword = '';
+    }
+
+    const $search = $('<input type="search" class="text_pole">')
+        .attr('placeholder', r.lite ? '搜索名称或来源（全文已清除）' : '搜索提示词正文、名称或来源')
+        .val(gen.keyword);
+    const $count = $('<div class="rs_fav_note" aria-live="polite">');
+    $box.find('.rs_gen_scroll').prepend($search, $count);
+
+    function filterRows() {
+        gen.keyword = String($search.val() || '');
+        const query = gen.keyword.trim().toLowerCase();
+        let hits = 0;
+
+        $box.find('.rs_gen_item').each(function () {
+            const index = Number(this.dataset.k.split(':p').pop());
+            const part = r.parts[index];
+            if (!part) return;
+
+            const fields = [part.name, genSource(part.src), ...part.msgs.map(m => m.text)];
+            const match = !query || fields.some(text =>
+                typeof text === 'string' && text.toLowerCase().includes(query)
+            );
+            $(this).toggle(match);
+            if (match) hits++;
+        });
+
+        $count.text(query ? `匹配 ${hits} 段` : '');
+    }
+
+    $search.on('input', filterRows);
+    filterRows();
+}
 }
 
 async function genAct(a) {
