@@ -3519,8 +3519,7 @@ body > #rs_cp {
     overflow-wrap: anywhere;
 }
 
-#rs_panel .rs_close,
-#rs_panel .rs_full_editor header button {
+#rs_panel .rs_close {
     border: 0;
     background: transparent;
     color: inherit;
@@ -3542,47 +3541,24 @@ body > #rs_cp {
 }
 #rs_panel .rs_editor_full { flex: none; white-space: nowrap; }
 #rs_panel .rs_active_full[hidden] { display: none; }
-#rs_overlay #rs_panel.rs_edit_screen {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    border-radius: 0;
+#rs_panel.rs_editor_zoom > :not(.rs_editor_branch):not(.rs_editor_keep),
+#rs_panel.rs_editor_zoom .rs_editor_branch > :not(.rs_editor_branch):not(.rs_editor_keep) {
+    display: none !important;
 }
-#rs_panel.rs_edit_screen > :not(.rs_full_editor) { visibility: hidden; }
-#rs_panel .rs_full_editor {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    display: flex;
+#rs_panel.rs_editor_zoom .rs_editor_branch:not(textarea) {
+    display: flex !important;
     flex-direction: column;
-    box-sizing: border-box;
-    max-width: none;
-    max-height: none;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    border: none;
-    background: var(--rs-bg, var(--SmartThemeBlurTintColor, Canvas));
-    color: var(--rs-text, var(--SmartThemeBodyColor, CanvasText));
-}
-#rs_panel .rs_full_editor header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--rs-line);
-}
-#rs_panel .rs_full_editor header b { margin-inline-end: auto; }
-#rs_panel .rs_full_editor header button { min-height: 40px; padding-inline: 10px; }
-#rs_panel .rs_full_editor textarea {
-    flex: 1;
+    flex: 1 1 0 !important;
+    height: auto !important;
     min-height: 0;
-    min-width: 0;
-    box-sizing: border-box;
-    margin: 0;
-    border: none;
-    padding: 12px;
-    resize: none;
-    color: inherit;
-    background: transparent;
-    font: inherit;
-    line-height: 1.55;
+    max-height: none !important;
+    overflow: hidden;
 }
+#rs_panel.rs_editor_zoom textarea.rs_editor_large:not(.rs_body_text) {
+    flex: 1 1 0;
+    height: auto !important;
+    min-height: 0;
+    max-height: none;
+    resize: none;
+}
+
