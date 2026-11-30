@@ -664,12 +664,24 @@ function openVersionMenu(id, anchor) {
 
 function placeMenu($m, anchor) {
     const r = anchor.getBoundingClientRect();
-    const w = Math.min(320, window.innerWidth - 16);
-    const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
-    const below = window.innerHeight - r.bottom;
-    $m.css({ left: left + 'px', width: w + 'px' });
-    if (below > 220 || below > r.top) $m.css({ top: r.bottom + 6 + 'px', maxHeight: below - 16 + 'px' });
-    else $m.css({ bottom: window.innerHeight - r.top + 6 + 'px', maxHeight: r.top - 16 + 'px' });
+    const frame = androidFixedFrame();
+    const vv = frame ? window.visualViewport : null;
+    const x = vv?.offsetLeft ?? 0;
+    const y = vv?.offsetTop ?? 0;
+    const width = vv?.width ?? window.innerWidth;
+    const bottom = y + (vv?.height ?? window.innerHeight);
+    const w = Math.max(1, Math.min(320, width - 16));
+    const left = Math.min(Math.max(x + 8, r.left), x + width - w - 8);
+    const below = bottom - r.bottom;
+    const above = r.top - y;
+    const useBelow = below > 220 || below > above;
+    const sx = frame?.sx ?? 1;
+    const sy = frame?.sy ?? 1;
+    const maxHeight = Math.max(1, ((useBelow ? below : above) - 16) / sy);
+    $m.css({ left: (left - (frame?.x ?? 0)) / sx, width: w / sx, maxHeight });
+    const height = Math.min(maxHeight, $m.outerHeight()) * sy;
+    const top = useBelow ? r.bottom + 6 : r.top - height - 6;
+    $m.css({ top: (Math.max(y + 8, top) - (frame?.y ?? 0)) / sy, bottom: 'auto' });
 }
 
 function closeVersionMenu() {
@@ -2258,6 +2270,7 @@ function ensureShell() {
     bodyEl().addEventListener('scroll', syncBackScroll, { passive: true });
     applyLook();
     updateBallToggle();
+    window.addEventListener('resize', fitToViewport);
     window.visualViewport?.addEventListener('resize', fitToViewport);
     window.visualViewport?.addEventListener('scroll', fitToViewport);
     fitToViewport();
@@ -2265,6 +2278,19 @@ function ensureShell() {
 
 const KEYBOARD_MIN = 120;
 const KEYBOARD_REF_RATIO = 0.2;
+
+function androidFixedFrame() {
+    if (!/Android/i.test(navigator.userAgent)) return null;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:100px;height:100px;visibility:hidden;pointer-events:none';
+    document.body.append(probe);
+    const rect = probe.getBoundingClientRect();
+    probe.remove();
+    const sx = rect.width / 100;
+    const sy = rect.height / 100;
+    if (sx <= 0 || sy <= 0) return null;
+    return { x: rect.left, y: rect.top, sx, sy };
+}
 
 function fitToViewport() {
     const ov = document.getElementById('rs_overlay');
@@ -2274,6 +2300,19 @@ function fitToViewport() {
         ov.style.top = vv.offsetTop + 'px';
         ov.style.height = vv.height + 'px';
         ov.classList.toggle('rs_kb', window.innerHeight - vv.height > KEYBOARD_MIN);
+    }
+    const frame = androidFixedFrame();
+    if (frame) {
+        const x = vv?.offsetLeft ?? 0;
+        const y = vv?.offsetTop ?? 0;
+        Object.assign(ov.style, {
+            left: (x - frame.x) / frame.sx + 'px',
+            top: (y - frame.y) / frame.sy + 'px',
+            width: (vv?.width ?? window.innerWidth) / frame.sx + 'px',
+            height: (vv?.height ?? window.innerHeight) / frame.sy + 'px',
+            right: 'auto',
+        });
+        ov.querySelector('#rs_panel').style.maxWidth = '100%';
     }
     applySplitRatio();
 }
@@ -2714,6 +2753,7 @@ async function closePanel(force = false, keepDraft = false) {
     clearTimeout(backTimer);
     cancelAnimationFrame(backRaf);
     state.target = null;
+    window.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('scroll', fitToViewport);
     $('#rs_overlay').remove();
@@ -3216,11 +3256,11 @@ function pzRowHtml(e, side, other, x = {}) {
     const count = e.div && !x.flat ? `<span class="rs_pz_cnt">${x.n} 条</span>` : '';
     const fold = e.div && !x.flat ? `<span class="rs_pz_fold fa-solid ${x.open ? 'fa-chevron-down' : 'fa-chevron-right'}"></span>` : '';
     const pv = e.marker ? '系统占位，没有内容' : e.content.replace(/\s+/g, ' ').trim().slice(0, PZ_PREVIEW);
-    const lead = side === 'src' ? '<span class="rs_cb_hit"><span class="rs_cb"></span></span>' : '<span class="rs_drag fa-solid fa-grip-lines" title="按住拖动排序"></span>';
+    const lead = side === 'src' ? `<button type="button" class="rs_cb_hit" style="min-width:36px;min-height:36px;border:0;background:none;color:inherit" aria-label="选中条目" aria-pressed="${sel}"><span class="rs_cb"></span></button>` : '<span class="rs_drag fa-solid fa-grip-lines" title="按住拖动排序"></span>';
     const divEdit = e.div && !x.flat ? '<span class="rs_icon rs_pz_divedit fa-solid fa-pen" title="查看/编辑这条"></span>' : '';
     const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
     const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
-    const tail = side === 'src' ? divEdit : `${radio}${divEdit}${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
+    const tail = side === 'src' ? (divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>') : `${radio}${divEdit}${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
     const cls = ['rs_pz_row', e.div && 'rs_pz_div', sel && 'rs_pz_sel', side === 'tgt' && !e.enabled && 'rs_pz_off'].filter(Boolean).join(' ');
     return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${tag}${cat}</div>${pv && !pz.open.has(side + e.key) ? `<div class="rs_pz_pv">${escapeHtml(pv)}</div>` : ''}</div>${tail}</div>`;
 }
@@ -3375,7 +3415,7 @@ function pzTapItem(item, target) {
     const $t = $(target);
     if ($t.closest('.rs_pz_card').length) return;
     if ($t.closest('.rs_drag').length) return;
-    if (side === 'src' && $t.closest('.rs_cb_hit').length) {
+    if (side === 'src' && ($t.closest('.rs_cb_hit').length || (!pzEntryOf(side, key)?.div && !$t.closest('.rs_pz_preview').length))) {
         pzToggleSel(key);
         return pzRenderAct();
     }
@@ -3535,7 +3575,7 @@ function pzToggleSel(key, on) {
     if (on ?? !pz.sel.has(key)) pz.sel.add(key);
     else pz.sel.delete(key);
     const sel = pz.sel.has(key);
-    $(`#rs_panel .rs_pz_src_list > .rs_pz_item[data-k="${CSS.escape(key)}"] > .rs_pz_row`).toggleClass('rs_pz_sel', sel);
+    $(`#rs_panel .rs_pz_src_list > .rs_pz_item[data-k="${CSS.escape(key)}"] > .rs_pz_row`).toggleClass('rs_pz_sel', sel).find('.rs_cb_hit').attr('aria-pressed', String(sel));
 }
 
 function pzSelectAll() {
