@@ -1530,6 +1530,26 @@ async function wiRemoveBook(book, data) {
     }
 }
 
+async function wiOrphanBooks(gone) {
+    const c = ctx();
+    const wi = await pzWorldApi();
+    const lore = wi?.world_info?.charLore || [];
+    const goneNames = new Set(gone.map(x => x.avatar.replace(/\.[^.]+$/, '')));
+    const books = new Set(gone.map(x => x.world).filter(Boolean));
+    for (const l of lore) if (goneNames.has(l.name)) (l.extraBooks || []).forEach(b => books.add(b));
+    if ((c.characters || []).some(x => x?.avatar && !('world' in (x.data?.extensions || {})))) return [];
+    const { pu } = await personaInfo();
+    const used = new Set([
+        ...(c.characters || []).map(x => x?.data?.extensions?.world).filter(Boolean),
+        ...lore.filter(l => !goneNames.has(l.name)).flatMap(l => l.extraBooks || []),
+        ...(wi?.selected_world_info || []),
+        pu.persona_description_lorebook,
+        ...Object.values(pu.persona_descriptions || {}).map(d => d?.lorebook),
+    ].filter(Boolean));
+    const names = worldNames();
+    return [...books].filter(b => names.includes(b) && !used.has(b));
+}
+
 async function wiDeleteBook() {
     const book = state.target?.kind === 'world' ? state.target.book : null;
     if (!book) return;
@@ -3197,7 +3217,7 @@ async function pzSetTarget(name) {
         toastr.warning('找不到这个预设');
         return false;
     }
-    pz.tgt = { type: 'p', name, data: preset, undo: [], redo: [], dirty: false };
+    pz.tgt = { type: 'p', name, data: preset, savedPreset: JSON.stringify(preset), undo: [], redo: [], dirty: false };
     await pzInitBaseline(pz.tgt);
     return true;
 }
@@ -4200,7 +4220,12 @@ async function pzSave() {
     try {
         const pm = await pzPM();
         if (!pm) throw new Error('找不到预设管理器');
-        const before = structuredClone(pzStored(pm, t.name)?.preset || null);
+        const before = await pzLoadPreset(t.name);
+        if (!before || JSON.stringify(before) !== t.savedPreset) {
+            t.saveError = true;
+            toastr.warning('目标预设已在别处改动或删除。请重新打开预设，避免覆盖现有数据');
+            return;
+        }
         if (!t.originalSaved) {
             const original = await idbUpdate(pzOriginalKey(t), existing => Array.isArray(existing[0]) ? existing : [[...t.original]]);
             if (original) {
@@ -4208,11 +4233,22 @@ async function pzSave() {
                 t.originalSaved = true;
             } else toastr.warning('原版对照暂未写入');
         }
+        const removed = pzRemoved({ ...t, data: submitted }, before);
+        if (removed.length && !await binAdd(removed)) {
+            t.saveError = true;
+            toastr.error('回收站备份失败，原预设未更改');
+            return;
+        }
+        if (JSON.stringify(await pzLoadPreset(t.name)) !== t.savedPreset) {
+            t.saveError = true;
+            toastr.warning('备份期间目标预设已改变，没有覆盖');
+            return;
+        }
         const ok = await pzWrite(pm, t.name, submitted);
         if (!ok) { t.saveError = true; return; }
+        t.savedPreset = JSON.stringify(submitted);
         t.dirty = JSON.stringify(pzSnap(t)) !== JSON.stringify(pzSnap({ data: submitted }));
         toastr.success(t.dirty ? '已保存提交的内容，后续改动尚未保存' : '预设缝合已保存');
-        if (before && !await binAdd(pzRemoved({ ...t, data: submitted }, before))) toastr.warning('已保存，删除项未能写入回收站');
     } catch (error) {
         t.saveError = true;
         console.error('[重生成拼接] 保存失败', error);
@@ -8464,9 +8500,10 @@ async function shelfDelete(ids) {
     const cur = items.find(x => x.cur);
     if (cur) return toastr.warning(`「${cur.name}」正在用，先换成别的再删`);
     const what = kind === 'char' ? '角色' : '人设';
-    const tip = kind === 'char' ? '角色卡会放进回收站，聊天文件会保留' : '人设会放进回收站';
+    const tip = kind === 'char' ? '角色卡会放进回收站，关联聊天文件会一起删除。专用世界书会另外确认' : '人设会放进回收站';
     if (!(await askConfirm(`删除${items.length === 1 ? `「${items[0].name}」` : `${items.length} 个${what}`}？${tip}`))) return;
     let n = 0;
+    const gone = [];
     for (const x of items) {
         if (kind === 'char') {
             const card = await apiPost('/api/characters/export', { format: 'png', avatar_url: x.id });
@@ -8475,9 +8512,12 @@ async function shelfDelete(ids) {
                 toastr.error(`「${x.name}」没能备份进回收站，为了安全没有删`);
                 continue;
             }
-            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: false });
+            if (currentChar()?.avatar === x.id || !ctx().characters.some(ch => ch.avatar === x.id)) continue;
+            const world = ctx().characters.find(ch => ch.avatar === x.id)?.data?.extensions?.world || '';
+            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: true });
             if (!res?.ok) continue;
             delete c.tagMap[x.id];
+            gone.push({ avatar: x.id, world });
             n++;
         } else {
             const { pu, cur: activeId } = await personaInfo();
@@ -8505,6 +8545,17 @@ async function shelfDelete(ids) {
     }
     ids.forEach(id => shelf.sel.delete(id));
     toastr[n === items.length ? 'success' : 'warning'](`删掉了 ${n} 个${n < items.length ? `，${items.length - n} 个没删成` : ''}`);
+    if (gone.length) await shelfDropBooks(gone);
+}
+
+async function shelfDropBooks(gone) {
+    const books = await wiOrphanBooks(gone);
+    if (!books.length) return;
+    if (!(await askConfirm(`${books.map(b => `「${b}」`).join('')}只给刚删的卡用，要一起删掉吗？会放进回收站，${BIN_DAYS} 天内能恢复`))) return;
+    let n = 0;
+    for (const b of books) if (await wiRemoveBook(b)) n++;
+    await syncLists(true);
+    toastr[n === books.length ? 'success' : 'warning'](`删掉了 ${n} 本世界书${n < books.length ? `，${books.length - n} 本没删成` : ''}`);
 }
 
 const CROP_W = 200;
@@ -10104,19 +10155,14 @@ async function chatGet(x) {
 
 async function ccRemove(x) {
     const body = await chatGet(x);
-    if (Array.isArray(body) && body.length > 1) {
-        if (!(await binAdd({ type: 'chat', label: x.file_id, sub: `${x.owner} · ${body.length - 1} 条`, data: { group: x.group || null, avatar: x.avatar || null, owner: x.owner, file_id: x.file_id, chat: body } }))) {
-            toastr.error(`「${x.file_id}」没能备份进回收站，为了安全没有删`);
-            return false;
-        }
+    if (!Array.isArray(body) || !body.length) {
+        toastr.error(`「${x.file_id}」读不到有效内容，已保留文件`);
+        return false;
     }
-    const first = await chatApi('delete', x);
-    if (first?.ok) return true;
-    const why = first ? await first.text().catch(() => '') : '';
-    if (first?.status !== 404 && !/not\s*found/i.test(why)) return false;
-    if (Array.isArray(body) && body.length) return false;
-    const stub = [{ user_name: 'User', character_name: x.owner, create_date: Date.now(), chat_metadata: {} }];
-    if (!(await chatApi('save', x, stub))?.ok) return false;
+    if (!await binAdd({ type: 'chat', label: x.file_id, sub: `${x.owner} · ${body.length - 1} 条`, data: { group: x.group || null, avatar: x.avatar || null, owner: x.owner, file_id: x.file_id, chat: body } })) {
+        toastr.error(`「${x.file_id}」没能备份进回收站，为了安全没有删`);
+        return false;
+    }
     return !!(await chatApi('delete', x))?.ok;
 }
 
