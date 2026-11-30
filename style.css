@@ -3663,7 +3663,17 @@ body > #rs_cp {
     max-width: 42%;
     text-overflow: ellipsis;
 }
-#rs_panel .rs_pz_edit_head > select { flex: none; width: 3.5em; }
+#rs_panel .rs_pz_edit_head > select {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: none;
+    box-sizing: border-box;
+    width: calc(2em + 14px);
+    min-width: calc(2em + 14px);
+    padding-inline: 5px;
+    text-align: center;
+    text-align-last: center;
+}
 #rs_panel .rs_pz_edit_head > .rs_editor_tools {
     flex: none;
     align-items: center;
