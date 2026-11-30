@@ -3823,3 +3823,34 @@ body > #rs_cp {
 @media (max-width: 759px) {
     #rs_panel .rs_tree_nodes { max-height: 46%; overflow: auto; flex-shrink: 0; }
 }
+
+#rs_ball_menu {
+    position: fixed;
+    z-index: 9999;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    box-sizing: border-box;
+    width: 204px;
+    overflow: auto;
+    padding: 5px;
+    border: 1px solid var(--SmartThemeBorderColor, #bbb);
+    border-radius: 12px;
+    background: var(--SmartThemeBlurTintColor, #fff);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: var(--SmartThemeBodyColor, #222);
+    box-shadow: 0 6px 24px #0003;
+}
+#rs_ball_menu button {
+    min-height: 40px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+#rs_ball_menu button:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}

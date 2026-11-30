@@ -2258,6 +2258,22 @@ const isDirty = () => {
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
+const PANEL_LABELS = {
+    "msg": "楼层",
+    "char": "角色卡",
+    "persona": "用户人设",
+    "world": "世界书",
+    "preset": "预设缝合",
+    "regex": "正则",
+    "css": "美化",
+    "fav": "收藏",
+    "gen": "生成记录",
+    "tree": "分支管理",
+    "api": "API",
+    "bin": "回收站",
+    "set": "设置"
+};
+
 function ensureShell() {
     if ($('#rs_overlay').length) return;
     $('body').append(`
@@ -2265,19 +2281,7 @@ function ensureShell() {
   <div id="rs_panel">
     <div class="rs_bar rs_top">
       <select class="rs_kind text_pole">
-        <option value="msg">楼层</option>
-        <option value="char">角色卡</option>
-        <option value="persona">用户人设</option>
-        <option value="world">世界书</option>
-        <option value="preset">预设缝合</option>
-        <option value="regex">正则</option>
-        <option value="css">美化</option>
-        <option value="fav">收藏</option>
-        <option value="gen">生成记录</option>
-        <option value="tree">分支管理</option>
-        <option value="api">API</option>
-        <option value="bin">回收站</option>
-        <option value="set">设置</option>
+        ${Object.entries(PANEL_LABELS).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join('')}
       </select>
       <div class="rs_bar_title rs_title"></div>
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
@@ -9409,20 +9413,59 @@ async function syncLists(force) {
     await Promise.allSettled([ctx().getCharacters?.(), wi?.updateWorldInfoList?.()]);
 }
 
-async function openFromBall() {
-    if ($('#rs_overlay').length) return;
-    await syncLists();
-    if ($('#rs_overlay').length) return;
-    const first = settings().lastKind in LOADERS ? settings().lastKind : 'msg';
-    const order = [first, ...Object.keys(LOADERS).filter(k => k !== first)];
-    for (const k of order) {
-        const t = await LOADERS[k]();
-        if (t) {
-            showTarget(t);
+let openingFromBall = false;
+
+async function openFromBall(kind) {
+    if (openingFromBall || $('#rs_overlay').length) return;
+    openingFromBall = true;
+    try {
+        closeBallMenu();
+        await syncLists();
+        if ($('#rs_overlay').length) return;
+        if (kind) {
+            await switchTarget(LOADERS[kind]);
             return;
         }
+        const first = Object.hasOwn(LOADERS, settings().lastKind) ? settings().lastKind : 'msg';
+        for (const k of [first, ...Object.keys(LOADERS).filter(k => k !== first)]) {
+            if (await switchTarget(LOADERS[k])) return;
+        }
+    } catch (error) {
+        console.warn('[重生成拼接] 打开面板失败', error);
+        toastr.error('暂时打开不了这个面板');
+    } finally {
+        openingFromBall = false;
     }
 }
+
+function closeBallMenu() {
+    $('#rs_ball_menu').remove();
+    $('#rs_ball').attr('aria-expanded', 'false');
+}
+
+function toggleBallMenu(anchor) {
+    if ($('#rs_ball_menu').length) return closeBallMenu();
+    if ($('#rs_overlay').length) return;
+    const menu = $(
+        `<div id="rs_ball_menu" role="group" aria-label="打开插件面板">${Object.entries(PANEL_LABELS)
+            .map(([kind, label]) => `<button type="button" data-kind="${kind}">${label}</button>`).join('')}</div>`
+    ).appendTo('body')[0];
+    const rect = anchor.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const width = viewport?.width ?? window.innerWidth;
+    const height = viewport?.height ?? window.innerHeight;
+    const inset = 8;
+    menu.style.maxWidth = Math.max(0, width - inset * 2) + 'px';
+    menu.style.maxHeight = Math.max(0, height - inset * 2) + 'px';
+    const x = rect.left + rect.width / 2 < left + width / 2 ? rect.right + inset : rect.left - menu.offsetWidth - inset;
+    const y = rect.top + rect.height / 2 - menu.offsetHeight / 2;
+    menu.style.left = Math.max(left + inset, Math.min(x, left + width - menu.offsetWidth - inset)) + 'px';
+    menu.style.top = Math.max(top + inset, Math.min(y, top + height - menu.offsetHeight - inset)) + 'px';
+    anchor.setAttribute('aria-expanded', 'true');
+}
+
 
 const QUICK_FORMATS = [
     ['<></>', '<>{selection}</>'],
@@ -9992,6 +10035,18 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_undo', () => pzStep(true))
         .on('click', '#rs_panel .rs_pz_redo', () => pzStep(false))
         .on('click', '#rs_panel .rs_pz_save', pzSave)
+        .on('click', '#rs_ball_menu button', function () {
+            const kind = this.dataset.kind;
+            if (Object.hasOwn(LOADERS, kind)) openFromBall(kind);
+        })
+        .on('pointerdown', e => {
+            if (!$(e.target).closest('#rs_ball, #rs_ball_menu').length && $('#rs_ball_menu').length) closeBallMenu();
+        })
+        .on('keydown', e => {
+            if (e.key !== 'Escape' || !$('#rs_ball_menu').length) return;
+            closeBallMenu();
+            document.getElementById('rs_ball')?.focus();
+        })
         .on('click', '#rs_wand_open', () => {
             $('#extensionsMenu').hide();
             openFromBall();
@@ -10391,15 +10446,16 @@ function placeBall(x, y) {
 }
 
 function renderBall() {
+    closeBallMenu();
     $('#rs_ball').remove();
     updateBallToggle();
     const s = settings();
     if (!s.ball) return;
 
-    const $b = $('<div id="rs_ball" title="打开编辑面板"></div>').appendTo('body');
+    const $b = $('<div id="rs_ball" role="button" tabindex="0" aria-label="选择插件面板" aria-expanded="false" title="选择插件面板"></div>').appendTo('body');
     $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px' });
     if (s.ballDock) {
-        $b.addClass('rs_ball_docked').attr('data-edge', s.ballDock).attr('title', '打开编辑面板，长按展开悬浮球').text(s.ballDock === 'left' ? '›' : '‹');
+        $b.addClass('rs_ball_docked').attr('data-edge', s.ballDock).attr('title', '选择插件面板，长按展开悬浮球').text(s.ballDock === 'left' ? '›' : '‹');
     } else if (s.ballImage && s.ballShape !== 'original') {
         $b.addClass('rs_ball_img').css('background-image', `url("${String(s.ballImage).replace(/"/g, '%22')}")`);
     } else if (s.ballImage) {
@@ -10442,7 +10498,10 @@ function renderBall() {
             drag.moved = true;
             clearTimeout(drag.timer);
         }
-        if (drag.moved) placeBall(drag.l + dx, drag.t + dy);
+        if (drag.moved) {
+            if ($('#rs_ball_menu').length) closeBallMenu();
+            placeBall(drag.l + dx, drag.t + dy);
+        }
     });
 
     el.addEventListener('pointerup', () => {
@@ -10456,7 +10515,14 @@ function renderBall() {
             ctx().saveSettingsDebounced();
             return;
         }
-        openFromBall();
+        toggleBallMenu(el);
+    });
+
+    el.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        toggleBallMenu(el);
+        document.querySelector('#rs_ball_menu button')?.focus();
     });
 
     el.addEventListener('pointercancel', () => {
@@ -11095,7 +11161,10 @@ jQuery(() => {
     window.visualViewport?.addEventListener('resize', () => { if (tap) keepInView(); });
     addWandMenu();
     setTimeout(addWandMenu, 1500);
+    window.visualViewport?.addEventListener('resize', closeBallMenu);
+    window.visualViewport?.addEventListener('scroll', closeBallMenu);
     window.addEventListener('resize', () => {
+        closeBallMenu();
         const el = document.getElementById('rs_ball');
         if (el) placeBall(el.offsetLeft, el.offsetTop);
     });
