@@ -1029,7 +1029,8 @@ async function postCharUpdate(body) {
 const lf = v => String(v ?? '').replace(/\r\n?/g, '\n');
 
 async function savedTarget(key, initial, rest) {
-    return { refs: await buildRefs(key, initial), key, ref: 0, initial, saveLabel: '保存', closeAfterSave: false, ...rest };
+    const [refs, original] = await Promise.all([buildRefs(key, initial), key ? idbGet('editOriginal:' + key) : []]);
+    return { refs, original: typeof original[0] === 'string' ? original[0] : initial, originalSaved: typeof original[0] === 'string', key, ref: 0, initial, saveLabel: '保存', closeAfterSave: false, ...rest };
 }
 
 function nameLabels(list, curMark) {
@@ -1527,11 +1528,12 @@ function renderBack() {
     const find = boxOpen('find') ? findRanges(text) : null;
     if (find) updateFindInfo(find.length);
 
-    let ranges = [];
-    let cls = '';
-    if (find?.length) {
-        [ranges, cls] = [find, 'rs_find'];
-    }
+    const original = state.target?.original ?? state.target?.initial ?? text;
+    const changed = original !== text;
+    $('#rs_panel .rs_body_changes').toggle(changed).attr('aria-pressed', String(state.showChanges && changed));
+    if (state.showChanges) renderRef();
+    const ranges = find?.length ? find : editedRanges(original, text);
+    const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
     $back.html(backHtml(text, ranges, cls, caret) + (text.endsWith('\n') ? '\u200b' : ''));
     syncBackScroll();
@@ -1960,6 +1962,7 @@ const state = {
     target: null,
     ref: 0,
     used: new Set(),
+    showChanges: false,
 
     caret: null,
     undo: [],
@@ -2026,7 +2029,7 @@ function ensureShell() {
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-star" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤销"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="恢复"></div>
@@ -2058,13 +2061,12 @@ function ensureShell() {
 
     <div class="rs_pz">
       <div class="rs_pz_sec">
-        <div class="rs_bar rs_pz_head">
+        <div class="rs_bar rs_pz_head rs_pz_source_head">
           <span class="rs_pz_label">来源</span>
           <select class="rs_pz_kind text_pole"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="w">世界书</option><option value="f">导入的文件</option></select>
           <select class="rs_pz_src text_pole"></select>
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
-        </div>
-        <div class="rs_pz_actions">
+
           <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
           <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <button type="button" class="rs_plain_action rs_pz_all">全选</button>
@@ -2083,7 +2085,7 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tkind text_pole"><option value="p">预设</option><option value="w">世界书</option></select>
           <select class="rs_pz_tgt text_pole"></select>
-          <button type="button" class="rs_pz_save rs_plain_action">保存</button>
+          <button type="button" class="rs_pz_save" aria-live="polite" disabled>已保存</button>
         </div>
         <div class="rs_pz_actions">
           <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索条目" placeholder="搜索">
@@ -2229,6 +2231,7 @@ function showTarget(t) {
     shelfClose();
     if (!t) return;
     ensureShell();
+    state.showChanges = false;
     $('#rs_panel').removeClass('rs_ref_open');
     $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
     $('#rs_panel .rs_find_box, #rs_panel .rs_lib_box').hide();
@@ -2451,6 +2454,10 @@ function useRefWhole() {
 
 function renderRef() {
     const t = state.target;
+    if (state.showChanges) {
+        $('#rs_panel .rs_ref_pane').html(pzDiffHtml(t.original ?? t.initial, bodyEl().value, '原版'));
+        return;
+    }
     const refText = t.refs[state.ref]?.text ?? '';
     if (!refText.trim()) {
         const tip = t.kind === 'msg' ? '' : '还没有存档。保存后会自动留存改前和改后的内容，之后可以在这里对比。';
@@ -2519,6 +2526,7 @@ function insertSentence(text) {
 }
 
 function onBodyInput() {
+    if (!saving) $('#rs_panel .rs_save').text(state.target?.saveLabel || '保存');
     const ta = bodyEl();
     if (!state.typing) pushUndo();
     state.typing = true;
@@ -2665,25 +2673,36 @@ async function onSave() {
         return;
     }
     saving = true;
-    const $btn = $('#rs_panel .rs_save').addClass('rs_off');
+    const $btn = $('#rs_panel .rs_save').addClass('rs_off').text('保存中…').attr('aria-busy', 'true');
     let ok = false;
     try {
+        if (t.key && !t.originalSaved) {
+            const original = await idbUpdate('editOriginal:' + t.key, list => list.length ? list : [t.original ?? t.initial]);
+            if (original) {
+                t.original = original[0];
+                t.originalSaved = true;
+            }
+        }
         ok = await t.save(text);
     } catch (e) {
         console.error('[重生成拼接] 保存失败', e);
         toastr.error('保存失败，内容还在面板里，可以再试一次');
     } finally {
         saving = false;
-        $btn.removeClass('rs_off');
+        $btn.removeClass('rs_off').attr('aria-busy', 'false');
     }
+    if (state.target !== t) return;
+    $btn.text(ok ? (bodyEl().value === text ? '已保存' : t.saveLabel) : '保存失败 · 重试');
     if (!ok) return;
-    clearDraft();
+    if (bodyEl().value === text) clearDraft();
     if (t.closeAfterSave) {
         closePanel(true);
         return;
     }
+    const isNew = t.saveLabel === '新建';
     t.initial = text;
-    reloadCurrent();
+    if (isNew) reloadCurrent();
+    else renderBack();
 }
 
 async function reloadCurrent() {
@@ -3217,13 +3236,24 @@ function pzCmpHtml(e, side) {
     return fields + (lf(change.before) !== lf(e.content) ? pzDiffHtml(change.before, e.content, '原版') : '');
 }
 
+function pzInlineChanges(e, side) {
+    const before = pzOriginalChange(e, side)?.before ?? e.content;
+    return backHtml(e.content, editedRanges(lf(before), lf(e.content)), 'rs_changed', -1)
+        + (e.content.endsWith('\n') ? '\u200b' : '');
+}
+
+function syncPresetMarks(field) {
+    const marks = field.parentElement.querySelector('.rs_pz_text_marks');
+    if (marks) marks.scrollTop = field.scrollTop;
+}
+
 function pzCardHtml(e, side) {
     const roles = PZ_ROLES.map(([v, t]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${t}</option>`).join('');
     const showRole = !(side === 'tgt' && pzIsWorld());
     const diff = pzCmpHtml(e, side);
     return `<div class="rs_pz_card">
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称">${showRole ? `<select class="rs_pz_cf text_pole" data-f="role">${roles}</select>` : ''}</div>
-  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
+  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
   ${side === 'tgt' && !e.marker ? '<div class="rs_pz_card_foot"><button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button></div>' : ''}
 </div>`;
@@ -3240,6 +3270,7 @@ function pzFitCards() {
 }
 
 function pzFit(el) {
+    el.onscroll = () => syncPresetMarks(el);
     const list = el.closest('.rs_pz_list');
     const max = Math.max(PZ_CARD_MIN, (list?.clientHeight || window.innerHeight / 2) - 110);
     el.style.height = 'auto';
@@ -3402,6 +3433,7 @@ function pzSetField(side, e, f, v, session) {
     p[pzIsWorld() && f === 'name' ? 'comment' : f] = v;
     e[f] = v;
     pz.tgt.dirty = true;
+    pz.tgt.saveError = false;
     pzButtons();
 }
 const PZ_CMP_DELAY = 350;
@@ -3425,6 +3457,12 @@ function pzRefreshCmp(item, side, e) {
     const diff = pzCmpHtml(e, side);
     box.hidden = !diff;
     box.innerHTML = diff;
+    const field = item.querySelector('.rs_pz_ct');
+    const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
+    if (marks) {
+        marks.innerHTML = pzInlineChanges(e, side);
+        syncPresetMarks(field);
+    }
     const name = item.querySelector('.rs_pz_row .rs_pz_name');
     name?.querySelector('.rs_pz_tag')?.remove();
     name?.insertAdjacentHTML('beforeend', pzChangeBadge(e, side));
@@ -3525,7 +3563,9 @@ function pzButtons() {
     const t = pz.tgt;
     $('#rs_panel .rs_pz_undo').toggle(!!t?.undo.length);
     $('#rs_panel .rs_pz_redo').toggle(!!t?.redo.length);
-    $('#rs_panel .rs_pz_save').toggleClass('rs_off', !t?.dirty).text(t?.dirty ? '保存' : '已保存');
+    const status = t?.saving ? '保存中…' : t?.saveError ? '失败 · 重试' : t?.dirty ? '保存' : '已保存';
+    $('#rs_panel .rs_pz_save').prop('disabled', !t?.dirty || !!t.saving)
+        .attr('aria-busy', String(!!t?.saving)).attr('data-state', t?.saveError ? 'error' : t?.dirty ? 'dirty' : 'saved').text(status);
 }
 
 const pzSrcOn = e => !pz.src?.v.startsWith('f:') && !!e.enabled;
@@ -3794,43 +3834,36 @@ function pzRemoved(t, before) {
 
 async function pzSave() {
     const t = pz.tgt;
-    if (!t?.dirty) return;
-    const world = t.type === 'w';
-    const pm = world ? null : await pzPM();
-    const before = world ? structuredClone(await ctx().loadWorldInfo(t.name)) : structuredClone(pzStored(pm, t.name)?.preset || null);
-    const write = d => (world ? pzWriteWorld(t.name, d) : pzWrite(pm, t.name, d));
-    const $btn = $('#rs_panel .rs_pz_save').addClass('rs_off');
+    if (!t?.dirty || t.saving) return;
     const submitted = structuredClone(t.data);
-    if (!t.originalSaved) {
-        const original = await idbUpdate(pzOriginalKey(t), existing => Array.isArray(existing[0]) ? existing : [[...t.original]]);
-        if (original) {
-            t.original = new Map(original[0]);
-            t.originalSaved = true;
-        } else toastr.warning('原版对照暂未写入，可在当前面板查看');
-    }
-    let ok = false;
+    t.saving = true;
+    t.saveError = false;
+    pzButtons();
     try {
-        ok = await write(submitted);
-    } catch (e) {
-        console.error('[重生成拼接] 保存失败', e);
-        toastr.error('保存失败');
+        const world = t.type === 'w';
+        const pm = world ? null : await pzPM();
+        if (!world && !pm) throw new Error('找不到预设管理器');
+        const before = world ? structuredClone(await ctx().loadWorldInfo(t.name)) : structuredClone(pzStored(pm, t.name)?.preset || null);
+        if (!t.originalSaved) {
+            const original = await idbUpdate(pzOriginalKey(t), existing => Array.isArray(existing[0]) ? existing : [[...t.original]]);
+            if (original) {
+                t.original = new Map(original[0]);
+                t.originalSaved = true;
+            } else toastr.warning('原版对照暂未写入');
+        }
+        const ok = world ? await pzWriteWorld(t.name, submitted) : await pzWrite(pm, t.name, submitted);
+        if (!ok) { t.saveError = true; return; }
+        t.dirty = JSON.stringify(pzSnap(t)) !== JSON.stringify(pzSnap({ type: t.type, data: submitted }));
+        toastr.success(t.dirty ? '已保存提交的内容，后续改动尚未保存' : '预设缝合已保存');
+        if (before && !await binAdd(pzRemoved({ ...t, data: submitted }, before))) toastr.warning('已保存，删除项未能写入回收站');
+    } catch (error) {
+        t.saveError = true;
+        console.error('[重生成拼接] 保存失败', error);
+        toastr.error('保存失败，改动仍在编辑框');
+    } finally {
+        t.saving = false;
+        if (pz.tgt === t) pzButtons();
     }
-    $btn.removeClass('rs_off');
-    if (!ok) return;
-    if (before) await binAdd(pzRemoved({ ...t, data: submitted }, before));
-    t.dirty = JSON.stringify(pzSnap(t)) !== JSON.stringify(pzSnap({ type: t.type, data: submitted }));
-    if (pz.tgt === t && !t.dirty) pzRender();
-    else pzButtons();
-    toastr.success(`「${t.name}」已保存，点这里撤回`, '', {
-        onclick: async () => {
-            if (!before || !(await write(before))) return;
-            if (state.target?.kind === 'preset' && pz.tgt?.name === t.name && pz.tgt.type === t.type && !pz.tgt.dirty) {
-                await pzSetTarget(t.name, t.type);
-                pzRender();
-            }
-            toastr.info('已撤回');
-        },
-    });
 }
 const PZ_DIFF_MAX = 600000;
 const PZ_CHAR_MAX = 250000;
@@ -3855,6 +3888,51 @@ function pzLcs(A, B) {
     while (i < n) ops.push(['-', i++, j]);
     while (j < m) ops.push(['+', i, j++]);
     return ops;
+}
+
+function editedRanges(original, current) {
+    if (original === current || !current) return [];
+    const a = original.split('\n');
+    const b = current.split('\n');
+    const offsets = [];
+    let offset = 0;
+    for (const line of b) { offsets.push(offset); offset += line.length + 1; }
+    if (a.length * b.length > PZ_DIFF_MAX) {
+        let left = 0;
+        let right = 0;
+        while (left < Math.min(original.length, current.length) && original[left] === current[left]) left++;
+        while (right < Math.min(original.length, current.length) - left && original.at(-right - 1) === current.at(-right - 1)) right++;
+        return left < current.length - right ? [[left, current.length - right]] : [];
+    }
+    const ops = pzLcs(a, b);
+    const ranges = [];
+    for (let i = 0; i < ops.length;) {
+        if (ops[i][0] === ' ') { i++; continue; }
+        const removed = [];
+        const added = [];
+        while (i < ops.length && ops[i][0] !== ' ') {
+            const [op, oldIndex, newIndex] = ops[i++];
+            if (op === '-') removed.push(a[oldIndex]);
+            else added.push(newIndex);
+        }
+        added.forEach((line, index) => {
+            const old = removed[index];
+            const next = b[line];
+            const base = offsets[line];
+            if (old === undefined || old.length * next.length > PZ_CHAR_MAX) {
+                if (next) ranges.push([base, base + next.length]);
+                return;
+            }
+            for (const [op, , pos] of pzLcs(old, next)) {
+                if (op !== '+') continue;
+                const begin = base + pos;
+                const last = ranges.at(-1);
+                if (last?.[1] === begin) last[1]++;
+                else ranges.push([begin, begin + 1]);
+            }
+        });
+    }
+    return ranges;
 }
 
 function pzCharHtml(a, b, side) {
@@ -8454,6 +8532,7 @@ function toggleEditorSize(field, button) {
     if (field.matches('.rs_body_text')) {
         keep.push(panel.querySelector('.rs_save')?.closest('.rs_bar'), field.parentElement.querySelector('.rs_body_back'));
     }
+    if (field.matches('.rs_pz_ct')) keep.push(field.parentElement.querySelector('.rs_pz_text_marks'));
     if (field.matches('.rs_rx_reptext')) keep.push(field.parentElement.querySelector('.rs_rx_hl'));
     for (const node of path) node.classList.add('rs_editor_branch');
     for (const node of keep) node?.classList.add('rs_editor_keep');
@@ -9113,6 +9192,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_close', () => closePanel())
         .on('change', '#rs_panel .rs_ref', function () {
+            state.showChanges = false;
             state.ref = Number(this.value);
             state.used = new Set();
             updateRefButtons();
@@ -9164,7 +9244,18 @@ function bindPanelEvents() {
             this.parentElement.classList.remove('rs_focus');
             renderBack();
         })
+        .on('click', '#rs_panel .rs_body_changes', function () {
+            state.showChanges = !state.showChanges;
+            $('#rs_panel').toggleClass('rs_ref_open', state.showChanges);
+            $('#rs_panel .rs_ref_fold').attr('aria-expanded', String(state.showChanges));
+            renderBack();
+            if (!state.showChanges) renderRef();
+            applySplitRatio();
+        })
         .on('click', '#rs_panel .rs_ref_fold', function () {
+            state.showChanges = false;
+            renderRef();
+            $('#rs_panel .rs_body_changes').attr('aria-pressed', 'false');
             const open = this.closest('#rs_panel').classList.toggle('rs_ref_open');
             this.setAttribute('aria-expanded', String(open));
             applySplitRatio();
