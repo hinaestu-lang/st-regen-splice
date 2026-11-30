@@ -1723,7 +1723,7 @@ async function renderLib() {
   </div>
   <div class="rs_icon rs_lib_del fa-solid fa-xmark" title="删除"></div>
 </div>`).join('')
-        : `<div class="rs_empty">${q ? '没有找到' : '还没有素材。在参考区点选句子后点「收藏」，或者在正文里选中文字后点「收藏选中」。'}</div>`);
+        : `<div class="rs_empty">${q ? '没有找到' : '暂无素材'}</div>`);
 }
 
 async function useLibItem(id) {
@@ -2016,7 +2016,7 @@ function ensureShell() {
       <button type="button" class="rs_pz_card_btn rs_editor_full rs_active_full" hidden aria-pressed="false">放大</button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
     </div>
     <div class="rs_pickers"></div>
-    <div class="rs_bar">
+    <div class="rs_bar rs_ref_controls">
       <div class="rs_bar_title">参考</div>
       <div class="rs_icon rs_diff fa-solid fa-highlighter" title="标出正文里没有的句子"></div>
       <div class="rs_icon rs_use fa-solid fa-file-import" title="整篇换成这一版"></div>
@@ -2025,26 +2025,26 @@ function ensureShell() {
       <select class="rs_ref text_pole"></select>
     </div>
     <div class="rs_ref_pane"></div>
-    <div class="rs_grip"><span></span></div>
+    <div class="rs_grip rs_ref_grip"><span></span></div>
     <div class="rs_bar">
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-star" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤销"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="恢复"></div>
       <div class="rs_icon rs_ver_add fa-solid fa-bookmark" title="存为版本"></div>
       <div class="menu_button rs_save">保存</div>
     </div>
-    <div class="rs_lib_box">
+    <div class="rs_lib_box" style="display:none">
       <div class="rs_lib_head">
         <input type="text" class="rs_lib_q" placeholder="搜素材">
         <div class="menu_button rs_lib_add">收藏选中</div>
       </div>
       <div class="rs_lib_list"></div>
     </div>
-    <div class="rs_find_box">
+    <div class="rs_find_box" style="display:none">
       <div class="rs_find_row">
         <input type="text" class="rs_find_q" placeholder="查找">
         <span class="rs_find_info"></span>
@@ -2067,18 +2067,16 @@ function ensureShell() {
           <select class="rs_pz_kind text_pole"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="w">世界书</option><option value="f">导入的文件</option></select>
           <select class="rs_pz_src text_pole"></select>
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
-        </div>
-        <div class="rs_pz_filter">
-          <input type="text" class="rs_pz_q" data-side="src" placeholder="搜索名称或内容">
-          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
+          <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
+          <details class="rs_pz_tools"><summary>工具</summary><div class="rs_pz_tools_pop"><details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="src" title="全部展开/收起分类" aria-label="全部展开/收起分类"></div>
-          <div class="rs_icon rs_pz_all fa-solid fa-check-double" title="全选列表里的"></div>
+          <div class="rs_icon rs_pz_all fa-solid fa-check-double" title="全选列表里的"></div></div></details>
         </div>
         <div class="rs_pz_cats" data-side="src"></div>
         <div class="rs_pz_list rs_pz_src_list"></div>
       </div>
       <div class="rs_grip"><span></span></div>
-      <div class="rs_bar rs_pz_act">
+      <div class="rs_bar rs_pz_act" style="display:none">
         <span class="rs_pz_count"></span>
         <div class="rs_pz_pos">插到最后</div>
         <div class="menu_button rs_pz_insert">插入</div>
@@ -2088,17 +2086,15 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tkind text_pole"><option value="p">预设</option><option value="w">世界书</option></select>
           <select class="rs_pz_tgt text_pole"></select>
-          <div class="rs_icon rs_pz_undo fa-solid fa-rotate-left" title="撤回"></div>
-          <div class="rs_icon rs_pz_redo fa-solid fa-rotate-right" title="重做"></div>
           <div class="menu_button rs_pz_save">保存</div>
-        </div>
-        <div class="rs_pz_filter">
-          <input type="text" class="rs_pz_q" data-side="tgt" placeholder="搜索名称或内容">
-          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
+          <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索条目" placeholder="搜索">
+          <details class="rs_pz_tools"><summary>工具</summary><div class="rs_pz_tools_pop"><details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="tgt" title="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_tokbtn fa-solid fa-chart-simple" title="统计 token"></div>
           <div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案" aria-label="开关方案"></div>
           <div class="rs_icon rs_pz_use fa-solid fa-circle-play" title="切换到这个预设"></div>
+<div class="rs_icon rs_pz_undo fa-solid fa-rotate-left" title="撤回"></div>
+<div class="rs_icon rs_pz_redo fa-solid fa-rotate-right" title="重做"></div></div></details>
         </div>
 
         <div class="rs_pz_tokbar"></div>
@@ -2233,6 +2229,10 @@ function showTarget(t) {
     shelfClose();
     if (!t) return;
     ensureShell();
+    $('#rs_panel').removeClass('rs_ref_open');
+    $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
+    $('#rs_panel .rs_find_box, #rs_panel .rs_lib_box').hide();
+    $('#rs_panel .rs_find_btn, #rs_panel .rs_lib_btn').removeClass('rs_on');
     clearSel();
     if (state.target?.kind === 'preset' && t.kind !== 'preset') pzReset();
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
@@ -3486,6 +3486,7 @@ function pzRenderAct() {
         if (!o) add++;
         else if (!pzSame(o, e)) rep++;
     });
+    $('#rs_panel .rs_pz > .rs_pz_act').toggle(!!picks.length);
     $('#rs_panel .rs_pz_count').text(picks.length ? `已选 ${picks.length}` : '未选择');
     $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_picking', add + rep > 0);
     $('#rs_panel .rs_pz_pos').toggleClass('rs_off', !(add + rep));
@@ -6811,7 +6812,7 @@ const GEN_WI_POS = ['角色前', '角色后', '作者注释前', '作者注释�
 const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文' };
 const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展' };
 const GEN_TC = [['instruction', '系统提示', '预设'], ['charDescription', '角色描述', '角色卡'], ['charPersonality', '角色性格', '角色卡'], ['scenarioText', '场景', '角色卡'], ['userPersona', '用户人设', '人设'], ['worldInfoString', '世界书', '世界书'], ['examplesString', '对话示例', '角色卡'], ['summarizeString', '总结', '扩展'], ['authorsNoteString', '作者注释', '扩展'], ['chatVectorsString', '向量记忆', '扩展'], ['dataBankVectorsString', '资料库', '扩展'], ['mesSendString', '聊天记录', '聊天']];
-const gen = { list: [], saved: null, cur: null, open: null, keyword: '', groups: new Set(), searchClosed: new Set(), exp: new Set() };
+const gen = { list: [], saved: null, cur: null, open: null, keyword: '', ordered: false, presetPreview: null, groups: new Set(), searchClosed: new Set(), exp: new Set() };
 
 async function genSaved() {
     if (!gen.saved) {
@@ -6967,6 +6968,8 @@ async function genFor(i) {
     showTarget(await LOADERS.gen());
     gen.open = r.id;
     gen.keyword = '';
+    gen.ordered = false;
+    gen.presetPreview = null;
     gen.groups.clear();
     gen.searchClosed.clear();
     gen.exp.clear();
@@ -6999,7 +7002,7 @@ function genGroupHtml(r) {
         const src = genSource(p.src);
         if (src === '世界书' && r.wi.length && !p.msgs.some(m => typeof m.text === 'string')) return;
         const match = value => typeof value === 'string' && value.toLowerCase().includes(query);
-        if (query && !match(src) && !match(p.name) && !p.msgs.some(m => match(m.text))) return;
+        if (query && !match(src) && !match(p.name) && !p.msgs.some(m => match(m.text)) && !match((src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined))) return;
         if (!groups.has(src)) groups.set(src, []);
         groups.get(src).push([i, p]);
     });
@@ -7029,7 +7032,10 @@ function genGroupHtml(r) {
         const rows = open ? parts.map(([i, p]) => {
             const k = `${r.id}:p${i}`;
             const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
-            const inner = !gen.exp.has(k) ? '' : r.lite ? '<div class="rs_fav_note">这条记录只保存了名称、来源和统计</div>' : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
+            const preview = (src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined);
+            const inner = !gen.exp.has(k) ? '' : r.lite ? (typeof preview === 'string'
+                ? `<div class="rs_fav_note">当前预设对照</div><pre class="rs_fav_raw">${escapeHtml(preview)}</pre>`
+                : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
             return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
         }).join('') : '';
         sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
@@ -7039,6 +7045,23 @@ function genGroupHtml(r) {
     function expanded(k, html) {
         return gen.exp.has(k) ? `<div class="rs_gen_body">${html}</div>` : '';
     }
+}
+
+function genOrderedHtml(record) {
+    const whole = record.parts.find(part => part.name === '整个提示词' && part.msgs.some(m => typeof m.text === 'string'));
+    const parts = whole ? [{ part: whole, index: 0 }] : record.parts.map((part, index) => ({ part, index }));
+    const query = gen.keyword.toLowerCase().trim();
+    const rows = parts.flatMap(({ part, index }) => part.msgs.filter(m => typeof m.text === 'string').map(m => {
+        if (query && ![part.name, genSource(part.src), m.role, m.text].some(x => String(x ?? '').toLowerCase().includes(query))) return '';
+        return `<section class="rs_gen_order_item"><header><b>${index + 1} · ${escapeHtml(part.name)}</b>
+            <span>${escapeHtml([genSource(part.src), m.role].filter(Boolean).join(' · '))}</span></header>
+            <pre class="rs_fav_raw">${escapeHtml(m.text)}</pre></section>`;
+    }));
+    return rows.filter(Boolean).join('') || '<div class="rs_empty">没有匹配的正文</div>';
+}
+
+function genDetailHtml(record) {
+    return gen.ordered ? genOrderedHtml(record) : genGroupHtml(record);
 }
 
 async function genRender() {
@@ -7059,9 +7082,13 @@ async function genRender() {
     const live = r.mesid != null && r.chat === favChatId() && r.mesid < ctx().chat.length;
     const head = `<div class="rs_bar rs_fav_head"><span class="rs_icon rs_gen_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(r.mesid != null ? `第 ${r.mesid} 楼` : GEN_TYPES[r.type] || r.type)} · ${genTime(r.at)}</div>${live ? '<span class="rs_icon rs_gen_jump fa-solid fa-location-arrow" title="跳到聊天里这楼"></span>' : ''}${r.lite ? '' : '<span class="rs_icon rs_gen_copy fa-solid fa-copy" title="复制整个提示词"></span>'}</div> `;
     const top = $box.find('.rs_gen_scroll').scrollTop() || 0;
-    $box.html(`${head}<div class="rs_gen_scroll"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索名称、来源或正文"><div class="rs_gen_groups"></div></div>`);
+    const action = r.lite
+        ? '<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>'
+        : `<button type="button" class="rs_pz_card_btn rs_gen_order">${gen.ordered ? '按来源' : '发送顺序'}</button>`;
+    const note = r.lite ? '<div class="rs_fav_note">旧记录只保存了名称和统计。可按条目标识对照当前预设。</div>' : '';
+    $box.html(`${head}<div class="rs_gen_scroll"><div class="rs_gen_controls"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索">${action}</div>${note}<div class="rs_gen_groups"></div></div>`);
     $box.find('.rs_gen_search').val(gen.keyword);
-    $box.find('.rs_gen_groups').html(genGroupHtml(r));
+    $box.find('.rs_gen_groups').html(genDetailHtml(r));
     $box.find('.rs_gen_scroll').scrollTop(top);
 }
 
@@ -8355,18 +8382,13 @@ const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::nam
 
 function quickInsert(selector, values) {
     const groups = new Map();
-    const buttons = [];
     for (const item of values) {
-        const [label, value, group] = Array.isArray(item) ? item : [item, item];
-        if (group) {
-            if (!groups.has(group)) groups.set(group, []);
-            groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
-        } else {
-            buttons.push(`<button type="button" class="rs_pz_card_btn rs_quick_insert" data-insert="${encodeURIComponent(value)}">${escapeHtml(label)}</button>`);
-        }
+        const [label, value, group = '符号与变量'] = Array.isArray(item) ? item : [item, item];
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
     }
     const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
-    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${[...menus, ...buttons].join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
+    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
 }
 
 function quickField(control) {
@@ -8451,10 +8473,6 @@ function bindPanelEvents() {
             focusedEditor = this;
             const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => quickField(tools) === this);
             $('#rs_panel .rs_active_full').prop('hidden', hasLocal);
-        })
-        .on('pointerdown', '#rs_panel .rs_quick_insert', e => e.preventDefault())
-        .on('click', '#rs_panel .rs_quick_insert', function () {
-            insertSnippet(quickField(this), this.dataset.insert);
         })
         .on('change', '#rs_panel .rs_quick_format', function () {
             insertSnippet(quickField(this), this.value);
@@ -8990,6 +9008,8 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_gen_row', function () {
             gen.open = this.dataset.id;
             gen.keyword = '';
+            gen.ordered = false;
+            gen.presetPreview = null;
             gen.groups.clear();
             gen.searchClosed.clear();
             gen.exp.clear();
@@ -9003,7 +9023,7 @@ function bindPanelEvents() {
             gen.keyword = this.value;
             gen.searchClosed.clear();
             const r = genAll().find(x => x.id === gen.open);
-            if (r) $(this).siblings('.rs_gen_groups').html(genGroupHtml(r));
+            if (r) $(this).closest('.rs_gen_scroll').find('.rs_gen_groups').html(genDetailHtml(r));
         })
         .on('click', '#rs_panel .rs_gen_group', function () {
             const src = this.dataset.source;
@@ -9023,6 +9043,17 @@ function bindPanelEvents() {
             genRender();
         })
         .on('click', '#rs_panel .rs_gen_jump', () => genAct('jump'))
+        .on('click', '#rs_panel .rs_gen_order', () => {
+            gen.ordered = !gen.ordered;
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_compare', async () => {
+            const recordId = gen.open;
+            const live = await pzLive(await pzPM());
+            if (gen.open !== recordId) return;
+            gen.presetPreview = new Map((live?.prompts || []).map(p => [p.identifier, p]));
+            genRender();
+        })
         .on('click', '#rs_panel .rs_gen_copy', () => genAct('copy'))
         .on('click', '#rs_panel .rs_api_row', function (e) {
             const p = apiList().find(x => x.id === this.dataset.id);
@@ -9138,6 +9169,11 @@ function bindPanelEvents() {
         .on('blur', '#rs_panel .rs_body_text', function () {
             this.parentElement.classList.remove('rs_focus');
             renderBack();
+        })
+        .on('click', '#rs_panel .rs_ref_fold', function () {
+            const open = this.closest('#rs_panel').classList.toggle('rs_ref_open');
+            this.setAttribute('aria-expanded', String(open));
+            applySplitRatio();
         })
         .on('click', '#rs_panel .rs_lib_btn', () => toggleBox('lib'))
         .on('click', '#rs_panel .rs_lib_add', collectSelection)
