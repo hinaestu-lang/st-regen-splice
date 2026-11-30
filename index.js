@@ -385,7 +385,8 @@ function msgTarget(id) {
         .sort((x, y) => Math.abs(x.i - id) - Math.abs(y.i - id) || y.i - x.i)
         .map(({ m, i }) => ({ label: `第 ${i} 楼 ${m.name || ''}${m.is_system ? '（已隐藏）' : ''}`, text: splitBody(m.mes).body, group: '其他楼层' }));
     if (versions.length === 1) ref = floors.length ? 1 : 0;
-    const parts = splitBody(msg.mes);
+    const raw = msg.mes;
+    const parts = splitBody(raw);
     return {
         kind: 'msg',
         id,
@@ -393,7 +394,7 @@ function msgTarget(id) {
         subtitle: `第 ${id} 楼`,
         pickers: '',
         refs: [
-            ...versions.map((t, i) => ({ label: `版本 ${i + 1}${i === cur ? '（当前）' : ''}`, text: splitBody(t).body, group: '这一楼的版本', swipe: i === cur || versions.length < 2 ? undefined : i })),
+            ...versions.map((t, i) => ({ label: `版本 ${i + 1}${i === cur ? '（当前）' : ''}`, text: splitBody(t).body, group: '这一楼的版本', swipe: i === cur || versions.length < 2 ? undefined : i, message: msg, rawSwipe: t })),
             ...floors,
         ],
         ref,
@@ -401,7 +402,7 @@ function msgTarget(id) {
         bodyOnly: !!(parts.pre || parts.post),
         saveLabel: '写回',
         closeAfterSave: true,
-        save: text => saveMessage(id, parts.pre + text + parts.post),
+        save: text => saveMessage(id, parts.pre + text + parts.post, msg, raw, cur),
     };
 }
 
@@ -985,10 +986,16 @@ async function confirmInlineEdit() {
     });
 }
 
-async function saveMessage(id, text) {
+async function saveMessage(id, text, expected, raw, swipe) {
     const c = ctx();
     const msg = c.chat[id];
-    if (!msg) return false;
+    if (msg !== expected || !msg || msg.mes !== raw || (msg.swipe_id ?? 0) !== swipe) {
+        toastr.warning('原楼层或版本已改变，没有写回');
+        return false;
+    }
+    const previous = { mes: msg.mes, swipe_id: msg.swipe_id, swipes: msg.swipes, swipe_info: msg.swipe_info };
+    if (Array.isArray(msg.swipes)) msg.swipes = [...msg.swipes];
+    if (Array.isArray(msg.swipe_info)) msg.swipe_info = [...msg.swipe_info];
     if (!Array.isArray(msg.swipes) || !msg.swipes.length) {
         msg.swipes = [msg.mes];
         msg.swipe_id = 0;
@@ -1001,10 +1008,21 @@ async function saveMessage(id, text) {
     msg.swipe_info.push({ send_date: msg.send_date, gen_started: null, gen_finished: null, extra: { regen_splice: true } });
     msg.swipe_id = msg.swipes.length - 1;
     msg.mes = text;
+    const submitted = msg.swipes;
 
     c.updateMessageBlock(id, msg);
     refreshSwipeUI(id, msg);
-    await c.saveChat();
+    try {
+        if (await c.saveChat() === false) throw new Error('聊天保存失败');
+    } catch (error) {
+        if (msg.swipes === submitted && msg.mes === text) Object.assign(msg, previous);
+        const live = ctx();
+        if (live.chat[id] === msg) {
+            live.updateMessageBlock(id, msg);
+            refreshSwipeUI(id, msg);
+        }
+        throw error;
+    }
     toastr.success('已写回，原版本可左右翻找回');
     return true;
 }
@@ -1072,9 +1090,9 @@ async function fullChar(ch) {
 
 async function charTarget(field = 'description', avatar = null) {
     const cur = currentChar();
-    const ch = await fullChar((avatar && ctx().characters.find(c => c.avatar === avatar)) || cur || ctx().characters.find(c => c?.avatar));
-    if (!ch) {
-        toastr.warning('还没有角色卡');
+    const ch = await fullChar(avatar ? ctx().characters.find(c => c.avatar === avatar) : cur || ctx().characters.find(c => c?.avatar));
+    if (!ch || ch.shallow) {
+        toastr.warning('没有读到完整的角色卡');
         return null;
     }
     const isCur = ch === cur;
@@ -1138,40 +1156,50 @@ async function charTarget(field = 'description', avatar = null) {
 }
 
 async function personaInfo() {
-    const pu = ctx().powerUserSettings || {};
     let cur = null;
     try { cur = (await import('/script.js')).user_avatar || null; } catch { }
+    const pu = ctx().powerUserSettings || {};
     const list = Object.entries(pu.personas || {}).map(([id, name]) => ({ id, name: String(name ?? id) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
     return { pu, cur, list };
 }
 
 async function personaTarget(avatar = null) {
-    const c = ctx();
     const { pu, cur, list } = await personaInfo();
-    const id = avatar || cur || list[0]?.id || null;
-    const isCur = !id || id === cur;
-    if (isCur && !$('#persona_description').length) {
-        toastr.warning('找不到用户人设');
+    const id = avatar || cur;
+    if (!id || !Object.hasOwn(pu.personas || {}, id)) {
+        toastr.warning('无法确认用户人设，请从书架选择');
         return null;
     }
-    const name = id ? (pu.personas?.[id] ?? c.name1) : c.name1;
-    const initial = lf(isCur ? $('#persona_description').val() : pu.persona_descriptions?.[id]?.description);
-    const key = id ? `persona:${id}` : `persona:${name}`;
+    const name = pu.personas[id];
+    const initial = lf(pu.persona_descriptions?.[id]?.description ?? (id === cur ? pu.persona_description : ''));
+    const key = `persona:${id}`;
     if (id && !list.some(x => x.id !== id && x.name === name)) await adoptSnaps(`persona:${name}`, key);
     return savedTarget(key, initial, {
         kind: 'persona',
         avatar: id,
         subtitle: escapeHtml(name),
         pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}`,
-        save: async text => {
-            if (isCur) $('#persona_description').val(text).trigger('input');
-            else {
-                pu.persona_descriptions = pu.persona_descriptions || {};
-                pu.persona_descriptions[id] = { ...(pu.persona_descriptions[id] || {}), description: text };
-                c.saveSettingsDebounced();
+        save: async function (text) {
+            if (!text.trim() && this.initial.trim() && !await askConfirm(`清空「${name}」的人设正文？`)) return false;
+            const live = await personaInfo();
+            if (!live.cur || !Object.hasOwn(live.pu.personas || {}, id)) {
+                toastr.warning('无法确认当前人设或目标人设，没有写入');
+                return false;
             }
-            await addSnaps(key, initial, text);
+            const stored = lf(live.pu.persona_descriptions?.[id]?.description ?? (live.cur === id ? live.pu.persona_description : ''));
+            if (stored !== this.initial) {
+                toastr.warning('这份人设已在别处改动，请重新打开后再保存');
+                return false;
+            }
+            live.pu.persona_descriptions ??= {};
+            live.pu.persona_descriptions[id] = { ...live.pu.persona_descriptions[id], description: text };
+            if (live.cur === id) {
+                live.pu.persona_description = text;
+                $('#persona_description').val(text);
+            }
+            ctx().saveSettingsDebounced();
+            await addSnaps(key, stored, text);
             toastr.success('用户人设已保存');
             return true;
         },
@@ -1500,26 +1528,6 @@ async function wiRemoveBook(book, data) {
         console.error('[重生成拼接] 删除世界书失败', e);
         return false;
     }
-}
-
-async function wiOrphanBooks(gone) {
-    const c = ctx();
-    const wi = await pzWorldApi();
-    const lore = wi?.world_info?.charLore || [];
-    const goneNames = new Set(gone.map(x => x.avatar.replace(/\.[^.]+$/, '')));
-    const books = new Set(gone.map(x => x.world).filter(Boolean));
-    for (const l of lore) if (goneNames.has(l.name)) (l.extraBooks || []).forEach(b => books.add(b));
-    if ((c.characters || []).some(x => x?.avatar && !('world' in (x.data?.extensions || {})))) return [];
-    const { pu } = await personaInfo();
-    const used = new Set([
-        ...(c.characters || []).map(x => x?.data?.extensions?.world).filter(Boolean),
-        ...lore.filter(l => !goneNames.has(l.name)).flatMap(l => l.extraBooks || []),
-        ...(wi?.selected_world_info || []),
-        pu.persona_description_lorebook,
-        ...Object.values(pu.persona_descriptions || {}).map(d => d?.lorebook),
-    ].filter(Boolean));
-    const names = worldNames();
-    return [...books].filter(b => names.includes(b) && !used.has(b));
 }
 
 async function wiDeleteBook() {
@@ -2424,12 +2432,12 @@ function showTarget(t) {
 }
 
 async function switchTarget(loader) {
-    if (isDirty()) {
-        if (!(await askConfirm('有改动还没保存，切换会丢掉，继续吗？'))) return false;
-        clearDraft();
-    }
+    const previous = state.target;
+    const discard = isDirty();
+    if (discard && !(await askConfirm('有改动还没保存，切换会丢掉，继续吗？'))) return false;
     const t = await loader();
-    if (!t) return false;
+    if (!t || state.target !== previous) return false;
+    if (discard) clearDraft();
     showTarget(t);
     return true;
 }
@@ -2495,21 +2503,21 @@ async function deleteVersion() {
     if (r.verId) {
         if (!(await askConfirm(`删除版本「${r.label.replace(/^★ /, '')}」？可以在回收站找回`))) return;
         const vers = await getVers(t.key);
-        await binAdd(vers.filter(v => v.id === r.verId).map(v => ({ type: 'ver', label: r.label.replace(/^★ /, ''), sub: unHtml(t.subtitle), data: { key: t.key, item: v } })));
-        await putVers(t.key, vers.filter(v => v.id !== r.verId));
+        if (!await binAdd(vers.filter(v => v.id === r.verId).map(v => ({ type: 'ver', label: r.label.replace(/^★ /, ''), sub: unHtml(t.subtitle), data: { key: t.key, item: v } })))) return toastr.error('回收站备份失败，版本已保留');
+        if (!await idbUpdate('ver:' + t.key, list => list.filter(v => v.id !== r.verId))) return toastr.error('版本未能删除');
         toastr.success('版本已删除');
     } else if (r.snapIdx !== undefined) {
         if (!(await askConfirm(`删除「${r.label}」？可以在回收站找回`))) return;
         const arr = await getSnaps(t.key);
         if (arr[r.snapIdx]?.time === r.time) {
-            await binAdd({ type: 'snap', label: r.label, sub: unHtml(t.subtitle), data: { key: t.key, items: arr.slice(r.snapIdx, r.snapIdx + 1) } });
-            arr.splice(r.snapIdx, 1);
-        }
-        await idbPut(t.key, arr);
+            const item = arr[r.snapIdx];
+            if (!await binAdd({ type: 'snap', label: r.label, sub: unHtml(t.subtitle), data: { key: t.key, items: [item] } })) return toastr.error('回收站备份失败，存档已保留');
+            if (!await idbUpdate(t.key, list => list.filter(x => x.time !== item.time || x.text !== item.text))) return toastr.error('存档未能删除');
+        } else return toastr.info('这条存档已改变');
         toastr.success('存档已删除');
     } else if (r.swipe !== undefined) {
         if (!(await askConfirm(`从聊天里删掉这一楼的「${r.label}」？可以在回收站找回`))) return;
-        if (!(await deleteSwipe(t.id, r.swipe))) return;
+        if (state.target !== t || !(await deleteSwipe(t.id, r.swipe, r.message, r.rawSwipe))) return;
         const fresh = msgTarget(t.id);
         t.refs = fresh.refs;
         state.ref = Math.min(state.ref, t.refs.length - 1);
@@ -2529,28 +2537,43 @@ async function clearSnaps() {
     const t = state.target;
     const n = t?.refs.filter(x => x.snapIdx !== undefined).length;
     if (!n || !(await askConfirm(`清空这一项的全部存档？收藏的★版本会保留，清掉的可以在回收站找回`))) return;
-    await binAdd({ type: 'snap', label: `全部存档（${n} 个）`, sub: unHtml(t.subtitle), data: { key: t.key, items: await getSnaps(t.key) } });
-    await idbPut(t.key, []);
+    const items = await getSnaps(t.key);
+    if (!await binAdd({ type: 'snap', label: `全部存档（${items.length} 个）`, sub: unHtml(t.subtitle), data: { key: t.key, items } })) return toastr.error('回收站备份失败，存档已保留');
+    const backedUp = new Set(items.map(x => JSON.stringify([x.time, x.text])));
+    if (!await idbUpdate(t.key, list => list.filter(x => !backedUp.has(JSON.stringify([x.time, x.text]))))) return toastr.error('存档未能清空');
     state.ref = 0;
     await refreshRefs();
     toastr.success('存档已清空');
 }
 
-async function deleteSwipe(id, i) {
+async function deleteSwipe(id, i, expected, raw) {
     const c = ctx();
     const msg = c.chat[id];
-    if (!msg || !Array.isArray(msg.swipes) || msg.swipes.length < 2 || i === msg.swipe_id) return false;
-    await binAdd({
+    const valid = () => ctx().chat[id] === expected && msg === expected && Array.isArray(msg?.swipes)
+        && msg.swipes.length > 1 && i !== msg.swipe_id && typeof raw === 'string' && msg.swipes[i] === raw;
+    if (!valid()) { toastr.warning('原版本已改变，没有删除'); return false; }
+    if (!await binAdd({
         type: 'swipe',
-        label: String(msg.swipes[i] || '').replace(/\s+/g, ' ').slice(0, BIN_PREVIEW),
+        label: raw.replace(/\s+/g, ' ').slice(0, BIN_PREVIEW),
         sub: `${msg.name || ''} · 第 ${id} 楼`,
-        data: { chat: c.getCurrentChatId?.(), mes: id, text: msg.swipes[i], info: msg.swipe_info?.[i] ?? null },
-    });
-    msg.swipes.splice(i, 1);
-    if (Array.isArray(msg.swipe_info)) msg.swipe_info.splice(i, 1);
+        data: { chat: c.getCurrentChatId?.(), mes: id, text: raw, info: msg.swipe_info?.[i] ?? null },
+    })) { toastr.error('回收站备份失败，版本已保留'); return false; }
+    if (!valid()) return false;
+    const previous = { swipes: msg.swipes, swipe_info: msg.swipe_info, swipe_id: msg.swipe_id };
+    msg.swipes = msg.swipes.filter((_, n) => n !== i);
+    if (Array.isArray(msg.swipe_info)) msg.swipe_info = msg.swipe_info.filter((_, n) => n !== i);
     if (i < msg.swipe_id) msg.swipe_id--;
-    refreshSwipeUI(id, msg);
-    await c.saveChat();
+    const submitted = msg.swipes;
+    try {
+        if (await c.saveChat() === false) throw new Error('聊天保存失败');
+    } catch (error) {
+        if (msg.swipes === submitted) Object.assign(msg, previous);
+        if (ctx().chat[id] === msg) refreshSwipeUI(id, msg);
+        console.error('[重生成拼接] 删除版本失败', error);
+        toastr.error('聊天保存失败，版本未删除');
+        return false;
+    }
+    if (ctx().chat[id] === msg) refreshSwipeUI(id, msg);
     return true;
 }
 
@@ -6866,11 +6889,17 @@ async function binRestore(x) {
             toastr.warning('先打开原来那个聊天再恢复');
             return false;
         }
-        m.swipes = Array.isArray(m.swipes) ? m.swipes : [m.mes];
-        m.swipes.push(d.text);
-        if (Array.isArray(m.swipe_info)) m.swipe_info.push(d.info ?? {});
-        refreshSwipeUI(d.mes, m);
-        await c.saveChat();
+        const previous = { swipes: m.swipes, swipe_info: m.swipe_info };
+        const submitted = [...(Array.isArray(m.swipes) ? m.swipes : [m.mes]), d.text];
+        m.swipes = submitted;
+        if (Array.isArray(m.swipe_info)) m.swipe_info = [...m.swipe_info, d.info ?? {}];
+        try {
+            if (await c.saveChat() === false) throw new Error('聊天保存失败');
+        } catch (error) {
+            if (m.swipes === submitted) Object.assign(m, previous);
+            throw error;
+        }
+        if (ctx().chat[d.mes] === m) refreshSwipeUI(d.mes, m);
         return true;
     }
     if (x.type === 'rx') {
@@ -6952,12 +6981,21 @@ async function binRestore(x) {
     }
     if (x.type === 'persona') {
         const { pu } = await personaInfo();
-        if (d.blob) {
-            const form = new FormData();
-            form.append('avatar', d.blob, d.avatar);
-            form.append('overwrite_name', d.avatar);
-            if (!(await formPost('/api/avatars/upload', form))?.ok) return false;
+        if (!ctx().powerUserSettings || !d.blob || Object.hasOwn(pu.personas || {}, d.avatar)) {
+            toastr.warning('头像备份缺失或同名人设已存在，原数据未更改');
+            return false;
         }
+        const response = await apiPost('/api/avatars/get', {});
+        const avatars = response?.ok ? await response.json() : null;
+        if (!Array.isArray(avatars) || avatars.includes(d.avatar)) {
+            toastr.warning('无法确认头像文件名可用，没有恢复');
+            return false;
+        }
+        const form = new FormData();
+        form.append('avatar', d.blob, d.avatar);
+        form.append('overwrite_name', d.avatar);
+        if (!(await formPost('/api/avatars/upload', form))?.ok) return false;
+        pu.personas ??= {};
         pu.personas[d.avatar] = d.name;
         if (d.desc) (pu.persona_descriptions = pu.persona_descriptions || {})[d.avatar] = d.desc;
         const meta = shelfPersonaMeta();
@@ -8420,36 +8458,38 @@ async function shelfDuplicate(id, quiet) {
 
 async function shelfDelete(ids) {
     const c = ctx();
+    const kind = shelf.kind;
     const items = (await shelfItems()).filter(x => ids.includes(x.id));
     if (!items.length) return;
     const cur = items.find(x => x.cur);
     if (cur) return toastr.warning(`「${cur.name}」正在用，先换成别的再删`);
-    const what = shelf.kind === 'char' ? '角色' : '人设';
-    const tip = shelf.kind === 'char' ? '角色卡会放进回收站，但它的聊天记录会一起删掉，恢复后不会回来' : '人设会放进回收站';
+    const what = kind === 'char' ? '角色' : '人设';
+    const tip = kind === 'char' ? '角色卡会放进回收站，聊天文件会保留' : '人设会放进回收站';
     if (!(await askConfirm(`删除${items.length === 1 ? `「${items[0].name}」` : `${items.length} 个${what}`}？${tip}`))) return;
     let n = 0;
-    const gone = [];
     for (const x of items) {
-        if (shelf.kind === 'char') {
+        if (kind === 'char') {
             const card = await apiPost('/api/characters/export', { format: 'png', avatar_url: x.id });
             const blob = card?.ok ? await card.blob() : null;
             if (!blob || !(await binAdd({ type: 'card', label: x.name, sub: '角色卡', data: { avatar: x.id, blob, tags: c.tagMap[x.id] || [] } }))) {
                 toastr.error(`「${x.name}」没能备份进回收站，为了安全没有删`);
                 continue;
             }
-            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: true });
+            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: false });
             if (!res?.ok) continue;
             delete c.tagMap[x.id];
-            gone.push({ avatar: x.id, world: c.characters.find(y => y.avatar === x.id)?.data?.extensions?.world || '' });
             n++;
         } else {
-            const { pu } = await personaInfo();
+            const { pu, cur: activeId } = await personaInfo();
+            if (!activeId || activeId === x.id || !Object.hasOwn(pu.personas || {}, x.id)) continue;
             const img = await fetch(`/User Avatars/${encodeURIComponent(x.id)}`).then(r => (r.ok ? r.blob() : null)).catch(() => null);
             const meta = shelfPersonaMeta();
-            if (!(await binAdd({ type: 'persona', label: x.name, sub: '用户人设', data: { avatar: x.id, blob: img, name: x.name, desc: pu.persona_descriptions?.[x.id] ?? null, fav: meta.personaFav.includes(x.id) } }))) {
+            if (!img || !(await binAdd({ type: 'persona', label: x.name, sub: '用户人设', data: { avatar: x.id, blob: img, name: x.name, desc: pu.persona_descriptions?.[x.id] ?? null, fav: meta.personaFav.includes(x.id) } }))) {
                 toastr.error(`「${x.name}」没能备份进回收站，为了安全没有删`);
                 continue;
             }
+            const live = await personaInfo();
+            if (!live.cur || live.cur === x.id || live.pu !== pu) continue;
             const res = await apiPost('/api/avatars/delete', { avatar: x.id });
             if (!res?.ok) continue;
             delete pu.personas[x.id];
@@ -8459,23 +8499,12 @@ async function shelfDelete(ids) {
         }
     }
     c.saveSettingsDebounced();
-    if (shelf.kind === 'char') await c.getCharacters();
+    if (kind === 'char') await c.getCharacters();
     else {
         try { (await import('/scripts/personas.js')).getUserAvatars?.(true); } catch { }
     }
     ids.forEach(id => shelf.sel.delete(id));
     toastr[n === items.length ? 'success' : 'warning'](`删掉了 ${n} 个${n < items.length ? `，${items.length - n} 个没删成` : ''}`);
-    if (gone.length) await shelfDropBooks(gone);
-}
-
-async function shelfDropBooks(gone) {
-    const books = await wiOrphanBooks(gone);
-    if (!books.length) return;
-    if (!(await askConfirm(`${books.map(b => `「${b}」`).join('')}只给刚删的卡用，要一起删掉吗？会放进回收站，${BIN_DAYS} 天内能恢复`))) return;
-    let n = 0;
-    for (const b of books) if (await wiRemoveBook(b)) n++;
-    await syncLists(true);
-    toastr[n === books.length ? 'success' : 'warning'](`删掉了 ${n} 本世界书${n < books.length ? `，${books.length - n} 本没删成` : ''}`);
 }
 
 const CROP_W = 200;

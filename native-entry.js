@@ -56,7 +56,8 @@ async function restore(c, row) {
 jQuery(() => {
     // Chat, character and group IDs change while this module stays loaded.
     const c = new Proxy({}, { get: (_, field) => SillyTavern.getContext()[field] });
-    bindNativeBin(c, c.eventTypes || c.event_types, {
+    const events = c.eventTypes || c.event_types;
+    if (events && c.eventSource?.on) bindNativeBin(c, events, {
         binAdd: addNativeItem,
         pzLoadPreset,
         pzWorldList: data => pzWorldList(data || {}),

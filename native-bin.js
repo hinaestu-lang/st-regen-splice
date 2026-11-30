@@ -102,9 +102,9 @@ export function bindNativeBin(c, ev, { binAdd, pzLoadPreset, pzWorldList, wiName
         }
     });
     const clear = () => { pendingMessages = null; };
-    c.eventSource.on(ev.CHAT_CHANGED, clear);
-    c.eventSource.on(ev.GENERATION_STARTED, clear);
-    c.eventSource.on(ev.MESSAGE_DELETED, async () => {
+    if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, clear);
+    if (ev.GENERATION_STARTED) c.eventSource.on(ev.GENERATION_STARTED, clear);
+    if (ev.MESSAGE_DELETED) c.eventSource.on(ev.MESSAGE_DELETED, async () => {
         const pending = pendingMessages;
         clear();
         if (!pending || pending.key !== nativeChatKey(c)) return;
