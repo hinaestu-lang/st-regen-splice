@@ -3500,7 +3500,7 @@ body > #rs_cp {
 }
 #rs_panel .rs_pz_rules[open] { flex: 1 0 100%; order: 1; }
 #rs_panel .rs_quick_tools { flex: none; font-size: 13px; }
-#rs_panel:is(.rs_mode_preset,.rs_mode_regex,.rs_mode_css,.rs_mode_gen,.rs_mode_bin,.rs_mode_api,.rs_mode_fav,.rs_mode_set) > .rs_quick_tools { display: none; }
+#rs_panel:is(.rs_mode_preset,.rs_mode_regex,.rs_mode_css,.rs_mode_gen,.rs_mode_bin,.rs_mode_api,.rs_mode_fav,.rs_mode_set) > .rs_editor_tools { display: none; }
 #rs_panel .rs_tf_add { align-items: center; gap: 8px; }
 #rs_panel .rs_tf_url { flex: 1; margin: 0; }
 
@@ -3514,10 +3514,66 @@ body > #rs_cp {
 #rs_panel .rs_wi_toolbar select { min-width: 8rem; }
 #rs_panel .rs_wi_toolbar .rs_pz_card_btn { flex: 0 0 auto; }
 #rs_panel .rs_wi_fields summary { font-weight: 600; }
-#rs_panel .rs_quick_tools > div {
-    padding: 4px 12px 8px !important;
-}
 #rs_panel .rs_gen_item .rs_fav_raw {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+#rs_panel .rs_close,
+#rs_panel .rs_full_editor header button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+}
+#rs_panel .rs_editor_tools {
+    display: flex;
+    align-items: start;
+    gap: 6px;
+    padding: 4px 12px;
+    flex: none;
+}
+#rs_panel .rs_quick_tools { flex: 1; min-width: 0; }
+#rs_panel .rs_quick_choices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding-block: 4px;
+}
+#rs_panel .rs_editor_full { flex: none; white-space: nowrap; }
+#rs_panel .rs_active_full[hidden] { display: none; }
+#rs_panel .rs_full_editor[open] {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    max-width: none;
+    max-height: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border: none;
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor, Canvas));
+    color: var(--rs-text, var(--SmartThemeBodyColor, CanvasText));
+}
+#rs_panel .rs_full_editor::backdrop { background: Canvas; }
+#rs_panel .rs_full_editor header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--rs-line);
+}
+#rs_panel .rs_full_editor header b { margin-inline-end: auto; }
+#rs_panel .rs_full_editor header button { min-height: 40px; padding-inline: 10px; }
+#rs_panel .rs_full_editor textarea {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    box-sizing: border-box;
+    margin: 0;
+    border: none;
+    padding: 12px;
+    resize: none;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    line-height: 1.55;
 }
