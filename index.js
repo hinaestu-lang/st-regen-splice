@@ -7640,6 +7640,70 @@ async function genAct(a) {
 }
 
 const API_LABEL = '重生成拼接';
+const API_NUMERIC_PARAMS = [
+    ['openai_max_tokens', '最大输出 Token', 1, null, 1],
+    ['openai_max_context', '上下文 Token', 1, null, 1],
+    ['temp_openai', '温度', 0, 2, 'any'],
+    ['top_p_openai', 'Top P', 0, 1, 'any'],
+    ['top_k_openai', 'Top K', 0, null, 1],
+    ['freq_pen_openai', '频率惩罚', -2, 2, 'any'],
+    ['pres_pen_openai', '存在惩罚', -2, 2, 'any'],
+];
+const API_ADVANCED_PARAMS = [
+    ['custom_include_body', '包括主体参数'],
+    ['custom_exclude_body', '排除主体参数'],
+    ['custom_include_headers', '包括请求头'],
+];
+
+function apiParamsHtml(config) {
+    const params = config.params || {};
+    const extra = config.extra;
+    const number = ([key, label, min, max, step]) => `<label>${label}<input type="number" class="text_pole" data-param="${key}" min="${min}" ${max === null ? '' : `max="${max}"`} step="${step}" placeholder="沿用酒馆" value="${escapeHtml(params[key] ?? '')}"></label>`;
+    return `<fieldset class="rs_api_params"><legend>生成参数</legend>
+      <label>输出方式<select class="text_pole" data-param="stream_openai">
+        <option value="" ${params.stream_openai == null ? 'selected' : ''}>沿用酒馆</option>
+        <option value="true" ${params.stream_openai === true ? 'selected' : ''}>流式</option>
+        <option value="false" ${params.stream_openai === false ? 'selected' : ''}>非流式</option>
+      </select></label>
+      <div class="rs_api_param_grid">${API_NUMERIC_PARAMS.map(number).join('')}</div>
+    </fieldset>
+    <details class="rs_api_extra"><summary>附加参数</summary>
+      <label>设置方式<select class="text_pole" data-f="extraMode"><option value="">沿用酒馆</option><option value="set" ${extra ? 'selected' : ''}>使用以下配置</option></select></label>
+      ${API_ADVANCED_PARAMS.map(([key, label]) => `<label>${label}<textarea class="text_pole" data-extra="${key}" rows="3" spellcheck="false" autocomplete="off" placeholder="YAML">${escapeHtml(extra?.[key] ?? '')}</textarea></label>`).join('')}
+    </details>`;
+}
+
+function apiApplyParams(config, live) {
+    const params = config.params || {};
+    const stream = params.stream_openai;
+    if (typeof stream === 'boolean') {
+        live.stream_openai = stream;
+        $('#stream_toggle').prop('checked', stream).trigger('change');
+    }
+    for (const [key] of API_NUMERIC_PARAMS) {
+        if (!Number.isFinite(params[key])) continue;
+        const field = $(`#${key}`).val(params[key]);
+        live[key] = field.length && Number.isFinite(Number(field.val())) ? Number(field.val()) : params[key];
+        field.trigger('input');
+    }
+    if (config.extra) {
+        for (const [key] of API_ADVANCED_PARAMS) live[key] = config.extra[key] ?? '';
+    }
+}
+
+function apiReadParams(form) {
+    const params = {};
+    for (const [key] of API_NUMERIC_PARAMS) {
+        const value = form.find(`[data-param="${key}"]`).val();
+        if (value !== '' && value != null && Number.isFinite(Number(value))) params[key] = Number(value);
+    }
+    const stream = form.find('[data-param="stream_openai"]').val();
+    if (stream === 'true' || stream === 'false') params.stream_openai = stream === 'true';
+    const extra = form.find('[data-f="extraMode"]').val() === 'set'
+        ? Object.fromEntries(API_ADVANCED_PARAMS.map(([key]) => [key, String(form.find(`[data-extra="${key}"]`).val() ?? '')]))
+        : null;
+    return { params, extra };
+}
 const API_WAIT_MS = 15000;
 const API_POLL_MS = 300;
 const RETRY_CHECK_MS = 300;
@@ -7731,7 +7795,7 @@ async function apiUse(p, quiet) {
     api.busy = true;
     apiRefresh();
     try {
-        if (p.preset) await presetSwitch(p.preset);
+        if (p.preset && !await presetSwitch(p.preset)) return false;
         if ($('#main_api').val() !== 'openai') {
             $('#main_api').val('openai').trigger('change');
             await wait(300);
@@ -7754,13 +7818,20 @@ async function apiUse(p, quiet) {
             toastr.error('密钥没写进酒馆，没切换成功');
             return false;
         }
+        const live = await pzLive(await pzPM());
+        if (!live && (Object.keys(p.params || {}).length || p.extra)) {
+            toastr.warning('这个酒馆版本读不到聊天补全参数');
+            return false;
+        }
         apiSetModel(p);
+        if (live) apiApplyParams(p, live);
         ctx().saveSettingsDebounced();
         $('#api_button_openai').trigger('click');
         await wait(800);
         const end = Date.now() + API_WAIT_MS;
         while (ctx().onlineStatus === 'no_connection' && Date.now() < end) await wait(API_POLL_MS);
         apiSetModel(p);
+        if (live) apiApplyParams(p, live);
         ctx().saveSettingsDebounced();
         const ok = ctx().onlineStatus !== 'no_connection';
         if (ok) {
@@ -7796,18 +7867,18 @@ async function apiRender() {
         const got = api.models;
         const models = canFetch ? got?.list || [] : [...($(apiModelSel(d.src))[0]?.options || [])].map(o => o.value).filter(Boolean);
         $box.html(`
-<div class="rs_bar rs_fav_head"><span class="rs_icon rs_api_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${p ? '改这个 API' : '新加 API'}</div></div>
+<div class="rs_bar rs_fav_head"><span class="rs_icon rs_api_back fa-solid fa-chevron-left" title="返回"></span></div>
 <div class="rs_api_form">
   <label>名字<input type="text" class="text_pole rs_api_f" data-f="name" placeholder="比如 主力、备用、便宜的" value="${escapeHtml(d.name)}"></label>
   <label>类型<select class="text_pole rs_api_f" data-f="src">${apiSources().map(([v, t]) => `<option value="${escapeHtml(v)}"${v === d.src ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>
   ${vx ? `<label>认证方式<select class="text_pole rs_api_f" data-f="auth"><option value="full"${sa ? ' selected' : ''}>服务账号 JSON</option><option value="express"${sa ? '' : ' selected'}>Express（API 密钥）</option></select></label>
-  <label>区域（空着就不改，比如 us-central1、global）<input type="text" class="text_pole rs_api_f" data-f="region" autocapitalize="off" value="${escapeHtml(d.region || '')}"></label>` : `<label>${d.src === 'custom' ? '接口地址' : '反代地址（不用反代就空着）'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>`}
-  ${sa ? `<div class="rs_api_lbl"><span class="rs_api_keyrow"><span>服务账号 JSON</span><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></div>` : `<label>密钥<span class="rs_api_keyrow"><input type="text" class="text_pole rs_api_f rs_api_secret" data-f="key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
+  <label>区域<input type="text" class="text_pole rs_api_f" data-f="region" autocapitalize="off" value="${escapeHtml(d.region || '')}"></label>` : `<label>${d.src === 'custom' ? '接口地址' : '反代地址'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>`}
+  ${sa ? `<details class="rs_api_lbl"><summary>服务账号 JSON</summary><span class="rs_api_keyrow"><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></details>` : `<label>密钥<span class="rs_api_keyrow"><input type="text" class="text_pole rs_api_f rs_api_secret" data-f="key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
   <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"></label>
   ${canFetch ? `<div class="rs_api_keyrow"><span class="rs_pz_card_btn rs_api_fetch">${got?.busy ? '正在连…' : '测试连接并拉取模型'}</span><span class="rs_api_msg">${escapeHtml(got?.msg || '')}</span></div>` : ''}
   ${models.length ? `<select class="text_pole rs_api_mlist"><option value="">从 ${models.length} 个模型里选…</option>${models.map(m => `<option value="${escapeHtml(m)}"${m === d.model ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
   <label>同时切到预设<select class="text_pole rs_api_f" data-f="preset"><option value="">不切预设</option>${[...new Set([...presets, d.preset].filter(Boolean))].map(n => `<option value="${escapeHtml(n)}"${n === d.preset ? ' selected' : ''}>${escapeHtml(n)}${presets.includes(n) ? '' : '（找不到了）'}</option>`).join('')}</select></label>
-  <div class="rs_set_note">密钥明文存在插件设置里。切换时：自定义接口、Vertex、或者不走反代的，密钥写进酒馆的密钥管理（新版酒馆会单独存一条，不会盖掉你原来的）；走反代的，密钥填进反代密码。</div>
+  ${apiParamsHtml(d)}
 </div>
 <div class="rs_bz_acts">
   <span class="rs_pz_card_btn" data-a="save">保存</span>
@@ -7860,7 +7931,7 @@ function apiFormData() {
     const val = f => String($f.find(`[data-f="${f}"]`).val() ?? '').trim();
     const src = val('src');
     const vx = apiVx(src);
-    return { name: val('name'), src, url: vx ? '' : val('url'), key: val('key'), model: val('model'), auth: vx ? val('auth') || 'full' : '', region: vx ? val('region') : '', preset: val('preset') };
+    return { name: val('name'), src, url: vx ? '' : val('url'), key: val('key'), model: val('model'), auth: vx ? val('auth') || 'full' : '', region: vx ? val('region') : '', preset: val('preset'), ...apiReadParams($f) };
 }
 
 async function apiAct(a) {
@@ -7881,7 +7952,11 @@ async function apiAct(a) {
             if (r?.ok) key = String((await r.json().catch(() => null))?.value || '');
         }
         api.models = null;
-        api.draft = { name: apiSrcName(cur.src), src: cur.src, url: vx ? '' : cur.url, key, model: cur.model, auth: cur.auth, region: cur.region };
+        const live = await pzLive(await pzPM());
+        const params = Object.fromEntries(API_NUMERIC_PARAMS.filter(([k]) => Number.isFinite(live?.[k])).map(([k]) => [k, live[k]]));
+        if (typeof live?.stream_openai === 'boolean') params.stream_openai = live.stream_openai;
+        const extra = live ? Object.fromEntries(API_ADVANCED_PARAMS.map(([k]) => [k, String(live[k] ?? '')])) : null;
+        api.draft = { name: apiSrcName(cur.src), src: cur.src, url: vx ? '' : cur.url, key, model: cur.model, auth: cur.auth, region: cur.region, params, extra };
         api.ed = 'new';
         apiRender();
         if (!key) toastr.info('酒馆不让读已经存的密钥，密钥要你自己填一下');
@@ -7889,6 +7964,11 @@ async function apiAct(a) {
     }
     const p = list.find(x => x.id === api.ed);
     if (a === 'save' || a === 'saveuse') {
+        const invalid = $('#rs_panel .rs_api_form [data-param]:invalid')[0];
+        if (invalid) {
+            invalid.reportValidity?.();
+            return toastr.warning('请检查生成参数的数值范围');
+        }
         const d = apiFormData();
         if (d.src === 'custom' && !d.url) return toastr.warning('自定义接口要填地址');
         if (apiVx(d.src) && d.auth === 'full' && d.key) {
