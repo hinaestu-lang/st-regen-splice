@@ -3603,3 +3603,62 @@ body > #rs_cp {
 #rs_panel .rs_pz_actions .rs_plain_action { white-space: nowrap; }
 #rs_panel .rs_pz_actions .rs_on { color: var(--rs-accent); }
 #rs_panel .rs_pz_field_diff { padding: 4px 10px; overflow-wrap: anywhere; }
+
+#rs_panel mark.rs_changed { color: transparent; background: rgba(232, 167, 48, .38); }
+#rs_panel .rs_pz_text_wrap { position: relative; display: flex; min-width: 0; }
+#rs_panel .rs_pz_card .rs_pz_ct,
+#rs_panel .rs_pz_text_marks {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: var(--rs-font, 15px);
+    line-height: 1.65;
+    letter-spacing: normal;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    scrollbar-gutter: stable;
+}
+#rs_panel .rs_pz_text_marks {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border: 1px solid transparent;
+    color: transparent;
+    pointer-events: none;
+}
+#rs_panel .rs_pz_card .rs_pz_text_wrap .rs_pz_ct {
+    position: relative;
+    background: transparent !important;
+}
+#rs_panel .rs_pz_head > .rs_pz_save {
+    min-height: 32px;
+    min-width: 62px;
+    border: 1px solid var(--rs-accent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--rs-accent) 14%, transparent);
+    color: var(--SmartThemeBodyColor);
+    white-space: nowrap;
+}
+#rs_panel .rs_pz_save[data-state="saved"] {
+    border-color: var(--rs-line);
+    background: transparent;
+    opacity: .6;
+}
+#rs_panel .rs_pz_save[data-state="error"] { color: var(--rs-accent); }
+#rs_panel .rs_body_changes[aria-pressed="true"] { color: var(--rs-accent); }
+#rs_panel .rs_pz_source_head > .rs_pz_q {
+    flex: 1 1 48px;
+    min-width: 42px;
+    width: 0;
+    max-width: 96px;
+    margin: 0;
+}
+#rs_panel .rs_pz_source_head > .rs_pz_rules { flex: none; white-space: nowrap; }
+#rs_panel .rs_pz_source_head > .rs_pz_rules[open] textarea {
+    position: absolute;
+    z-index: 6;
+    right: 8px;
+    width: min(235px, 85%);
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+}
