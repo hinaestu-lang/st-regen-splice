@@ -3701,3 +3701,19 @@ body > #rs_cp {
 }
 #rs_panel.rs_pz_wide .rs_pz > .rs_grip span { width: 3px; height: 36px; }
 #rs_panel.rs_pz_wide .rs_pz > .rs_pz_act { grid-area: 2 / 1 / 3 / -1; }
+
+#rs_panel .rs_api_params, #rs_panel .rs_api_extra {
+    margin: 0;
+    padding: 8px;
+    min-inline-size: 0;
+    border: 1px solid var(--rs-line);
+    border-radius: 8px;
+}
+#rs_panel .rs_api_param_grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+    gap: 6px 8px;
+}
+#rs_panel .rs_api_param_grid > label, #rs_panel .rs_api_param_grid input { min-width: 0; }
+#rs_panel .rs_api_extra > summary, #rs_panel .rs_api_lbl > summary { cursor: pointer; }
+#rs_panel .rs_api_extra > label { margin-top: 6px; }
