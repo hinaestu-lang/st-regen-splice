@@ -1487,12 +1487,7 @@
     background: var(--rs-soft);
 }
 
-#rs_panel .rs_pz_card_row {
-    display: flex;
-    gap: 6px;
-}
 
-#rs_panel .rs_pz_card_row input,
 #rs_panel .rs_pz_card .rs_pz_ct {
     flex: 1;
     min-width: 0;
@@ -1512,19 +1507,7 @@
     overflow-y: auto;
 }
 
-#rs_panel .rs_pz_card_row input {
-    box-sizing: border-box;
-    height: 36px;
-    line-height: normal;
-}
 
-#rs_panel .rs_pz_card_row select {
-    flex: none;
-    width: auto;
-    height: 36px;
-    margin: 0;
-    font-size: 13px;
-}
 
 #rs_panel .rs_pz_card_foot {
     display: flex;
@@ -3667,3 +3650,47 @@ body > #rs_cp {
     #rs_panel .rs_pz_target_head > .rs_pz_save { min-width: 52px; }
     #rs_panel .rs_pz_target_head > .rs_plain_action { min-width: 22px; }
 }
+
+#rs_panel .rs_pz_row.rs_pz_edit_head {
+    position: relative;
+    min-height: 38px;
+    padding: 2px 6px;
+    gap: 4px;
+    flex-wrap: nowrap;
+}
+#rs_panel .rs_pz_edit_head > .rs_cb_hit { margin: 0; padding: 0; }
+#rs_panel .rs_pz_edit_head > .rs_pz_cf {
+    min-height: 32px;
+    margin: 0;
+    padding: 2px 5px;
+}
+#rs_panel .rs_pz_edit_head > input {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 2em;
+    text-overflow: ellipsis;
+}
+#rs_panel .rs_pz_edit_head > select { flex: none; width: 3.5em; }
+#rs_panel .rs_pz_edit_head > .rs_editor_tools {
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    padding: 0;
+    white-space: nowrap;
+    font-size: 12px;
+}
+#rs_panel .rs_pz_edit_head .rs_quick_choices {
+    position: absolute;
+    inset-inline: 6px;
+    top: 100%;
+    z-index: 3;
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+    border: 1px solid var(--rs-line);
+    border-radius: 6px;
+    padding: 4px;
+}
+#rs_panel .rs_pz_edit_head .rs_editor_full,
+#rs_panel .rs_pz_edit_head .rs_pz_collapse { padding: 2px 4px; min-height: 32px; }
+#rs_panel .rs_pz_open > .rs_pz_card { padding-top: 4px; }
+#rs_panel .rs_pz_edit_head .rs_pz_here { padding-inline: 3px; }
+#rs_panel.rs_editor_zoom .rs_pz_edit_head > :not(.rs_editor_tools) { display: none; }

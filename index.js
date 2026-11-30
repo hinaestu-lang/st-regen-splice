@@ -3234,7 +3234,7 @@ function pzVisible(list, side, foldKey) {
     return out;
 }
 
-function pzRowHtml(e, side, x = {}) {
+function pzRowHtml(e, side, x = {}, editing = false) {
     const sel = side === 'src' && pz.sel.has(e.key);
     const cat = x.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(e.cat)}</span>` : '';
     const count = e.div && !x.flat ? `<span class="rs_pz_cnt">${x.n} 条</span>` : '';
@@ -3243,8 +3243,17 @@ function pzRowHtml(e, side, x = {}) {
     const divEdit = e.div && !x.flat ? '<span class="rs_icon rs_pz_divedit fa-solid fa-pen" title="查看/编辑这条"></span>' : '';
     const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
     const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
-    const tail = side === 'src' ? (divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>') : `${radio}${divEdit}${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
+    const targetActions = `${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
+    const tail = side === 'src'
+        ? divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>'
+        : radio + divEdit + targetActions;
     const cls = ['rs_pz_row', e.div && 'rs_pz_div', sel && 'rs_pz_sel', side === 'tgt' && !e.enabled && 'rs_pz_off'].filter(Boolean).join(' ');
+    if (editing) {
+        const roles = PZ_ROLES.map(([v, label]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${label}</option>`).join('');
+        const tools = e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'], '插入');
+        const actions = side === 'tgt' ? radio + targetActions : '';
+        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${actions}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
+    }
     return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}</div>`;
 }
 
@@ -3319,15 +3328,13 @@ function syncPresetMarks(field) {
 }
 
 function pzCardHtml(e, side) {
-    const roles = PZ_ROLES.map(([v, t]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${t}</option>`).join('');
     const diff = pzCmpHtml(e, side);
     const origin = side === 'tgt' && e.origin?.name
         ? `<div class="rs_pz_origin">出处 · ${escapeHtml(e.origin.name)}${e.origin.entry ? ' / ' + escapeHtml(e.origin.entry) : ''}</div>`
         : '';
-    return `<div class="rs_pz_card">${origin}
-  <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称"><select class="rs_pz_cf text_pole" data-f="role">${roles}</select></div>
-  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
-  <div class="rs_pz_quotes">${pzQuoteHtml(e)}</div>
+    return `<div class="rs_pz_card">
+  <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
+  ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
   ${e.marker ? '' : `<div class="rs_pz_card_foot">
     <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="quote-copy">摘录选中</button>
@@ -3339,7 +3346,7 @@ function pzCardHtml(e, side) {
 function pzItemHtml(v, side) {
     const e = v.e;
     const open = pz.open.has(side + e.key);
-    return `<div class="rs_pz_item${open ? ' rs_pz_open' : ''}" data-k="${escapeHtml(e.key)}">${pzRowHtml(e, side, v)}${open ? pzCardHtml(e, side) : ''}</div>`;
+    return `<div class="rs_pz_item${open ? ' rs_pz_open' : ''}" data-k="${escapeHtml(e.key)}">${pzRowHtml(e, side, v, open)}${open ? pzCardHtml(e, side) : ''}</div>`;
 }
 
 function pzFitCards() {
@@ -3349,7 +3356,8 @@ function pzFitCards() {
 function pzFit(el) {
     el.onscroll = () => syncPresetMarks(el);
     const list = el.closest('.rs_pz_list');
-    const max = Math.max(PZ_CARD_MIN, (list?.clientHeight || window.innerHeight / 2) - 110);
+    const head = el.closest('.rs_pz_item')?.querySelector('.rs_pz_edit_head');
+    const max = Math.max(PZ_CARD_MIN, (list?.clientHeight || window.innerHeight / 2) - (head?.offsetHeight || 38) - 16);
     el.style.height = 'auto';
     el.style.height = Math.max(PZ_CARD_MIN, Math.min(el.scrollHeight + 2, max)) + 'px';
     const marks = el.parentElement.querySelector('.rs_pz_text_marks');
@@ -3470,8 +3478,12 @@ function pzTapItem(item, target) {
     const side = pzSideOf(item);
     const key = item.dataset.k;
     const $t = $(target);
-    if ($t.closest('.rs_pz_card').length) return;
-    if ($t.closest('.rs_drag').length) return;
+    if ($t.closest('.rs_pz_collapse').length) {
+        shrinkEditor();
+        pz.open.delete(side + key);
+        return pzRefreshItem(side, key);
+    }
+    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag').length) return;
     if (side === 'src' && ($t.closest('.rs_cb_hit').length || (!pzEntryOf(side, key)?.div && !$t.closest('.rs_pz_preview').length))) {
         pzToggleSel(key);
         return pzRenderAct();
@@ -8575,7 +8587,7 @@ const QUICK_FORMATS = [
 ];
 const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::name::value}}'];
 
-function quickInsert(selector, values) {
+function quickInsert(selector, values, summary = '快捷插入') {
     const groups = new Map();
     for (const item of values) {
         const [label, value, group = '符号与变量'] = Array.isArray(item) ? item : [item, item];
@@ -8583,12 +8595,14 @@ function quickInsert(selector, values) {
         groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
     }
     const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
-    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
+    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>${summary}</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
 }
 
 function quickField(control) {
     const tools = control.closest('.rs_editor_tools');
     if (!tools) return null;
+    const head = tools.closest('.rs_pz_edit_head');
+    if (head) return head.nextElementSibling?.querySelector(tools.dataset.field) || null;
     for (let el = tools.nextElementSibling; el; el = el.nextElementSibling) {
         if (el.matches(tools.dataset.field)) return el;
         const field = el.querySelector(tools.dataset.field);
@@ -8643,7 +8657,7 @@ function toggleEditorSize(field, button) {
 
     const path = [];
     for (let node = field; node && node !== panel; node = node.parentElement) path.push(node);
-    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_editor_tools')];
+    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_pz_edit_head, .rs_editor_tools')];
     if (field.matches('.rs_body_text')) {
         keep.push(panel.querySelector('.rs_save')?.closest('.rs_bar'), field.parentElement.querySelector('.rs_body_back'));
     }
