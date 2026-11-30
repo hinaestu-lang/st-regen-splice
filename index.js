@@ -31,7 +31,7 @@ const DEFAULTS = {
     findExclude: '',
     readerBody: 'content',
     libMax: 500,
-    clicheOn: true,
+
     versionChip: true,
     tapEdit: true,
     selectGuard: true,
@@ -39,18 +39,13 @@ const DEFAULTS = {
     branchChip: true,
     jumpBar: true,
     holdScroll: true,
-    clicheWhole: true,
+
     pzDividers: '',
     apiList: [],
     retryOn: true,
     retryTimes: 2,
     retryDelay: 3,
     retryNextApi: false,
-    clicheWords: [
-        '猎人', '猎物', '共犯', '极其', '居高临下', '语气', '这是一个', '那是一个',
-        '投石', '/投入.{0,8}(石子|石头)/', '/石子.{0,8}(湖|水)面/',
-        '扎针', '/针.{0,4}扎|扎.{0,4}针|像.{0,6}针/',
-    ].join('\n'),
 };
 
 const ctx = () => SillyTavern.getContext();
@@ -1261,13 +1256,14 @@ async function worldTarget(book, uid) {
         return out;
     }, new Map());
     const bookOpts = Array.from(groups, ([letter, books]) => `<optgroup label="${letter}">${books.map(n => {
-        const linked = [...(owners.get(n) || [])].join('、');
-        return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(linked ? n + ' · ' + linked : n)}</option>`;
+        return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(n)}</option>`;
     }).join('')}</optgroup>`).join('');
+    const linked = [...(owners.get(book) || [])];
+    const roleLine = linked.length ? `<div class="rs_wi_owner"><b>关联角色</b> ${escapeHtml(linked.join('、'))}</div>` : '';
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar">${WI_FIND}<select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${WI_DEL}</div><span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button>${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -1277,13 +1273,13 @@ async function worldTarget(book, uid) {
     const entry = entries.find(e => String(e.uid) === String(uid)) || entries[0];
     const ordered = settings().wiByDepth ? [...entries].sort((a, b) => (Number(a.position) === 4 ? a.depth ?? 4 : Infinity) - (Number(b.position) === 4 ? b.depth ?? 4 : Infinity) || 0) : entries;
     const entryOpts = ordered.map(e =>
-        `<option data-depth="${Number(e.position) === 4 ? Number(e.depth ?? 4) : ''}" data-order="${entries.indexOf(e)}" value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))} · ${GEN_WI_POS[e.position ?? 0] || '其他'}${Number(e.position) === 4 ? ' ' + (e.depth ?? 4) : ''}${e.disable ? '（已禁用）' : ''}</option>`).join('');
+        `<option data-depth="${Number(e.position) === 4 ? Number(e.depth ?? 4) : ''}" data-order="${entries.indexOf(e)}" value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))}${e.disable ? '（已禁用）' : ''}</option>`).join('');
     const initial = lf(entry.content);
     const key = `wi:${book}:${entry.uid}`;
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar">${WI_FIND}<select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${WI_DEL}</div>
+        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button>${WI_DEL}</div>${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
         book,
@@ -1310,7 +1306,7 @@ function wiFields(entry) {
     const options = GEN_WI_POS.map((name, i) => `<option value="${i}" ${position === i ? 'selected' : ''}>${name}</option>`).join('');
     const label = GEN_WI_POS[position] || '未知位置';
     return `<details class="rs_wi_fields" >
-      <summary>嵌入 · ${label}${position === 4 ? ' · 深度 ' + depth : ''}</summary>
+      <summary>嵌入 · ${label} · 深度 ${depth}</summary>
       <div class="rs_wi_meta_row"><label>位置 <select class="text_pole rs_wi_position">${options}</select></label>
       <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label></div>
       <label>关键词<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('，'))}</textarea></label>
@@ -1319,7 +1315,6 @@ function wiFields(entry) {
     </details>`;
 }
 
-const WI_FIND = '<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索世界书"></span>';
 
 const WI_DEL = '<span class="rs_icon rs_wi_delbook fa-solid fa-trash-can" title="删除这本世界书"></span>';
 const WI_REN = '<span class="rs_icon rs_wi_act fa-solid fa-pen" data-a="ren" title="改条目名字"></span>';
@@ -1428,8 +1423,9 @@ async function wiDeleteBook() {
 
 function wfindToggle() {
     if ($('#rs_panel .rs_wfind').length) return $('#rs_panel .rs_wfind').remove();
+    wfind.all = false;
     $('#rs_panel .rs_pickers').after(`<div class="rs_wfind">
-  <div class="rs_pz_filter"><input type="text" class="rs_wfind_q" placeholder="搜条目名、关键词、内容"><span class="rs_chip rs_wfind_all ${wfind.all ? 'rs_on' : ''}">全部世界书</span></div>
+  <div class="rs_pz_filter"><input type="text" class="rs_wfind_q" placeholder="搜索本书的条目、关键词或正文"><span class="rs_chip rs_wfind_all ${wfind.all ? 'rs_on' : ''}">全部世界书</span></div>
   <div class="rs_wfind_list"></div>
 </div>`);
     wfindRender();
@@ -1501,137 +1497,21 @@ async function toggleWorldEntry() {
     toastr.success(on ? '条目已启用' : '条目已禁用');
 }
 
-const CLICHE_GAP = '[^。！？!?\\n]{0,40}?';
-
-let clicheCache = { src: null, re: null, entries: [] };
 const escapeRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function clicheRegex() {
-    const src = String(settings().clicheWords || '');
-    if (clicheCache.src === src) return clicheCache.re;
-    const parts = [];
-    const entries = [];
-    src.split(/\n/).map(x => x.trim()).filter(Boolean).forEach(line => {
-        const arrow = line.match(/^(.*?)\s*(?:→|=>)\s*(.*)$/);
-        const w = arrow ? arrow[1].trim() : line;
-        const to = arrow ? arrow[2] : null;
-        if (!w) return;
-        let pattern;
-        const m = w.match(/^\/(.+)\/$/);
-        if (m) {
-            try {
-                new RegExp(m[1]);
-                pattern = m[1];
-            } catch {
-                console.warn('[重生成拼接] 八股词正则写错了，已跳过：', w);
-                return;
-            }
-        } else {
-            pattern = w.split(/…+|\*/).map(escapeRe).join(CLICHE_GAP);
-        }
-        parts.push(`(?<c${entries.length}>${pattern})`);
-        entries.push({ pattern, to });
-    });
-    clicheCache = { src, re: parts.length ? new RegExp(parts.join('|'), 'g') : null, entries };
-    return clicheCache.re;
-}
-
-const clicheActive = () => state.target?.kind === 'msg' && settings().clicheOn && !!clicheRegex();
-
-function clicheHits(text) {
-    const re = clicheRegex();
-    if (!re) return [];
-    const hits = [];
-    eachMatch(re, text, m => {
-        const k = Object.keys(m.groups).find(g => /^c\d+$/.test(g) && m.groups[g] !== undefined);
-        hits.push({ a: m.index, b: m.index + m[0].length, entry: clicheCache.entries[Number(k.slice(1))] });
-    });
-    return hits;
-}
-
-function clicheRanges(text) {
-    const words = clicheHits(text).map(h => [h.a, h.b]);
-    if (!settings().clicheWhole || !words.length) return words;
-
-    const out = [];
-    eachSentence(text, (_, a, b) => {
-        if (words.some(([x, y]) => x < b && y > a)) out.push([a, b]);
-    });
-    return out;
-}
-
-function fixAllCliche() {
-    const ta = bodyEl();
-    if (ta.readOnly) return;
-    const text = ta.value;
-    const hits = clicheHits(text);
-    if (!hits.length) {
-        toastr.info('正文里没有八股词');
-        return;
-    }
-    const ops = [];
-    let replaced = 0;
-    let removed = 0;
-    if (settings().clicheWhole) {
-        eachSentence(text, (_, a, b) => {
-            if (hits.some(h => h.entry.to === null && h.a < b && h.b > a)) ops.push([a, b, '']);
-        });
-        removed = ops.length;
-    }
-    hits.forEach(h => {
-        if (ops.some(([a, b]) => h.a < b && h.b > a)) return;
-        if (h.entry.to === null) {
-            ops.push([h.a, h.b, '']);
-            removed++;
-        } else {
-            ops.push([h.a, h.b, text.slice(h.a, h.b).replace(new RegExp(h.entry.pattern), h.entry.to)]);
-            replaced++;
-        }
-    });
-    ops.sort((x, y) => y[0] - x[0]);
-    let out = text;
-    ops.forEach(([a, b, to]) => { out = out.slice(0, a) + to + out.slice(b); });
-    out = out.split('\n').filter((line, i) => line.trim() || !(text.split('\n')[i]?.trim())).join('\n');
-    setBody(out, 0);
-    const what = settings().clicheWhole ? '句' : '处';
-    toastr.success([removed && `删掉 ${removed} ${what}`, replaced && `替换 ${replaced} 处`].filter(Boolean).join('，') + '，可以撤销');
-}
-
-function markRanges(text, ranges, cls) {
-    let html = '';
-    let last = 0;
-    ranges.forEach(([a, b]) => {
-        html += escapeHtml(text.slice(last, a)) + `<mark class="${cls}">${escapeHtml(text.slice(a, b))}</mark>`;
-        last = b;
-    });
-    return html + escapeHtml(text.slice(last));
-}
-
-function markCliche(text) {
-    const ranges = clicheRanges(text);
-    return { html: markRanges(text, ranges, 'rs_mark'), count: ranges.length };
-}
 
 function renderBack() {
     const ta = bodyEl();
     const $back = $('#rs_panel .rs_body_back');
-    const $btn = $('#rs_panel .rs_cliche');
+
     if (!ta || !$back.length) return;
     const text = ta.value;
     const isMsg = state.target?.kind === 'msg';
 
-    $btn.toggle(isMsg);
-    $('#rs_panel .rs_cliche_set').toggle(isMsg);
+
+
     $('#rs_panel .rs_bodyonly').toggle(isMsg && (state.target.bodyOnly || !settings().editBodyOnly))
         .text(settings().editBodyOnly ? '仅正文' : '全文')
         .toggleClass('rs_on', !!settings().editBodyOnly);
-    if (!isMsg) {
-        $('#rs_panel .rs_cliche_box').hide();
-        $('#rs_panel .rs_cliche_set').removeClass('rs_on');
-    }
-    const cliche = isMsg && clicheActive() ? clicheRanges(text) : null;
-    if (cliche) $btn.text(`八股 ${cliche.length}`).addClass('rs_on').toggleClass('rs_hit', cliche.length > 0);
-    else $btn.text('八股 关').removeClass('rs_on rs_hit');
-
     const find = boxOpen('find') ? findRanges(text) : null;
     if (find) updateFindInfo(find.length);
 
@@ -1639,8 +1519,6 @@ function renderBack() {
     let cls = '';
     if (find?.length) {
         [ranges, cls] = [find, 'rs_find'];
-    } else if (cliche) {
-        [ranges, cls] = [cliche, 'rs_mark'];
     } else if (!isMsg && state.diff) {
         const refText = state.target.refs[state.ref]?.text ?? '';
         if (refText.trim()) [ranges, cls] = [addedRanges(text, sentenceSet(refText)), 'rs_add'];
@@ -1778,7 +1656,7 @@ function replaceAll() {
 
 const BOXES = {
     find: ['.rs_find_box', '.rs_find_btn'],
-    cliche: ['.rs_cliche_box', '.rs_cliche_set'],
+
     lib: ['.rs_lib_box', '.rs_lib_btn'],
 };
 const boxOpen = which => $(`#rs_panel ${BOXES[which][0]}`).is(':visible');
@@ -2053,34 +1931,6 @@ function afterEdit() {
     saveDraftSoon();
 }
 
-function setClicheSetting(key, value) {
-    settings()[key] = value;
-    ctx().saveSettingsDebounced();
-    $('#rs_cliche_on, #rs_panel .rs_cliche_toggle').prop('checked', settings().clicheOn);
-    $('#rs_cliche_whole, #rs_panel .rs_cliche_whole').prop('checked', settings().clicheWhole);
-    $('#rs_cliche_words, #rs_panel .rs_cliche_input').not(document.activeElement).val(settings().clicheWords);
-    if (state.target) {
-        renderBack();
-        renderRef();
-    }
-}
-
-function jumpToNextCliche() {
-    if (!settings().clicheOn) {
-        setClicheSetting('clicheOn', true);
-        return;
-    }
-    const ta = bodyEl();
-    if (!ta) return;
-    const hits = clicheRanges(ta.value);
-    if (!hits.length) {
-        toastr.info('正文里没有八股词了');
-        return;
-    }
-    if (boxOpen('find')) toggleBox('find');
-    selectHit(hits, nextIndex(hits));
-}
-
 function syncBackScroll() {
     const ta = bodyEl();
     const back = $('#rs_panel .rs_body_back')[0];
@@ -2166,9 +2016,8 @@ function ensureShell() {
     <div class="rs_grip"><span></span></div>
     <div class="rs_bar">
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
-      <div class="rs_cliche" title="跳到下一个八股词"></div>
+
       <div class="rs_bar_spacer"></div>
-      <div class="rs_icon rs_cliche_set fa-solid fa-list-ul" title="编辑八股词表"></div>
       <div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-star" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤销"></div>
@@ -2198,14 +2047,7 @@ function ensureShell() {
         <input type="text" class="rs_find_ex" placeholder="跳过这些标签里的内容，比如 count think">
       </div>
     </div>
-    <div class="rs_cliche_box">
-      <div class="rs_cliche_opts">
-        <label class="checkbox_label"><input type="checkbox" class="rs_cliche_toggle"> 标出八股词</label>
-        <label class="checkbox_label"><input type="checkbox" class="rs_cliche_whole"> 整句标出</label>
-      </div>
-      <textarea class="rs_cliche_input" rows="4" spellcheck="false" placeholder="一行一个；中间隔字用 ……，比如 不是……而是&#10;想替换而不是删掉就写：极其 → 很"></textarea>
-      <div class="menu_button rs_cliche_fix">一键处理全部八股</div>
-    </div>
+
     <div class="rs_pz">
       <div class="rs_pz_sec">
         <div class="rs_bar rs_pz_head">
@@ -2303,7 +2145,7 @@ function ensureShell() {
         <div class="rs_pz_list rs_rx_pick_list"></div>
       </div>
     </div>
-    ${quickInsert('.rs_body_text', [...QUICK_MACROS, '「」', '【】', '——'])}
+    ${quickInsert('.rs_body_text', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}
     <div class="rs_body_wrap">
       <div class="rs_body_back" aria-hidden="true"></div>
       <textarea class="rs_body_text" spellcheck="false"></textarea>
@@ -2607,7 +2449,7 @@ function renderRef() {
         const spans = splitSentences(line).map((s, si) => {
             const k = `${state.ref}-${li}-${si}`;
             const cls = state.used.has(k) ? 'rs_used' : (bodySet && s.trim() && !bodySet.has(s.trim()) ? 'rs_gone' : '');
-            const inner = clicheActive() ? markCliche(s).html : escapeHtml(s);
+    const inner = escapeHtml(s);
             return `<span class="rs_s ${cls}" data-k="${k}" data-g="${li}" data-i="${si}">${inner}</span>`;
         }).join('');
         return `<p>${spans}</p>`;
@@ -3329,7 +3171,7 @@ function pzCardHtml(e, side, other) {
     const same = other && !e.marker && !differs;
     return `<div class="rs_pz_card">
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称">${showRole ? `<select class="rs_pz_cf text_pole" data-f="role">${roles}</select>` : ''}</div>
-  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
+  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
   ${differs ? `<div class="rs_pz_cmpbox">${pzCmpHtml(e, side, other)}</div>` : ''}
   <div class="rs_pz_card_foot">
     ${side === 'src' && !same ? '<span class="rs_pz_card_note">这里改的只影响插入的内容</span>' : ''}
@@ -3392,7 +3234,7 @@ function pzRender() {
         const name = pzRuleName(side);
         const rules = $(`#rs_panel .rs_pz_rules[data-side="${side}"]`);
         rules.toggle(!!name);
-        rules.find('textarea').val(name ? pzRuleText(name) : '');
+        rules.find('textarea').attr('data-preset', name || '').val(name ? pzRuleText(name) : '');
     }
     pz.editing = null;
     pz.tl = pzTgtEntries();
@@ -6790,7 +6632,7 @@ async function binAct(id, a) {
 
 const FAV_KEY = 'favs';
 const FAV_PREVIEW = 60;
-const fav = { q: '', open: null, raw: false, timer: 0, qt: 0 };
+const fav = { q: '', open: null, timer: 0, qt: 0 };
 
 const favChatId = () => String(ctx().getCurrentChatId?.() || '');
 const favDate = m => String(m?.send_date ?? '');
@@ -6869,15 +6711,16 @@ async function favMarks() {
     });
 }
 
-function favBody(f, text, i) {
-    if (fav.raw) return `<pre class="rs_fav_raw">${escapeHtml(text)}</pre>`;
-    try {
-        const html = ctx().messageFormatting?.(text, f.name, false, f.user, i ?? undefined);
-        if (typeof html === 'string') return `<div class="mes_text rs_fav_text">${html}</div>`;
-    } catch (e) {
-        console.warn('[重生成拼接] 收藏排版失败', e);
-    }
-    return `<div class="rs_fav_text">${escapeHtml(text).replace(/\n/g, '<br>')}</div>`;
+function favPlain(text) {
+    const source = String(text ?? '');
+    if (!/<(?:html|body|div|span|p|br|strong|em|table|section|article|ul|ol|li|details|style|script|iframe|img|a|h[1-6])(?:\s|\/?>)/i.test(source)) return source;
+    const template = document.createElement('template');
+    template.innerHTML = source.replace(/^\s*```html\s*\n([\s\S]*?)\n```\s*$/i, '$1');
+    const root = template.content;
+    root.querySelectorAll('style,script,template,iframe,noscript').forEach(el => el.remove());
+    root.querySelectorAll('br').forEach(el => el.replaceWith('\n'));
+    root.querySelectorAll('p,div,li,section,article,blockquote,tr,h1,h2,h3,h4,h5,h6').forEach(el => el.append('\n'));
+    return root.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 async function favRender() {
@@ -6899,13 +6742,13 @@ async function favRender() {
         const note = live ? (live.m.is_system ? '这楼现在是隐藏的，内容照样能看' : '') : here ? '原楼已经删掉了，显示的是收藏时的内容' : `在别的聊天（${f.chatLabel || f.chat}），显示的是最后看到的内容`;
         $box.html(`
 <div class="rs_bar rs_fav_head"><span class="rs_icon rs_fav_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(f.name || '（无名）')} · 第 ${live ? live.i : f.mesid} 楼</div><div class="rs_bar_spacer"></div>
-  <span class="rs_icon rs_fav_act fa-solid ${fav.raw ? 'fa-align-left' : 'fa-code'}" data-a="raw" title="${fav.raw ? '看排版' : '看原文'}"></span>
+
   <span class="rs_icon rs_fav_act fa-solid fa-copy" data-a="copy" title="复制"></span>
   ${live ? '<span class="rs_icon rs_fav_act fa-solid fa-location-arrow" data-a="jump" title="跳到聊天里这楼"></span>' : ''}
   <span class="rs_icon rs_fav_act fa-solid fa-star" data-a="del" title="取消收藏"></span>
 </div>
 ${note ? `<div class="rs_fav_note">${escapeHtml(note)}</div>` : ''}
-<div class="rs_fav_read">${favBody(f, f.mes, live?.i)}</div>`);
+<div class="rs_fav_read"><pre class="rs_fav_raw">${escapeHtml(favPlain(f.mes))}</pre></div>`);
         return;
     }
     if (!$box.find('.rs_fav_q').length) {
@@ -6914,12 +6757,12 @@ ${note ? `<div class="rs_fav_note">${escapeHtml(note)}</div>` : ''}
     }
     const q = fav.q.toLowerCase();
     const chat = favChatId();
-    const shown = list.filter(f => !q || `${f.name} ${f.chatLabel} ${f.mes}`.toLowerCase().includes(q));
+    const shown = list.filter(f => !q || `${f.name} ${f.chatLabel} ${favPlain(f.mes)}`.toLowerCase().includes(q));
     shown.sort((a, b) => (b.chat === chat) - (a.chat === chat) || (a.chat === b.chat && a.chat === chat ? a.mesid - b.mesid : b.at - a.at));
     const row = f => {
         const live = favLive(f);
         const tag = f.chat !== chat ? '别的聊天' : !live ? '原楼已删' : live.m.is_system ? '已隐藏' : '';
-        return `<div class="rs_pz_row rs_fav_row" data-id="${f.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(f.name || '（无名）')} · 第 ${live ? live.i : f.mesid} 楼</span>${tag ? `<span class="rs_pz_cat_tag">${tag}</span>` : ''}</div><div class="rs_pz_pv">${escapeHtml(previewText(live ? live.m.mes : f.mes, FAV_PREVIEW))}</div>${f.chat !== chat ? `<div class="rs_pz_pv">${escapeHtml(f.chatLabel || f.chat)}</div>` : ''}</div></div>`;
+        return `<div class="rs_pz_row rs_fav_row" data-id="${f.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(f.name || '（无名）')} · 第 ${live ? live.i : f.mesid} 楼</span>${tag ? `<span class="rs_pz_cat_tag">${tag}</span>` : ''}</div><div class="rs_pz_pv">${escapeHtml(previewText(favPlain(live ? live.m.mes : f.mes), FAV_PREVIEW))}</div>${f.chat !== chat ? `<div class="rs_pz_pv">${escapeHtml(f.chatLabel || f.chat)}</div>` : ''}</div></div>`;
     };
     $box.find('.rs_fav_list').html(shown.map(row).join('') || `<div class="rs_empty">${list.length ? '没找到' : '还没有收藏。点楼层的「…」菜单里的星星图标就能收藏，隐藏或删掉原楼以后这里照样能看。'}</div>`);
 }
@@ -6927,11 +6770,7 @@ ${note ? `<div class="rs_fav_note">${escapeHtml(note)}</div>` : ''}
 async function favAct(a) {
     const f = (await favAll()).find(y => y.id === fav.open);
     if (!f) return;
-    if (a === 'raw') {
-        fav.raw = !fav.raw;
-        return favRender();
-    }
-    if (a === 'copy') return copyText(favLive(f)?.m.mes ?? f.mes);
+    if (a === 'copy') return copyText(favPlain(favLive(f)?.m.mes ?? f.mes));
     if (a === 'jump') {
         const live = favLive(f);
         if (!live) return;
@@ -6946,7 +6785,6 @@ async function favAct(a) {
     }
 }
 
-const GEN_MAX = 20;
 const GEN_KEY = 'gens';
 const GEN_KEEP = 100;
 const GEN_TYPES = { normal: '新回复', regenerate: '重新生成', swipe: '换一版', continue: '继续', impersonate: '代写', quiet: '后台生成' };
@@ -6971,12 +6809,7 @@ function genAll() {
 
 async function genKeep(r) {
     const list = (await genSaved()).filter(x => x.id !== r.id);
-    gen.saved = [r, ...list].sort((a, b) => b.at - a.at).slice(0, GEN_KEEP).map((record, index) => {
-        if (index < GEN_MAX || record.lite) return record;
-        return { ...record, lite: true, parts: record.parts.map(p => ({
-            ...p, msgs: p.msgs.map(({ role, tokens, text }) => ({ role, tokens, len: text?.length ?? 0 })),
-        })) };
-    });
+    gen.saved = [structuredClone(r), ...list].sort((a, b) => b.at - a.at).slice(0, GEN_KEEP);
     await idbPut(GEN_KEY, gen.saved);
 }
 
@@ -7077,7 +6910,8 @@ async function genData(data, dryRun) {
     else if (typeof p === 'string') cur.parts = [{ id: '', name: '整个提示词', src: '其他', msgs: [{ role: '', text: p, tokens: 0 }] }];
     else return;
     gen.list.unshift(cur);
-    if (gen.list.length > GEN_MAX) gen.list.length = GEN_MAX;
+    if (gen.list.length > GEN_KEEP) gen.list.length = GEN_KEEP;
+    await genKeep(cur);
     genRefresh();
 }
 
@@ -7144,13 +6978,15 @@ function genGroupHtml(r) {
     const query = gen.keyword.trim().toLowerCase();
     r.parts.forEach((p, i) => {
         const src = genSource(p.src);
+        if (src === '世界书' && r.wi.length && !p.msgs.some(m => typeof m.text === 'string')) return;
         const match = value => typeof value === 'string' && value.toLowerCase().includes(query);
         if (query && !match(src) && !match(p.name) && !p.msgs.some(m => match(m.text))) return;
         if (!groups.has(src)) groups.set(src, []);
         groups.get(src).push([i, p]);
     });
     const books = new Map();
-    r.wi.forEach((entry, index) => {
+    const hasSentLore = r.parts.some(p => genSource(p.src) === '世界书' && p.msgs.some(m => m.text?.trim()));
+    if (!hasSentLore) r.wi.forEach((entry, index) => {
         const name = entry.world || '未识别世界书';
         const fields = [name, '世界书', entry.name, entry.content, ...entry.keys];
         if (query && !fields.some(field => String(field ?? '').toLowerCase().includes(query))) return;
@@ -7163,7 +6999,7 @@ function genGroupHtml(r) {
         const open = query ? !gen.searchClosed.has(key) : gen.groups.has(key);
         const rows = open ? entries.map(([entry, index]) => {
             const id = `${r.id}:w${index}`;
-            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, `<pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>`)}</div></div>`;
+            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, gen.exp.has(id) ? `<pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>` : '')}</div></div>`;
         }).join('') : '';
         sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(key)}">${open ? '▾' : '▸'} 世界书 · ${escapeHtml(name)} · ${entries.length} 条</button>${rows}</section>`);
     }
@@ -7174,7 +7010,7 @@ function genGroupHtml(r) {
         const rows = open ? parts.map(([i, p]) => {
             const k = `${r.id}:p${i}`;
             const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
-            const inner = r.lite ? '<div class="rs_fav_note">这条记录只保存了名称、来源和统计</div>' : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
+            const inner = !gen.exp.has(k) ? '' : r.lite ? '<div class="rs_fav_note">这条记录只保存了名称、来源和统计</div>' : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
             return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
         }).join('') : '';
         sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
@@ -7198,13 +7034,13 @@ async function genRender() {
             const all = x.parts.flatMap(p => p.msgs);
             return `<div class="rs_pz_row rs_gen_row" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
         };
-        $box.html(`<div class="rs_fav_note">保留 ${GEN_KEEP} 次记录 · 最近 ${GEN_MAX} 次可查全文</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">暂无生成记录</div>'}</div>`);
+        $box.html(`<div class="rs_fav_note">新生成的正文保留最近 ${GEN_KEEP} 次</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">暂无生成记录</div>'}</div>`);
         return;
     }
     const live = r.mesid != null && r.chat === favChatId() && r.mesid < ctx().chat.length;
     const head = `<div class="rs_bar rs_fav_head"><span class="rs_icon rs_gen_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(r.mesid != null ? `第 ${r.mesid} 楼` : GEN_TYPES[r.type] || r.type)} · ${genTime(r.at)}</div>${live ? '<span class="rs_icon rs_gen_jump fa-solid fa-location-arrow" title="跳到聊天里这楼"></span>' : ''}${r.lite ? '' : '<span class="rs_icon rs_gen_copy fa-solid fa-copy" title="复制整个提示词"></span>'}</div> `;
     const top = $box.find('.rs_gen_scroll').scrollTop() || 0;
-    $box.html(`${head}<div class="rs_gen_scroll"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索名称、来源或已保存的正文"><div class="rs_gen_groups"></div></div>`);
+    $box.html(`${head}<div class="rs_gen_scroll"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索名称、来源或正文"><div class="rs_gen_groups"></div></div>`);
     $box.find('.rs_gen_search').val(gen.keyword);
     $box.find('.rs_gen_groups').html(genGroupHtml(r));
     $box.find('.rs_gen_scroll').scrollTop(top);
@@ -8475,10 +8311,17 @@ async function openFromBall() {
     }
 }
 
+const QUICK_FORMATS = [
+    ['<></>', '<>{selection}</>'],
+    ['标签', '<{tag}>\n{selection}\n</{tag}>'],
+    ['Markdown', '## 标题\n\n{selection}'],
+    ['Markdown 列表', '- {selection}'],
+    ['YAML', 'key: |\n{indent}'],
+];
 const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::name::value}}'];
 
 function quickInsert(selector, values) {
-    return `<details class="rs_quick_tools"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(value => `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div></details>`;
+    return `<details class="rs_quick_tools"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(item => { const [label, value] = Array.isArray(item) ? item : [item, item]; return `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(label)}</button>`; }).join('')}</div></details>`;
 }
 
 function bindPanelEvents() {
@@ -8512,9 +8355,9 @@ function bindPanelEvents() {
                 if (!entry) return toastr.error('找不到这个条目');
                 Object.assign(entry, { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') });
                 if (!await pzWriteWorld(target.book, data)) return;
-                fields.find('summary').text('嵌入 · ' + GEN_WI_POS[position] + (position === 4 ? ' · 深度 ' + depth : ''));
+                fields.find('summary').text('嵌入 · ' + GEN_WI_POS[position] + ' · 深度 ' + depth);
                 if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '')
-                    .text(wiName(entry) + ' · ' + GEN_WI_POS[position] + (position === 4 ? ' ' + depth : '') + (entry.disable ? '（已禁用）' : ''));
+                    .text(wiName(entry) + (entry.disable ? '（已禁用）' : ''));
                 toastr.success('条目设置已保存');
             } catch (error) {
                 console.error(error);
@@ -8522,7 +8365,7 @@ function bindPanelEvents() {
             } finally { this.disabled = false; }
         })
         .on('change', '#rs_panel .rs_pz_rule', function () {
-            const name = pzRuleName(this.dataset.side);
+            const name = this.dataset.preset;
             if (!name) return;
             const cfg = settings();
             cfg.pzRulesByPreset = { ...cfg.pzRulesByPreset, [name]: this.value };
@@ -9182,15 +9025,6 @@ function bindPanelEvents() {
             const ok = await switchTarget(LOADERS[this.value]);
             if (!ok && prev) $(this).val(prev);
         })
-        .on('click', '#rs_panel .rs_cliche', jumpToNextCliche)
-        .on('click', '#rs_panel .rs_cliche_set', () => {
-            const $box = $('#rs_panel .rs_cliche_box');
-            $box.find('.rs_cliche_toggle').prop('checked', settings().clicheOn);
-            $box.find('.rs_cliche_whole').prop('checked', settings().clicheWhole);
-            $box.find('.rs_cliche_input').val(settings().clicheWords);
-            toggleBox('cliche');
-        })
-        .on('click', '#rs_panel .rs_cliche_fix', fixAllCliche)
         .on('click', '#rs_panel .rs_bodyonly', () => {
             if (isDirty()) {
                 toastr.info('先写回或撤回修改，再切换');
@@ -9213,10 +9047,7 @@ function bindPanelEvents() {
         .on('keydown', '#rs_panel .rs_find_q', e => { if (e.key === 'Enter') findNext(); })
         .on('click', '#rs_panel .rs_find_next', findNext)
         .on('click', '#rs_panel .rs_find_one', replaceOne)
-        .on('click', '#rs_panel .rs_find_all', replaceAll)
-        .on('change', '#rs_panel .rs_cliche_toggle', function () { setClicheSetting('clicheOn', this.checked); })
-        .on('change', '#rs_panel .rs_cliche_whole', function () { setClicheSetting('clicheWhole', this.checked); })
-        .on('input', '#rs_panel .rs_cliche_input', function () { setClicheSetting('clicheWords', this.value); });
+        .on('click', '#rs_panel .rs_find_all', replaceAll);
 
     document.addEventListener('selectionchange', () => {
         const ta = document.querySelector('#rs_panel .rs_body_text');
@@ -9762,11 +9593,7 @@ function renderSettings() {
       <label>每次隔几秒（1–${RETRY_DELAY_MAX}）<input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"></label>
       <label class="checkbox_label"><input type="checkbox" id="rs_retry_next"> 都失败了就换到下一个 API 再试（按「API」页里的顺序）</label>
       <div class="rs_set_h">编辑</div>
-      <label class="checkbox_label"><input type="checkbox" id="rs_cliche_on"> 楼层编辑时标出八股词</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_cliche_whole"> 八股词整句标出</label>
-      <label>八股词表（一行一个；中间隔字用 ……，比如 不是……而是；用 /.../ 包起来是正则）
-        <textarea id="rs_cliche_words" class="text_pole" rows="6"></textarea>
-      </label>
+
       <label>正文标签（“只编辑正文”时只留这个标签里的内容，比如 content）<input type="text" id="rs_body_tag" class="text_pole"></label>
       <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
       <div class="rs_set_h">聊天文件</div>
@@ -9901,9 +9728,9 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
         if (!this.checked) scr.held = false;
     });
-    $('#rs_cliche_on').prop('checked', s.clicheOn).on('change', function () { setClicheSetting('clicheOn', this.checked); });
-    $('#rs_cliche_whole').prop('checked', s.clicheWhole).on('change', function () { setClicheSetting('clicheWhole', this.checked); });
-    $('#rs_cliche_words').val(s.clicheWords).on('input', function () { setClicheSetting('clicheWords', this.value); });
+
+
+
     $('#rs_body_tag').val(s.readerBody).on('input', function () {
         settings().readerBody = this.value.trim();
         ctx().saveSettingsDebounced();
