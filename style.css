@@ -3717,3 +3717,49 @@ body > #rs_cp {
 #rs_panel .rs_api_param_grid > label, #rs_panel .rs_api_param_grid input { min-width: 0; }
 #rs_panel .rs_api_extra > summary, #rs_panel .rs_api_lbl > summary { cursor: pointer; }
 #rs_panel .rs_api_extra > label { margin-top: 6px; }
+
+/* 生成记录：手机单栏切页 + 宽屏左右双栏 */
+#rs_panel.rs_mode_gen.rs_pz_wide {
+    width: min(max(var(--rs-w, 720px), 1100px), calc(100% - 24px));
+}
+
+#rs_panel .rs_gen_list_pane,
+#rs_panel .rs_gen_detail_pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+
+#rs_panel .rs_gen_list_pane > .rs_pz_list {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* 手机/窄屏：未选中看列表，选中后隐藏列表切到详情 */
+#rs_panel:not(.rs_pz_wide) .rs_gen:not(.rs_gen_has_open) .rs_gen_detail_pane {
+    display: none;
+}
+
+#rs_panel:not(.rs_pz_wide) .rs_gen.rs_gen_has_open .rs_gen_list_pane {
+    display: none;
+}
+
+/* 宽屏（>=960px）：左右分栏同时显示 */
+#rs_panel.rs_pz_wide.rs_mode_gen .rs_gen {
+    flex-direction: row;
+}
+
+#rs_panel.rs_pz_wide .rs_gen_list_pane {
+    flex: 0 0 320px;
+    max-width: 38%;
+    border-right: 1px solid var(--rs-line);
+}
+
+#rs_panel.rs_pz_wide .rs_gen_back {
+    display: none;
+}
