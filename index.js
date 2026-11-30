@@ -1813,15 +1813,15 @@ async function collect(text, from) {
         toastr.warning('没有可收藏的文字');
         return;
     }
-    let lib = await getLib();
-    if (lib.some(x => x.text === text)) {
-        toastr.info('素材库里已经有这句了');
-        return;
-    }
-    lib.unshift({ id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text, from, time: Date.now() });
+    const item = { id: pzUid(), text, from, time: Date.now() };
     const max = Math.max(10, parseInt(settings().libMax) || DEFAULTS.libMax);
-    if (lib.length > max) lib = lib.slice(0, max);
-    await putLib(lib);
+    let alreadySaved = false;
+    const saved = await idbUpdate('library', list => {
+        alreadySaved = list.some(x => x.text === text);
+        return alreadySaved ? list : [item, ...list].slice(0, max);
+    });
+    if (!saved) return toastr.error('句子未能收录');
+    if (alreadySaved) return toastr.info('素材库里已经有这句了');
     toastr.success('已收进素材库');
     if (boxOpen('lib')) renderLib();
 }
@@ -2181,7 +2181,7 @@ function ensureShell() {
       <div class="rs_pz_sec">
         <div class="rs_bar rs_pz_head rs_pz_source_head">
           <span class="rs_pz_label">来源</span>
-          <select class="rs_pz_kind text_pole" aria-label="预设来源"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="f">导入的文件</option></select>
+          <select class="rs_pz_kind text_pole" aria-label="预设来源"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="w">世界书</option><option value="l">句子库</option><option value="f">导入的文件</option></select>
           <select class="rs_pz_src text_pole"></select>
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
 
@@ -3104,10 +3104,39 @@ async function pzLoadFile(file) {
     }
 }
 
+async function pzLibraryEntries() {
+    return (await getLib()).map(item => ({
+        key: 'l:' + item.id, libId: item.id, name: item.text.trim().slice(0, 24), content: item.text,
+        from: item.from || '未记录出处', role: 'system', enabled: false,
+    }));
+}
+
+async function pzRefreshLibrary() {
+    const source = pz.src;
+    if (source?.v !== 'l:') return;
+    const entries = await pzLibraryEntries();
+    if (pz.src !== source) return;
+    source.entries = entries;
+    const keys = new Set(entries.map(e => e.key));
+    for (const key of pz.sel) if (!keys.has(key)) pz.sel.delete(key);
+    pzRenderList('src');
+    pzFitCards();
+    pzRenderAct();
+}
+
 async function pzSetSource(v) {
     const pm = await pzPM();
     pz.sel.clear();
-    if (v.startsWith('f:')) {
+    if (v === 'l:') {
+        pz.src = { v, sourceName: '句子库', entries: await pzLibraryEntries() };
+    } else if (v.startsWith('w:')) {
+        const name = v.slice(2);
+        const data = name ? await ctx().loadWorldInfo(name) : null;
+        pz.src = { v, sourceName: name, entries: pzClassify(pzWorldList(data || {}).map((entry, i) => ({
+            key: 'w:' + (entry.uid ?? i), name: wiName(entry, i), role: 'system', content: lf(entry.content),
+            enabled: !entry.disable,
+        }))) };
+    } else if (v.startsWith('f:')) {
         if (pz.files[v.slice(2)]) pzBuildFileSource(Number(v.slice(2)));
         else pz.src = { v: 'f:', entries: [] };
     } else if (v === 'cur') {
@@ -3167,11 +3196,13 @@ async function pzFillSelects() {
     const lists = {
         p: names.filter(n => n !== cur).map(n => opt('p:' + n, n)),
         f: pz.files.map((f, i) => opt('f:' + i, f.name)),
+        w: worldNames().map(name => opt('w:' + name, name)),
     };
     $('#rs_panel .rs_pz_kind').val(kind);
-    $('#rs_panel .rs_pz_src').toggle(kind !== 'cur')
-        .html(kind === 'cur' ? '' : lists[kind].join('') || `<option value="">${{ p: '没有其他预设', f: '还没导入文件' }[kind]}</option>`)
-        .val(kind === 'cur' ? '' : v);
+    const showSourceFile = Object.hasOwn(lists, kind);
+    $('#rs_panel .rs_pz_src').toggle(showSourceFile)
+        .html(showSourceFile ? lists[kind].join('') || `<option value="">${{ p: '没有其他预设', f: '还没导入文件', w: '没有世界书' }[kind]}</option>` : '')
+        .val(showSourceFile ? v : '');
     $('#rs_panel .rs_pz_tgt').html(names.map(n => opt(n, n + (n === cur ? '（当前）' : ''))).join('')).val(pz.tgt?.name || '');
     $('#rs_panel .rs_pz_use').toggle(!!pz.tgt && pz.tgt.name !== cur);
 }
@@ -3182,8 +3213,9 @@ async function pzSetKind(kind) {
     if (kind !== 'cur') {
         const pm = await pzPM();
         const cur = pm.getSelectedPresetName();
-        const first = { p: pzNames(pm).find(n => n !== cur), f: pz.files.length ? pz.files.length - 1 : undefined }[kind];
+        const first = { p: pzNames(pm).find(n => n !== cur), f: pz.files.length ? pz.files.length - 1 : undefined, w: worldNames()[0] }[kind];
         v = pz.last[kind] || (first === undefined ? kind + ':' : kind + ':' + first);
+        if (kind === 'w' && !worldNames().includes(v.slice(2))) v = first ? 'w:' + first : 'w:';
         if (kind === 'f' && !pz.files[v.slice(2)]) v = first === undefined ? 'f:' : 'f:' + first;
     }
     await pzSetSource(v);
@@ -3192,7 +3224,7 @@ async function pzSetKind(kind) {
 }
 
 const pzQuery = side => String($(`#rs_panel .rs_pz_q[data-side="${side}"]`).val() || '').trim().toLowerCase();
-const pzHit = (e, q) => !q || e.name.toLowerCase().includes(q) || e.content.toLowerCase().includes(q);
+const pzHit = (e, q) => !q || e.name.toLowerCase().includes(q) || e.content.toLowerCase().includes(q) || !!e.from?.toLowerCase().includes(q);
 
 function pzFilter(list, side) {
     const q = pzQuery(side);
@@ -3248,13 +3280,16 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         ? divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>'
         : radio + divEdit + targetActions;
     const cls = ['rs_pz_row', e.div && 'rs_pz_div', sel && 'rs_pz_sel', side === 'tgt' && !e.enabled && 'rs_pz_off'].filter(Boolean).join(' ');
-    if (editing) {
+    if (editing && !e.libId) {
         const roles = PZ_ROLES.map(([v, label]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${label}</option>`).join('');
+        const fromLibrary = side === 'tgt' && pz.src?.v === 'l:' && !e.marker
+            ? '<button type="button" class="rs_pz_library_insert rs_plain_action" title="在光标处插入选中的句子">插句</button>' : '';
         const tools = e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'], '插入');
         const actions = side === 'tgt' ? radio + targetActions : '';
-        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${actions}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
+        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${actions}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
     }
-    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}</div>`;
+    const remove = e.libId ? '<button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
+    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${remove}</div>`;
 }
 
 function pzOriginalKey(target) {
@@ -3300,7 +3335,8 @@ function pzRowDetail(e, side) {
         ? '<div class="rs_pz_pv">' + backHtml(preview, marks, 'rs_changed', -1) + '</div>' : '';
     const note = change && !change.added && !change.changed
         ? '<div class="rs_pz_unchanged">未变动</div>' : '';
-    return previewHtml + note;
+    const from = e.libId ? `<div class="rs_pz_pv rs_pz_library_from">出处 · ${escapeHtml(e.from)}</div>` : '';
+    return previewHtml + from + note;
 }
 
 function pzCmpHtml(e, side) {
@@ -3328,6 +3364,7 @@ function syncPresetMarks(field) {
 }
 
 function pzCardHtml(e, side) {
+    if (e.libId) return `<div class="rs_pz_card"><pre class="rs_fav_raw">${escapeHtml(e.content)}</pre></div>`;
     const diff = pzCmpHtml(e, side);
     const origin = side === 'tgt' && e.origin?.name
         ? `<div class="rs_pz_origin">出处 · ${escapeHtml(e.origin.name)}${e.origin.entry ? ' / ' + escapeHtml(e.origin.entry) : ''}</div>`
@@ -3337,10 +3374,9 @@ function pzCardHtml(e, side) {
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
-  ${e.marker ? '' : `<div class="rs_pz_card_foot">
-    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="sentence-library">句子库</button>
+  ${e.marker || side !== 'tgt' ? '' : `<div class="rs_pz_card_foot">
     ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
-  </div><div class="rs_pz_sentence_picker" hidden><select class="text_pole" aria-label="插入收录的句子"></select></div>`}
+  </div>`}
 </div>`;
 }
 
@@ -3484,7 +3520,7 @@ function pzTapItem(item, target) {
         pz.open.delete(side + key);
         return pzRefreshItem(side, key);
     }
-    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag').length) return;
+    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag, .rs_pz_library_del, .rs_pz_library_insert').length) return;
     if (side === 'src' && ($t.closest('.rs_cb_hit').length || (!pzEntryOf(side, key)?.div && !$t.closest('.rs_pz_preview').length))) {
         pzToggleSel(key);
         return pzRenderAct();
@@ -3598,8 +3634,8 @@ function pzFieldEntry(field) {
 
 function pzEntryOrigin(side, entry, start, end) {
     const quote = entry.quotes?.find(q => q.start <= start && q.end >= end);
-    if (quote) return { name: quote.name, entry: quote.entry };
-    return { name: side === 'src' ? pz.src.ruleName || pz.src.fileName : pz.tgt.name, entry: entry.name };
+    if (quote) return { name: quote.name, entry: quote.entry, inferred: quote.inferred };
+    return { name: side === 'src' ? pz.src.ruleName || pz.src.fileName || pz.src.sourceName : pz.tgt.name, entry: entry.from || entry.name };
 }
 
 function pzCopyQuote(field, event) {
@@ -3683,56 +3719,40 @@ function pzSentenceMenu(field) {
     const menu = item.querySelector('.rs_pz_sentence');
     if (!menu || !entry) return;
     menu.hidden = true;
-    const point = field.selectionStart;
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
     const text = field.value;
-    const sentence = pzSentenceAt(text, point);
+    const sentence = end > start ? { start, end, text: text.slice(start, end).trim() } : pzSentenceAt(text, start);
     if (!sentence?.text) return;
-    const quote = entry.quotes?.find(q => point >= q.start && point <= q.end)
-        || entry.quotes?.find(q => q.start < sentence.end && q.end > sentence.start);
-    const before = pzOriginalChange(entry, side)?.before;
-    const changed = typeof before === 'string' && lf(before) !== text
-        && (editedRanges(lf(before), text).some(([a, b]) => a < sentence.end && b > sentence.start)
-            || !lf(before).includes(sentence.text));
-    if (!quote && !changed) return;
-    const origin = quote || entry.origin;
-    pzSentenceSelections.set(menu, { ...sentence, origin, entry, side });
-    menu.querySelector('.rs_pz_sentence_origin').textContent = origin?.name
-        ? (origin.inferred ? '文字匹配 · ' : '来源 · ') + [origin.name, origin.entry].filter(Boolean).join(' / ')
-        : '来源 · 手动改写或未记录';
+    const origin = pzEntryOrigin(side, entry, sentence.start, sentence.end);
+    pzSentenceSelections.set(menu, { ...sentence, origin });
+    menu.querySelector('.rs_pz_sentence_origin').textContent = (origin.inferred ? '文字匹配 · ' : '来源 · ') + [origin.name, origin.entry].filter(Boolean).join(' / ');
     menu.hidden = false;
 }
 
 async function pzSentenceAct(button) {
-    const card = button.closest('.rs_pz_card');
-    const field = card.querySelector('.rs_pz_ct');
-    if (!field || field.readOnly) return;
-    if (button.dataset.a === 'sentence-collect') {
-        const menu = button.closest('.rs_pz_sentence');
-        const selected = pzSentenceSelections.get(menu);
-        if (!selected || menu.hidden || field.value.slice(selected.start, selected.end).trim() !== selected.text) return;
-        const origin = selected.origin || pzEntryOrigin(selected.side, selected.entry, selected.start, selected.end);
-        return collect(selected.text, [origin.name, origin.entry].filter(Boolean).join(' / '));
-    }
-    const picker = card.querySelector('.rs_pz_sentence_picker');
-    if (!picker.hidden) { picker.hidden = true; return; }
-    const items = await getLib();
-    if (!field.isConnected) return;
-    const list = picker.querySelector('select');
-    list.innerHTML = '<option value="">选择要插入的句子</option>' + items.map(x =>
-        `<option value="${escapeHtml(x.id)}">${escapeHtml(x.text.slice(0, 90))}</option>`).join('');
-    picker.hidden = false;
-    if (!items.length) toastr.info('还没收录句子');
+    const field = button.closest('.rs_pz_card').querySelector('.rs_pz_ct');
+    const menu = button.closest('.rs_pz_sentence');
+    const selected = pzSentenceSelections.get(menu);
+    if (!selected || menu.hidden || field.value.slice(selected.start, selected.end).trim() !== selected.text) return;
+    await collect(selected.text, [selected.origin.name, selected.origin.entry].filter(Boolean).join(' / '));
+    await pzRefreshLibrary();
 }
 
-async function pzUseCollected(select) {
-    const id = select.value;
-    if (!id) return;
-    const picker = select.closest('.rs_pz_sentence_picker');
-    const field = picker.closest('.rs_pz_card').querySelector('.rs_pz_ct');
-    const selection = [field.selectionStart, field.selectionEnd];
-    const sentence = (await getLib()).find(x => x.id === id);
-    if (!sentence || !field.isConnected) return;
-    if (pzInsertQuote(field, lf(sentence.text), { name: '句子库', entry: sentence.from || '收录句子' }, selection)) picker.hidden = true;
+async function pzDeleteLibrarySentence(button) {
+    const entry = pzEntryOf('src', button.closest('.rs_pz_item').dataset.k);
+    if (!entry?.libId || !(await askConfirm('从句子库删除这句？'))) return;
+    if (!await idbUpdate('library', list => list.filter(x => x.id !== entry.libId))) return toastr.error('句子未能删除');
+    await pzRefreshLibrary();
+    toastr.success('已删除句子');
+}
+
+function pzInsertLibrarySentence(button) {
+    const rows = (pz.src?.entries || []).filter(x => x.libId && pz.sel.has(x.key));
+    if (rows.length !== 1) return toastr.info('请在上方句子库勾选一句');
+    const field = button.closest('.rs_pz_item').querySelector('.rs_pz_ct');
+    const [row] = rows;
+    if (field && pzInsertQuote(field, lf(row.content), { name: '句子库', entry: row.from })) toastr.success('已插入句子');
 }
 
 function pzRefreshCmp(item, side, e) {
@@ -3779,7 +3799,7 @@ async function pzCardAct(btn) {
     const e = pzEntryOf(side, key);
     if (!e) return;
     const a = btn.dataset.a;
-    if (a === 'sentence-collect' || a === 'sentence-library') return pzSentenceAct(btn);
+    if (a === 'sentence-collect') return pzSentenceAct(btn);
     if (a === 'del') {
         if (!(await askConfirm(`从「${pz.tgt.name}」里删掉「${e.name}」？保存前可以撤回`))) return;
         pzPush();
@@ -3795,7 +3815,7 @@ function pzInsertPlan() {
     const picks = (pz.src?.entries || []).filter(e => pz.sel.has(e.key));
     const matched = new Set();
     const changes = picks.map(entry => {
-        const found = pzFind(entry, maps);
+        const found = entry.libId || pz.src?.v.startsWith('w:') ? null : pzFind(entry, maps);
         const target = found && !matched.has(found.id) ? found : null;
         if (target) matched.add(target.id);
         return { entry, target };
@@ -3898,7 +3918,7 @@ function pzInsert(here) {
     let add = 0;
     let rep = 0;
     for (const { entry: e, target: o } of (active.length ? active : copies)) {
-        const rsSpliceOrigin = { name: pz.src.ruleName || pz.src.fileName, entry: e.name };
+        const rsSpliceOrigin = { name: pz.src.ruleName || pz.src.fileName || pz.src.sourceName, entry: e.from || e.name };
         if (o && !copies.length) {
             const p = pzPrompt(o.id);
             if (p && !pzSame(o, e)) {
@@ -8989,8 +9009,9 @@ function bindPanelEvents() {
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
         .on('copy', '#rs_panel .rs_pz_ct', function (e) { pzCopyQuote(this, e.originalEvent); })
         .on('paste', '#rs_panel .rs_pz_ct', function (e) { pzPasteQuote(this, e.originalEvent); })
-        .on('click', '#rs_panel .rs_pz_ct', function () { pzSentenceMenu(this); })
-        .on('change', '#rs_panel .rs_pz_sentence_picker select', function () { pzUseCollected(this); })
+        .on('click select', '#rs_panel .rs_pz_ct', function () { if (!this.readOnly) pzSentenceMenu(this); })
+        .on('click', '#rs_panel .rs_pz_library_del', function () { pzDeleteLibrarySentence(this); })
+        .on('click', '#rs_panel .rs_pz_library_insert', function () { pzInsertLibrarySentence(this); })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
