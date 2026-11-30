@@ -79,11 +79,11 @@ function onGenStarted(type, _opts, dryRun) {
     const info = Array.isArray(last.swipe_info) ? structuredClone(last.swipe_info) : [];
     while (info.length < swipes.length) info.push({ send_date: last.send_date, extra: {} });
 
-    pending = { index: chat.length - 1, swipes, info, msg: structuredClone(last) };
+    pending = { chat, chatId: favChatId(), index: chat.length - 1, swipes, info, msg: structuredClone(last) };
 }
 
 async function onCharRendered(messageId) {
-    if (!pending) return;
+    if (!pending || pending.chat !== ctx().chat || pending.chatId !== favChatId()) return;
     const id = Number(messageId);
     if (id !== pending.index) return;
 
@@ -123,16 +123,23 @@ async function onCharRendered(messageId) {
 }
 
 function onGenEnded() {
-    if (!pending) return;
+    const p = pending;
+    if (!p) return;
     setTimeout(async () => {
-        if (!pending) return;
-        const c = ctx();
-        if (c.chat.length !== pending.index) return;
-        const p = pending;
+        if (pending !== p) return;
         pending = null;
+        const c = ctx();
+        if (c.chat !== p.chat || favChatId() !== p.chatId || c.chat.length !== p.index) return;
         c.chat.push(p.msg);
-        c.addOneMessage(p.msg);
-        await c.saveChat();
+        try {
+            if (await c.saveChat() === false) throw new Error('聊天保存失败');
+        } catch (error) {
+            if (p.chat.at(-1) === p.msg) p.chat.pop();
+            console.error('[重生成拼接] 恢复上一版回复失败', error);
+            toastr.error('未能写回上一版回复');
+            return;
+        }
+        if (ctx().chat === p.chat) c.addOneMessage(p.msg);
         toastr.info('生成未完成，已恢复上一版回复');
     }, 500);
 }
@@ -945,7 +952,7 @@ function onMessageTap(e) {
     hit.range.insertNode($box[0]);
     const ta = $box.find('.rs_inline_ta')[0];
     ta.value = original;
-    tap = { id, a, b, raw: m.mes, original, ta, box: $box[0], frag, undo: [{ v: original, s: original.length, e: original.length }], redo: [], timer: 0 };
+    tap = { id, a, b, message: m, raw: m.mes, original, ta, box: $box[0], frag, undo: [{ v: original, s: original.length, e: original.length }], redo: [], timer: 0 };
     fitInline();
     updateInlineButtons();
     ta.focus({ preventScroll: true });
@@ -964,7 +971,7 @@ async function confirmInlineEdit() {
     const c = ctx();
     const m = c.chat[t.id];
     const piece = t.ta.value;
-    if (!m || m.mes !== t.raw) {
+    if (m !== t.message || m?.mes !== t.raw) {
         endInlineEdit(true);
         toastr.warning('这一楼已经变了，没有保存');
         return;
@@ -973,17 +980,29 @@ async function confirmInlineEdit() {
     if (piece === t.original) return;
     let text = m.mes.slice(0, t.a) + piece + m.mes.slice(t.b);
     if (!piece.trim()) text = text.replace(/\n[ \t]*\n[ \t]*\n/g, '\n\n');
-    setFloorText(t.id, text);
-    await c.saveChat();
+    if (!await writeInlineFloor(t.id, m, t.raw, text)) return;
     toastr.success('已保存，点这里撤回', '', {
         onclick: async () => {
             const mm = ctx().chat[t.id];
-            if (!mm || mm.mes !== text) return;
-            setFloorText(t.id, t.raw);
-            await ctx().saveChat();
+            if (mm !== m || !await writeInlineFloor(t.id, m, text, t.raw)) return;
             toastr.info('已撤回');
         },
     });
+}
+
+async function writeInlineFloor(id, message, before, after) {
+    const c = ctx();
+    if (c.chat[id] !== message || message.mes !== before) return false;
+    setFloorText(id, after);
+    try {
+        if (await c.saveChat() === false) throw new Error('聊天保存失败');
+        return true;
+    } catch (error) {
+        if (ctx().chat[id] === message && message.mes === after) setFloorText(id, before);
+        console.error('[重生成拼接] 楼层编辑失败', error);
+        toastr.error('楼层保存失败，原文已保留');
+        return false;
+    }
 }
 
 async function saveMessage(id, text, expected, raw, swipe) {
@@ -1474,19 +1493,23 @@ async function wiEntryAct(a) {
     if (t?.kind !== 'world') return;
     const c = ctx();
     if (a !== 'ren' && isDirty() && !(await askConfirm('这个条目还有没保存的改动，继续会丢掉，继续吗？'))) return;
-    const data = await c.loadWorldInfo(t.book);
+    const data = structuredClone(await c.loadWorldInfo(t.book));
     if (!data?.entries) return toastr.error('读不到这本世界书');
     const e = t.uid === undefined ? null : data.entries[t.uid];
     if (a !== 'add' && !e) return toastr.error('这个条目已经不存在了');
+    const base = JSON.stringify(data);
     const save = async () => {
-        await c.saveWorldInfo(t.book, data, true);
-        try { c.reloadWorldInfoEditor?.(t.book, false); } catch { }
+        if (state.target !== t || JSON.stringify(await c.loadWorldInfo(t.book)) !== base) {
+            toastr.warning('世界书已在别处改动，请重新打开');
+            return false;
+        }
+        return pzWriteWorld(t.book, data);
     };
     if (a === 'ren') {
         const name = await askInput('条目名字', e.comment || '');
         if (name === null || name.trim() === String(e.comment || '')) return;
         e.comment = name.trim();
-        await save();
+        if (!await save()) return;
         $(`#rs_panel .rs_pick[data-pick="entry"] option[value="${t.uid}"]`).text(wiName(e) + (e.disable ? '（已禁用）' : ''));
         return toastr.success('名字改好了');
     }
@@ -1496,7 +1519,7 @@ async function wiEntryAct(a) {
         const made = await pzNewWorldEntry(data);
         made.comment = name.trim();
         made.displayIndex = Math.max(-1, ...pzWorldList(data).filter(w => w !== made).map(w => Number(w.displayIndex ?? w.uid) || 0)) + 1;
-        await save();
+        if (!await save()) return;
         clearDraft();
         showTarget(await worldTarget(t.book, made.uid));
         return toastr.success('新条目建好了，写内容后点保存');
@@ -1506,7 +1529,7 @@ async function wiEntryAct(a) {
     const i = list.indexOf(e);
     if (!(await binAdd({ type: 'wi', label: wiName(e), sub: `世界书「${t.book}」`, data: { name: t.book, item: structuredClone(e), after: list[i - 1]?.uid ?? null } }))) return toastr.error('没放进回收站，没删');
     delete data.entries[t.uid];
-    await save();
+    if (!await save()) return;
     clearDraft();
     showTarget(await worldTarget(t.book, (list[i + 1] || list[i - 1])?.uid));
     toastr.success('删了，回收站里能找回');
@@ -1636,7 +1659,7 @@ async function toggleWorldEntry() {
         return;
     }
     entry.disable = !entry.disable;
-    await c.saveWorldInfo(t.book, fresh, true);
+    if (await c.saveWorldInfo(t.book, fresh, true) === false) return toastr.error('保存世界书失败');
     try { c.reloadWorldInfoEditor?.(t.book, false); } catch { }
 
     const on = !entry.disable;
@@ -4188,7 +4211,7 @@ async function pzWrite(pm, name, preset) {
 async function pzWriteWorld(name, data) {
     const c = ctx();
     try {
-        await c.saveWorldInfo(name, data, true);
+        if (await c.saveWorldInfo(name, data, true) === false) throw new Error('酒馆拒绝写入世界书');
         c.reloadWorldInfoEditor?.(name);
         return true;
     } catch (e) {
@@ -4503,7 +4526,7 @@ const RX_FLAGS = [['markdownOnly', '只改显示'], ['promptOnly', '只改发送
 const RX_MACRO = [[0, '不替换宏'], [1, '宏原样替换'], [2, '宏转义后替换']];
 const RX_UNDO = 50;
 
-const rx = { scope: 'g', list: [], undo: [], redo: [], dirty: false, ed: null, sel: new Set(), pick: null, unfold: new Set(), last: {}, pvTimer: 0 };
+const rx = { saved: '[]', saving: false, scope: 'g', list: [], undo: [], redo: [], dirty: false, ed: null, sel: new Set(), pick: null, unfold: new Set(), last: {}, pvTimer: 0 };
 
 function rxBlank() {
     return {
@@ -4601,7 +4624,8 @@ const rxScopeName = scope => scope === 'g' ? '全局正则' : scope.startsWith('
 
 async function rxLoad(scope) {
     if (scope !== 'g') await fullChar(ctx().characters.find(x => x.avatar === scope.slice(2)));
-    Object.assign(rx, { scope, list: structuredClone(await rxStore(scope)), undo: [], redo: [], dirty: false });
+    const list = structuredClone(await rxStore(scope));
+    Object.assign(rx, { scope, list, saved: JSON.stringify(list), undo: [], redo: [], dirty: false });
     rx.sel.clear();
 }
 
@@ -4782,8 +4806,11 @@ async function rxWrite(scope, list) {
         return false;
     }
     const ch = await fullChar(c.characters[chid]);
+    if (!ch || ch.shallow || c.characters[chid]?.avatar !== avatar) return false;
     const next = merge(ch.data?.extensions?.regex_scripts || []);
-    if (typeof c.writeExtensionField === 'function') await c.writeExtensionField(chid, 'regex_scripts', next);
+    if (typeof c.writeExtensionField === 'function') {
+        if (await c.writeExtensionField(chid, 'regex_scripts', next) === false) return false;
+    }
     else {
         if (!(await postCharUpdate({ avatar, data: { extensions: { regex_scripts: next } } }))) return false;
         ch.data = ch.data || {};
@@ -4866,37 +4893,48 @@ async function rxRefreshChat() {
 }
 
 async function rxSave() {
-    if (!rx.dirty) return;
+    if (!rx.dirty || rx.saving) return;
     const scope = rx.scope;
-    const before = structuredClone(await rxStore(scope));
+    const submitted = structuredClone(rx.list);
+    const saved = rx.saved;
+    rx.saving = true;
     const $btn = $('#rs_panel .rs_rx_save').addClass('rs_off');
-    let ok = false;
     try {
-        ok = await rxWrite(scope, rx.list);
-    } catch (e) {
-        console.error('[重生成拼接] 保存正则失败', e);
+        const before = structuredClone(await rxStore(scope));
+        if (JSON.stringify(before) !== saved) return toastr.warning('正则已在别处改动，重新打开后再保存');
+        const kept = new Set(submitted.map(x => x.id));
+        const removed = before.flatMap((item, index) => kept.has(item.id) ? [] : [{
+            type: 'rx', label: String(item.scriptName || '（无名）'), sub: rxScopeName(scope), data: { scope, item, index },
+        }]);
+        if (removed.length && !await binAdd(removed)) return toastr.error('回收站备份失败，原正则已保留');
+        if (JSON.stringify(await rxStore(scope)) !== saved) return toastr.warning('备份期间正则已改变，没有覆盖');
+        if (!await rxWrite(scope, submitted)) return;
+        const written = JSON.stringify(await rxStore(scope));
+        if (state.target?.kind === 'regex' && rx.scope === scope && rx.saved === saved) {
+            rx.saved = written;
+            rx.dirty = JSON.stringify(rx.list) !== JSON.stringify(submitted);
+            rxRender();
+        }
+        await rxRefreshChat();
+        toastr.success('正则已保存，点这里撤回', '', {
+            onclick: async () => {
+                if (JSON.stringify(await rxStore(scope)) !== written) return toastr.warning('正则已再次修改，无法直接撤回');
+                if (!await rxWrite(scope, before)) return;
+                if (state.target?.kind === 'regex' && rx.scope === scope && !rx.dirty) {
+                    await rxLoad(scope);
+                    rxRender();
+                }
+                await rxRefreshChat();
+                toastr.info('已撤回');
+            },
+        });
+    } catch (error) {
+        console.error('[重生成拼接] 保存正则失败', error);
         toastr.error('保存正则失败');
+    } finally {
+        rx.saving = false;
+        $btn.removeClass('rs_off');
     }
-    $btn.removeClass('rs_off');
-    if (!ok) return;
-    const kept = new Set(rx.list.map(x => x.id));
-    await binAdd(before.map((x, i) => [x, i]).filter(([x]) => !kept.has(x.id)).map(([x, i]) => ({
-        type: 'rx', label: String(x.scriptName || '（无名）'), sub: rxScopeName(scope), data: { scope, item: x, index: i },
-    })));
-    rx.dirty = false;
-    rxRender();
-    await rxRefreshChat();
-    toastr.success('正则已保存，点这里撤回', '', {
-        onclick: async () => {
-            if (!(await rxWrite(scope, before))) return;
-            if (state.target?.kind === 'regex' && rx.scope === scope && !rx.dirty) {
-                await rxLoad(scope);
-                rxRender();
-            }
-            await rxRefreshChat();
-            toastr.info('已撤回');
-        },
-    });
 }
 
 function rxOpenEd(id) {
@@ -6027,6 +6065,7 @@ async function bzSave() {
     const cur = bzLiveCss();
     if (cur !== bz.orig && !(await askConfirm('酒馆的自定义 CSS 在别处改过了，还要用这里的覆盖吗？'))) return;
     if (!(await binAdd({ type: 'css', label: '自定义 CSS', sub: `${cur.length} 字`, data: { css: cur } }))) return toastr.error('没能备份原来的 CSS，为了安全没有写回');
+    if (bzLiveCss() !== cur) return toastr.warning('备份期间自定义 CSS 已改变，没有覆盖');
     bzWrite(text);
     bz.orig = bzLiveCss();
     bz.base = text;
@@ -7366,7 +7405,7 @@ async function genParts(msgs) {
     return parts;
 }
 
-const genDrafts = new WeakSet();
+const genDrafts = new WeakMap();
 
 function genData(data, dryRun) {
     const cur = gen.cur;
@@ -7374,7 +7413,7 @@ function genData(data, dryRun) {
     const prompt = data?.prompt ?? data?.messages;
     if (typeof prompt !== 'string' && !Array.isArray(prompt)) return;
     if (Array.isArray(prompt) && ctx().eventTypes?.CHAT_COMPLETION_SETTINGS_READY) {
-        genDrafts.add(cur);
+        genDrafts.set(cur, structuredClone(prompt));
         return;
     }
     return genRecordPrompt(cur, prompt);
@@ -7411,7 +7450,12 @@ async function genEnd() {
     const cur = gen.cur;
     if (!cur) return;
     gen.cur = null;
+    const draft = genDrafts.get(cur);
     genDrafts.delete(cur);
+    if (draft && !cur.parts) {
+        cur.preDispatch = true;
+        await genRecordPrompt(cur, draft);
+    }
     if (!gen.list.includes(cur) || cur.type === 'impersonate' || cur.type === 'quiet' || cur.chat !== favChatId()) return;
     const chat = ctx().chat;
     const i = chat.length - 1;
@@ -7541,7 +7585,8 @@ async function genRender() {
     const action = r.lite
         ? '<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>'
         : `<button type="button" class="rs_pz_card_btn rs_gen_order">${gen.ordered ? '按来源' : '发送顺序'}</button>`;
-    const note = r.lite ? '<div class="rs_fav_note">这条旧记录只保存了名称和统计，当时发送的原文无法补回。</div>' : '';
+    const note = r.lite ? '<div class="rs_fav_note">这条旧记录只保存了名称和统计，当时发送的原文无法补回。</div>'
+        : r.preDispatch ? '<div class="rs_fav_note">这次未收到发送事件，以下是发送前组装的提示词。</div>' : '';
     $box.html(`${head}<div class="rs_gen_scroll"><div class="rs_gen_controls"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索">${action}</div>${note}<div class="rs_gen_groups"></div></div>`);
     $box.find('.rs_gen_search').val(gen.keyword);
     $box.find('.rs_gen_groups').html(genDetailHtml(r));
@@ -7566,7 +7611,7 @@ const RETRY_MAX = 5;
 const RETRY_DELAY_MAX = 60;
 const RETRY_MINE_MS = 5000;
 const api = { ed: null, draft: null, busy: false, models: null };
-const rty = { mine: 0, n: 0, swapped: 0, type: '', stopped: false, timer: 0 };
+const rty = { epoch: 0, chat: null, chatId: '', mine: 0, n: 0, swapped: 0, type: '', stopped: false, timer: 0 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const apiList = () => {
     const s = settings();
@@ -7849,10 +7894,13 @@ async function apiAct(a) {
 
 function rtyStart(type, _opts, dryRun) {
     if (dryRun) return;
+    rty.epoch++;
+    rty.chat = ctx().chat;
+    rty.chatId = favChatId();
+    clearTimeout(rty.timer);
     if (Date.now() - rty.mine > RETRY_MINE_MS) {
         rty.n = 0;
         rty.swapped = 0;
-        clearTimeout(rty.timer);
     }
     rty.mine = 0;
     rty.stopped = false;
@@ -7860,6 +7908,7 @@ function rtyStart(type, _opts, dryRun) {
 }
 
 function rtyStop() {
+    rty.epoch++;
     rty.stopped = true;
     clearTimeout(rty.timer);
 }
@@ -7877,8 +7926,13 @@ function rtyBusy() {
     return $('#mes_stop').is(':visible');
 }
 
-function rtyGo(type) {
-    if (rty.stopped || rtyBusy() || !rtyFailed()) return;
+function rtyCurrent(epoch) {
+    return epoch === rty.epoch && !rty.stopped && settings().retryOn
+        && rty.chat === ctx().chat && rty.chatId === favChatId();
+}
+
+function rtyGo(type, epoch) {
+    if (!rtyCurrent(epoch) || rtyBusy() || !rtyFailed()) return;
     rty.mine = Date.now();
     const last = ctx().chat.at(-1);
     if (type === 'swipe' && last && !last.is_user) ctx().generate('swipe');
@@ -7894,10 +7948,12 @@ function rtyCancel() {
 
 function rtyEnded() {
     const s = settings();
-    const type = rty.type;
-    if (!s.retryOn || rty.stopped || !['normal', 'regenerate', 'swipe'].includes(type)) return;
-    setTimeout(() => {
-        if (rty.stopped || rtyBusy() || !rtyFailed()) {
+    const { type, epoch } = rty;
+    if (!rtyCurrent(epoch) || !['normal', 'regenerate', 'swipe'].includes(type)) return;
+    clearTimeout(rty.timer);
+    rty.timer = setTimeout(() => {
+        if (!rtyCurrent(epoch)) return;
+        if (rtyBusy() || !rtyFailed()) {
             rty.n = 0;
             return;
         }
@@ -7906,7 +7962,7 @@ function rtyEnded() {
         if (rty.n < times) {
             rty.n++;
             toastr.info(`生成失败，${sec} 秒后第 ${rty.n} 次重试（点这条取消）`, '', { timeOut: sec * 1000, onclick: rtyCancel });
-            rty.timer = setTimeout(() => rtyGo(type), sec * 1000);
+            rty.timer = setTimeout(() => rtyGo(type, epoch), sec * 1000);
             return;
         }
         const list = apiList();
@@ -7917,8 +7973,8 @@ function rtyEnded() {
             rty.n = 0;
             toastr.info(`重试 ${times} 次都失败，换到「${next.name || apiSrcName(next.src)}」再试（点这条取消）`, '', { timeOut: sec * 1000, onclick: rtyCancel });
             rty.timer = setTimeout(async () => {
-                if (rty.stopped) return;
-                if (await apiUse(next, true)) rtyGo(type);
+                if (!rtyCurrent(epoch)) return;
+                if (await apiUse(next, true)) rtyGo(type, epoch);
             }, sec * 1000);
             return;
         }
@@ -10430,6 +10486,7 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_STARTED, genStart);
     c.eventSource.on(ev.GENERATION_STARTED, rtyStart);
     c.eventSource.on(ev.GENERATION_STOPPED, rtyStop);
+    if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, rtyStop);
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
