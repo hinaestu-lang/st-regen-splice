@@ -2196,7 +2196,7 @@ function ensureShell() {
       <div class="rs_bar rs_pz_act" style="display:none">
         <span class="rs_pz_count"></span>
         <div class="rs_pz_pos">插到最后</div>
-        <div class="menu_button rs_pz_insert">插入</div>
+        <button type="button" class="menu_button rs_pz_insert">插入</button>
       </div>
       <div class="rs_pz_sec">
         <div class="rs_bar rs_pz_head rs_pz_target_head">
@@ -2976,7 +2976,7 @@ function pzMaps(list) {
 }
 
 const pzFind = (e, maps) => (e.id && maps.byId.get(e.id)) || maps.byName.get(e.name.trim()) || null;
-const pzSame = (a, b) => pzNorm(a.content) === pzNorm(b.content) && a.name.trim() === b.name.trim();
+const pzSame = (a, b) => lf(a.content) === lf(b.content) && a.name === b.name && a.role === b.role;
 
 async function pzUnzip(buf, path) {
     const dv = new DataView(buf);
@@ -3570,11 +3570,14 @@ function pzQuoteHtml(e) {
     ).join('')}</details>`;
 }
 
+const pzQuoteSelections = new WeakMap();
+
 function pzQuoteAction(button, item, side, entry) {
     const field = item.querySelector('.rs_pz_ct');
     if (!field || field.readOnly) return;
-    const start = field.selectionStart;
-    const end = field.selectionEnd;
+    const saved = pzQuoteSelections.get(button);
+    pzQuoteSelections.delete(button);
+    const [start, end] = saved?.field === field ? saved.range : [field.selectionStart, field.selectionEnd];
     if (button.dataset.a === 'quote-copy') {
         const text = field.value.slice(start, end);
         if (!text.trim()) return toastr.info('先选中要摘录的句子');
@@ -3626,6 +3629,7 @@ function pzCardDone(el) {
     const side = pzSideOf(item);
     const e = pzEntryOf(side, item.dataset.k);
     if (!e) return;
+    if (e[el.dataset.f] !== el.value && !el.readOnly) pzSetField(side, e, el.dataset.f, el.value, false);
     const $row = $(item).children('.rs_pz_row');
     $row.find('.rs_pz_nm').text(e.name || '（无名）');
     pzRefreshCmp(item, side, e);
@@ -3650,23 +3654,30 @@ async function pzCardAct(btn) {
     }
 }
 
-function pzRenderAct() {
+function pzInsertPlan() {
     const maps = pzMaps(pz.tl);
     const picks = (pz.src?.entries || []).filter(e => pz.sel.has(e.key));
-    let add = 0;
-    let rep = 0;
-    picks.forEach(e => {
-        const o = pzFind(e, maps);
-        if (!o) add++;
-        else if (!pzSame(o, e)) rep++;
+    const matched = new Set();
+    const changes = picks.map(entry => {
+        const found = pzFind(entry, maps);
+        const target = found && !matched.has(found.id) ? found : null;
+        if (target) matched.add(target.id);
+        return { entry, target };
     });
+    const active = changes.filter(({ entry, target }) => !target || !pzSame(target, entry));
+    const copies = active.length ? [] : changes.filter(({ entry }) => !entry.marker);
+    return { picks, active, copies };
+}
+
+function pzRenderAct() {
+    const { picks, active, copies } = pzInsertPlan();
+    const add = active.filter(x => !x.target).length;
+    const rep = active.length - add;
     $('#rs_panel .rs_pz > .rs_pz_act').toggle(!!picks.length);
     $('#rs_panel .rs_pz_count').text(picks.length ? `已选 ${picks.length}` : '未选择');
-    $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_picking', add + rep > 0);
-    $('#rs_panel .rs_pz_pos').toggleClass('rs_off', !(add + rep));
-    $('#rs_panel .rs_pz_insert')
-        .text(add || rep ? [add && `插入 ${add}`, rep && `替换 ${rep}`].filter(Boolean).join(' · ') : '插入')
-        .toggleClass('rs_off', !(add || rep));
+    $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_picking', !!(active.length || copies.length));
+    $('#rs_panel .rs_pz_insert').text(copies.length ? '插入副本'
+        : [add && `插入 ${add}`, rep && `替换 ${rep}`].filter(Boolean).join(' · ') || '插入');
 }
 
 function pzToggleSel(key, on) {
@@ -3739,20 +3750,20 @@ async function pzNewWorldEntry(data) {
 
 function pzInsert(here) {
     const t = pz.tgt;
-    const picks = (pz.src?.entries || []).filter(e => pz.sel.has(e.key));
-    if (!t || !picks.length) return;
+    if (!t) return;
+    const { picks, active, copies } = pzInsertPlan();
+    if (!picks.length) return toastr.info('先选中要插入的条目');
+    if (!active.length && !copies.length) return toastr.info('选中的系统占位条目已在目标预设中');
     pzPush();
-    const maps = pzMaps(pz.tl);
     const pos = here || pz.pos || 'end';
     const ids = pzOrder(t.data).order.map(o => o.identifier);
     const idx = ids.indexOf(pos);
     let at = pos === 'start' ? 0 : idx >= 0 ? idx + 1 : ids.length;
     let add = 0;
     let rep = 0;
-    for (const e of picks) {
+    for (const { entry: e, target: o } of (active.length ? active : copies)) {
         const rsSpliceOrigin = { name: pz.src.ruleName || pz.src.fileName, entry: e.name };
-        const o = pzFind(e, maps);
-        if (o) {
+        if (o && !copies.length) {
             const p = pzPrompt(o.id);
             if (p && !pzSame(o, e)) {
                 Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content, rsSpliceOrigin, rsSpliceQuotes: structuredClone(e.quotes || []) });
@@ -3769,9 +3780,6 @@ function pzInsert(here) {
         });
         pzOrder(t.data).order.splice(at, 0, { identifier: id, enabled: pzSrcOn(e) });
         ids.splice(at++, 0, id);
-        const ne = { ...e, id, key: 'p:' + id };
-        maps.byId.set(id, ne);
-        if (!maps.byName.has(ne.name.trim())) maps.byName.set(ne.name.trim(), ne);
         add++;
     }
     if (!add && !rep) {
@@ -8841,7 +8849,13 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_pick_close', () => pzOpenPick(false))
         .on('input', '#rs_panel .rs_pz_cf', function () { pzCardInput(this); })
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
-        .on('pointerdown', '#rs_panel .rs_pz_card [data-a^="quote-"]', e => e.preventDefault())
+        .on('pointerdown', '#rs_panel .rs_pz_card [data-a^="quote-"]', function () {
+            const field = this.closest('.rs_pz_card').querySelector('.rs_pz_ct');
+            if (field) pzQuoteSelections.set(this, { field, range: [field.selectionStart, field.selectionEnd] });
+        })
+        .on('pointercancel', '#rs_panel .rs_pz_card [data-a^="quote-"]', function () {
+            pzQuoteSelections.delete(this);
+        })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
