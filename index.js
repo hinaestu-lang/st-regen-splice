@@ -2835,7 +2835,7 @@ const PZ_DIVIDER = /[━═─—–=~～☆★◆◇■□●○◎▼▲◀▶
 const PZ_DECOR = /[━═─—–=~～☆★◆◇■□●○◎▼▲◀▶✦✧❖❀✿♡♥·•*#【】\[\]〔〕「」『』┌┐└┘├┤┬┴┼│┃‖║╔╗╚╝╠╣═╭╮╰╯|-]+/g;
 const PZ_ROLES = [['system', '系统'], ['user', '用户'], ['assistant', 'AI']];
 
-const pz = { src: null, tgt: null, files: [], last: {}, sel: new Set(), tl: [], open: new Set(), catf: {}, tokOn: false, tokSort: false, tokCache: new Map(), sch: false, cmpTimer: 0, unfold: new Set(), pos: 'end', picking: false, editing: null };
+const pz = { src: null, tgt: null, files: [], last: {}, sel: new Set(), tl: [], open: new Set(), catf: {}, tokOn: false, tokSort: false, tokCache: new Map(), sch: false, cmpTimer: 0, unfold: new Set(), pos: 'end', picking: false, editing: null, clip: null };
 
 const pzNorm = s => String(s ?? '').replace(/\r\n?/g, '\n').trim();
 const pzUid = () => crypto.randomUUID?.() || 'pz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -2893,6 +2893,7 @@ function pzEntry(p, enabled, inOrder) {
         inOrder,
         marker: !!p.marker,
         origin: p.rsSpliceOrigin,
+        quotes: Array.isArray(p.rsSpliceQuotes) ? p.rsSpliceQuotes : [],
     };
 }
 
@@ -3326,8 +3327,12 @@ function pzCardHtml(e, side) {
     return `<div class="rs_pz_card">${origin}
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称"><select class="rs_pz_cf text_pole" data-f="role">${roles}</select></div>
   ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
+  <div class="rs_pz_quotes">${pzQuoteHtml(e)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
-  ${side === 'tgt' && !e.marker ? '<div class="rs_pz_card_foot"><button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button></div>' : ''}
+  ${e.marker ? '' : `<div class="rs_pz_card_foot">
+    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="quote-copy">摘录选中</button>
+    ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_plain_action" data-a="quote-insert">插入摘录</button><button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
+  </div>`}
 </div>`;
 }
 
@@ -3504,6 +3509,7 @@ function pzRefreshItem(side, key) {
 function pzSetField(side, e, f, v, session) {
     if (side === 'src') {
         e.originalEntry ??= { content: e.content, name: e.name, role: e.role, enabled: e.enabled };
+        if (f === 'content' && e.quotes?.length) e.quotes = pzUpdatedQuotes(e, v);
         e[f] = v;
         return;
     }
@@ -3513,6 +3519,7 @@ function pzSetField(side, e, f, v, session) {
         pzPush();
         pz.editing = session ? e.key : null;
     }
+    if (f === 'content' && e.quotes?.length) p.rsSpliceQuotes = e.quotes = pzUpdatedQuotes(e, v);
     p[f] = v;
     e[f] = v;
     pz.tgt.dirty = true;
@@ -3533,6 +3540,62 @@ function pzCardInput(el) {
     pz.cmpTimer = setTimeout(() => pzRefreshCmp(item, side, e), PZ_CMP_DELAY);
 }
 
+function pzUpdatedQuotes(e, v) {
+    const before = lf(e.content);
+    let start = 0;
+    while (start < before.length && start < v.length && before[start] === v[start]) start++;
+    let oldEnd = before.length;
+    let newEnd = v.length;
+    while (oldEnd > start && newEnd > start && before[oldEnd - 1] === v[newEnd - 1]) {
+        oldEnd--;
+        newEnd--;
+    }
+    return pzShiftQuotes(e.quotes, start, oldEnd, newEnd - oldEnd);
+}
+
+function pzShiftQuotes(quotes, start, end, delta) {
+    if (start === end && !delta) return quotes;
+    return quotes.flatMap(q => {
+        if (q.end <= start) return [q];
+        if (q.start >= end) return [{ ...q, start: q.start + delta, end: q.end + delta }];
+        return [];
+    });
+}
+
+function pzQuoteHtml(e) {
+    if (!e.quotes?.length) return '';
+    const body = lf(e.content);
+    return `<details><summary>句子出处 · ${e.quotes.length} 处</summary>${e.quotes.map(q =>
+        `<div class="rs_pz_origin">${escapeHtml(q.name)} / ${escapeHtml(q.entry)}</div><pre class="rs_fav_raw">${escapeHtml(body.slice(q.start, q.end))}</pre>`
+    ).join('')}</details>`;
+}
+
+function pzQuoteAction(button, item, side, entry) {
+    const field = item.querySelector('.rs_pz_ct');
+    if (!field || field.readOnly) return;
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    if (button.dataset.a === 'quote-copy') {
+        const text = field.value.slice(start, end);
+        if (!text.trim()) return toastr.info('先选中要摘录的句子');
+        const name = side === 'src' ? pz.src.ruleName || pz.src.fileName : pz.tgt.name;
+        pz.clip = { text, name, entry: entry.name };
+        return toastr.success('已摘录，去目标条目点「插入摘录」');
+    }
+    if (side !== 'tgt' || !pz.clip) return toastr.info('先摘录一句');
+    const prompt = pzPrompt(entry.id);
+    if (!prompt) return;
+    const { text, name, entry: sourceEntry } = pz.clip;
+    const quotes = pzShiftQuotes(entry.quotes || [], start, end, text.length - (end - start));
+    field.setRangeText(text, start, end, 'end');
+    pzSetField(side, entry, 'content', field.value, false);
+    prompt.rsSpliceQuotes = entry.quotes = [...quotes, { start, end: start + text.length, name, entry: sourceEntry }]
+        .sort((a, b) => a.start - b.start);
+    pzFit(field);
+    pzRefreshCmp(item, side, entry);
+    toastr.success('已插入摘录和出处');
+}
+
 function pzRefreshCmp(item, side, e) {
     if (!item.isConnected) return;
     const box = item.querySelector('.rs_pz_cmpbox');
@@ -3540,6 +3603,12 @@ function pzRefreshCmp(item, side, e) {
     const diff = pzCmpHtml(e, side);
     box.hidden = !diff;
     box.innerHTML = diff;
+    const quotes = item.querySelector('.rs_pz_quotes');
+    if (quotes) {
+        const open = quotes.querySelector('details')?.open;
+        quotes.innerHTML = pzQuoteHtml(e);
+        if (open && quotes.firstElementChild) quotes.firstElementChild.open = true;
+    }
     const field = item.querySelector('.rs_pz_ct');
     const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
     if (marks) {
@@ -3570,6 +3639,7 @@ async function pzCardAct(btn) {
     const e = pzEntryOf(side, key);
     if (!e) return;
     const a = btn.dataset.a;
+    if (a === 'quote-copy' || a === 'quote-insert') return pzQuoteAction(btn, item, side, e);
     if (a === 'del') {
         if (!(await askConfirm(`从「${pz.tgt.name}」里删掉「${e.name}」？保存前可以撤回`))) return;
         pzPush();
@@ -3685,7 +3755,7 @@ function pzInsert(here) {
         if (o) {
             const p = pzPrompt(o.id);
             if (p && !pzSame(o, e)) {
-                Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content, rsSpliceOrigin });
+                Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content, rsSpliceOrigin, rsSpliceQuotes: structuredClone(e.quotes || []) });
                 rep++;
             }
             continue;
@@ -3695,7 +3765,7 @@ function pzInsert(here) {
         const id = base.identifier && !prompts.some(x => x.identifier === base.identifier) ? base.identifier : pzUid();
         prompts.push({
             system_prompt: false, marker: false, injection_position: 0, injection_depth: 4, forbid_overrides: false,
-            ...base, identifier: id, name: e.name, role: e.role || base.role || 'system', content: e.content, rsSpliceOrigin,
+            ...base, identifier: id, name: e.name, role: e.role || base.role || 'system', content: e.content, rsSpliceOrigin, rsSpliceQuotes: structuredClone(e.quotes || []),
         });
         pzOrder(t.data).order.splice(at, 0, { identifier: id, enabled: pzSrcOn(e) });
         ids.splice(at++, 0, id);
@@ -8771,6 +8841,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_pick_close', () => pzOpenPick(false))
         .on('input', '#rs_panel .rs_pz_cf', function () { pzCardInput(this); })
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
+        .on('pointerdown', '#rs_panel .rs_pz_card [data-a^="quote-"]', e => e.preventDefault())
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
