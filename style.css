@@ -1420,13 +1420,15 @@
     overflow: hidden;
     white-space: pre-wrap;
     overflow-wrap: break-word;
-    color: transparent;
+    margin: 0;
+    color: transparent !important;
+    background: transparent !important;
     pointer-events: none;
     resize: none;
 }
 
 #rs_panel .rs_rx_hl mark {
-    color: transparent;
+    color: transparent !important;
     border-radius: 3px;
     background: color-mix(in srgb, var(--rs-accent) 22%, transparent);
 }

@@ -4674,6 +4674,24 @@ function rtFindHits() {
     return out;
 }
 
+const RT_HL_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textIndent', 'textTransform', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak', 'paddingTop', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'];
+
+function rtHlFit(ta, hl) {
+    const cs = getComputedStyle(ta);
+    for (const k of RT_HL_PROPS) hl.style[k] = cs[k];
+    const bx = parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    const bar = Math.max(0, ta.offsetWidth - ta.clientWidth - bx);
+    hl.style.paddingRight = `${parseFloat(cs.paddingRight) + bar}px`;
+    hl.style.setProperty('border-style', 'solid', 'important');
+    hl.style.setProperty('border-color', 'transparent', 'important');
+    hl.style.boxSizing = 'border-box';
+    hl.style.inset = 'auto';
+    hl.style.top = `${ta.offsetTop}px`;
+    hl.style.left = `${ta.offsetLeft}px`;
+    hl.style.width = `${ta.offsetWidth}px`;
+    hl.style.height = `${ta.offsetHeight}px`;
+}
+
 function rtFindRender(scroll) {
     const ta = rtTa();
     const hl = rt$('.rs_rx_hl')[0];
@@ -4690,6 +4708,7 @@ function rtFindRender(scroll) {
     });
     hl.innerHTML = html + escapeHtml(text.slice(last)) + '\n';
     $(hl).toggle(hits.length > 0);
+    if (hits.length) rtHlFit(ta, hl);
     const cur = hl.querySelector('mark.rs_cur');
     if (scroll && cur) ta.scrollTop = Math.max(0, cur.offsetTop - ta.clientHeight / 3);
     hl.scrollTop = ta.scrollTop;
