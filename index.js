@@ -2013,7 +2013,7 @@ function ensureShell() {
       </select>
       <div class="rs_bar_title rs_title"></div>
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
-      <button type="button" class="rs_pz_card_btn rs_editor_full rs_active_full" hidden>全屏编辑</button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
+      <button type="button" class="rs_pz_card_btn rs_editor_full rs_active_full" hidden aria-pressed="false">放大</button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
     </div>
     <div class="rs_pickers"></div>
     <div class="rs_bar">
@@ -2227,6 +2227,7 @@ function applySplitRatio() {
 }
 
 function showTarget(t) {
+    shrinkEditor();
     focusedEditor = null;
     $('#rs_panel .rs_active_full').prop('hidden', true);
     shelfClose();
@@ -2654,6 +2655,7 @@ async function closePanel(force = false, keepDraft = false) {
     window.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('scroll', fitToViewport);
+    shrinkEditor();
     focusedEditor = null;
     $('#rs_overlay').remove();
 }
@@ -8364,7 +8366,7 @@ function quickInsert(selector, values) {
         }
     }
     const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
-    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${[...menus, ...buttons].join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full">全屏编辑</button></div>`;
+    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${[...menus, ...buttons].join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
 }
 
 function quickField(control) {
@@ -8400,55 +8402,52 @@ function insertSnippet(field, encoded) {
 }
 
 let focusedEditor = null;
+let expandedEditor = null;
 
-function openFullEditor(field) {
-    const panel = document.getElementById('rs_panel');
-    if (!panel || !field?.isConnected || field.readOnly || field.disabled || panel.querySelector('.rs_full_editor')) return;
+function shrinkEditor() {
+    if (!expandedEditor) return;
+    const { panel, field, button, path, keep, observer } = expandedEditor;
+    expandedEditor = null;
+    observer.disconnect();
+    panel.classList.remove('rs_editor_zoom');
+    for (const node of path) node.classList.remove('rs_editor_branch');
+    for (const node of keep) node?.classList.remove('rs_editor_keep');
+    field.classList.remove('rs_editor_large');
+    button.textContent = '放大';
+    button.setAttribute('aria-pressed', 'false');
+}
 
-    const view = document.createElement('section');
-    view.className = 'rs_full_editor';
-    view.setAttribute('aria-label', '全屏编辑');
-    view.innerHTML = '<header><b>全屏编辑</b><button type="button" data-close>取消</button><button type="button" data-apply>应用</button></header>' +
-        '<textarea class="rs_full_text" aria-label="正文" spellcheck="false"></textarea>';
-    const editor = view.querySelector('textarea');
-    editor.value = field.value;
-    const shortcutBar = Array.from(panel.querySelectorAll('.rs_editor_tools')).find(tools => quickField(tools) === field);
-    if (shortcutBar) {
-        const copy = shortcutBar.cloneNode(true);
-        copy.dataset.field = '.rs_full_text';
-        copy.querySelector('.rs_editor_full')?.remove();
-        copy.querySelector('details')?.removeAttribute('open');
-        editor.before(copy);
+function toggleEditorSize(field, button) {
+    if (expandedEditor?.field === field) return shrinkEditor();
+    if (!field?.isConnected || field.readOnly || field.disabled) return;
+    const panel = field.closest('#rs_panel');
+    if (!panel) return;
+    shrinkEditor();
+
+    const path = [];
+    for (let node = field; node && node !== panel; node = node.parentElement) path.push(node);
+    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_editor_tools')];
+    if (field.matches('.rs_body_text')) {
+        keep.push(panel.querySelector('.rs_save')?.closest('.rs_bar'), field.parentElement.querySelector('.rs_body_back'));
     }
-    const close = () => {
-        view.remove();
-        panel.classList.remove('rs_edit_screen');
-    };
-    view.querySelector('[data-close]').onclick = close;
-    view.querySelector('[data-apply]').onclick = () => {
-        const { value, selectionStart, selectionEnd } = editor;
-        close();
-        if (!field.isConnected || field.value === value) return;
-        field.value = value;
-        field.setSelectionRange(selectionStart, selectionEnd);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        field.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    view.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !event.isComposing) {
-            event.stopPropagation();
-            close();
-        }
+    if (field.matches('.rs_rx_reptext')) keep.push(field.parentElement.querySelector('.rs_rx_hl'));
+    for (const node of path) node.classList.add('rs_editor_branch');
+    for (const node of keep) node?.classList.add('rs_editor_keep');
+    field.classList.add('rs_editor_large');
+    panel.classList.add('rs_editor_zoom');
+    button.textContent = '还原';
+    button.setAttribute('aria-pressed', 'true');
+    const observer = new MutationObserver(() => {
+        if (!panel.contains(field) || !panel.contains(button)) shrinkEditor();
     });
-    panel.append(view);
-    panel.classList.add('rs_edit_screen');
-    editor.setSelectionRange(field.selectionStart, field.selectionEnd);
+    observer.observe(panel, { childList: true, subtree: true });
+    expandedEditor = { panel, field, button, path, keep, observer };
 }
 
 function bindPanelEvents() {
     $(document)
         .on('focusin', '#rs_panel textarea', function () {
-            if (this.closest('.rs_full_editor') || this.readOnly || this.disabled) return;
+            if (expandedEditor || this.readOnly || this.disabled) return;
             focusedEditor = this;
             const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => quickField(tools) === this);
             $('#rs_panel .rs_active_full').prop('hidden', hasLocal);
@@ -8462,7 +8461,7 @@ function bindPanelEvents() {
             this.value = '';
         })
         .on('click', '#rs_panel .rs_editor_full', function () {
-            openFullEditor(this.matches('.rs_active_full') ? focusedEditor : quickField(this));
+            toggleEditorSize(this.matches('.rs_active_full') ? focusedEditor : quickField(this), this);
         })
         .on('click', '#rs_panel .rs_wi_sort', function () {
             const select = $('#rs_panel [data-pick="entry"]')[0];
