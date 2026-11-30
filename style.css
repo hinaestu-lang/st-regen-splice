@@ -3779,25 +3779,30 @@ body > #rs_cp {
     min-height: 0;
     overflow: auto;
 }
-#rs_panel .rs_tree_nodes { padding: 10px 12px; min-width: 0; }
+#rs_panel .rs_tree_nodes { overflow: auto; min-width: 0; min-height: 158px; flex: 1 1 40%; }
+#rs_panel .rs_tree_canvas { position: relative; margin-inline: auto; }
+#rs_panel .rs_tree_edge { position: absolute; background: var(--rs-accent); pointer-events: none; }
+#rs_panel .rs_tree_floor {
+    position: absolute; transform: translateX(-50%); font-size: 10px;
+    background: var(--SmartThemeBlurTintColor); white-space: nowrap; padding: 1px 5px;
+}
 #rs_panel .rs_tree_node {
-    display: grid;
-    gap: 2px;
-    text-align: start;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    border-inline-start: 2px solid var(--rs-line);
-    padding: 8px 10px;
-    margin-inline-start: calc(var(--rs-depth) * clamp(9px, 3vw, 18px));
-    width: calc(100% - var(--rs-depth) * clamp(9px, 3vw, 18px));
-    cursor: pointer;
-    overflow-wrap: anywhere;
+    appearance: none; box-sizing: border-box; position: absolute; display: grid; align-content: center;
+    width: 136px; height: 62px; padding: 6px 9px; gap: 3px; border-radius: 12px;
+    border: 1px solid var(--rs-line); background: var(--rs-soft); color: inherit; text-align: start; cursor: pointer;
 }
+#rs_panel .rs_tree_node strong {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.2;
+}
+#rs_panel .rs_tree_node small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
 #rs_panel .rs_tree_node[aria-pressed="true"] {
-    border-color: var(--rs-accent);
-    background: color-mix(in srgb, var(--rs-accent) 10%, transparent);
+    border-color: var(--rs-accent); background: color-mix(in srgb, var(--rs-accent) 15%, transparent);
 }
+#rs_panel .rs_tree_origin { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
+#rs_panel .rs_tree_origin select { min-width: 0; width: 100%; }
+#rs_panel .rs_tree_fork p { margin: 4px 0; max-height: 240px; overflow: auto; }
+#rs_panel .rs_tree_actions button { appearance: none; color: inherit; background: var(--rs-soft); }
 #rs_panel .rs_tree_node small, #rs_panel .rs_tree_detail small { opacity: .7; }
 #rs_panel .rs_tree_detail {
     padding: 12px;

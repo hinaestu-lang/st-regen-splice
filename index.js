@@ -521,7 +521,7 @@ async function chatMain(ch, file) {
     try {
         const data = await postJson('/api/chats/get', { ch_name: ch.name, file_name: file, avatar_url: ch.avatar });
         if (!Array.isArray(data) || !data[0]) return undefined;
-        const main = data[0].chat_metadata?.main_chat || null;
+        const main = String(data[0].chat_metadata?.main_chat || '').replace(/\.jsonl$/i, '') || null;
         branchMainCache.set(key, main);
         return main;
     } catch {
@@ -647,29 +647,131 @@ function branchNoteKey(target, file) {
     return JSON.stringify([target.avatar, file]);
 }
 
+function branchLinkValid(parents, file, parent) {
+    const seen = new Set([file]);
+    while (parent) {
+        if (seen.has(parent)) return false;
+        seen.add(parent);
+        parent = parents.get(parent);
+    }
+    return true;
+}
+
+function refreshBranchTree(target) {
+    const parents = new Map(target.nativeParents);
+    const notes = settings().branchNotes;
+    const files = new Set(target.chats.map(x => x.file));
+    for (const { file } of target.chats) {
+        const note = notes[branchNoteKey(target, file)];
+        if (files.has(note?.parent) && branchLinkValid(parents, file, note.parent)) parents.set(file, note.parent);
+    }
+    target.parents = parents;
+    target.rows = branchTreeRows(target.chats, parents, target.cur);
+}
+
+function branchForkFloor(target, file) {
+    const note = settings().branchNotes[branchNoteKey(target, file)];
+    return note?.floor ?? target.floors.get(file) ?? branchAt(file) ??
+        (/^Checkpoint #(\d+) - /.test(file) ? Number(file.match(/^Checkpoint #(\d+) - /)[1]) : null);
+}
+
+function branchGraphLayout(rows, parents) {
+    const byFile = new Map(rows.map(row => [row.x.file, { ...row, children: [] }]));
+    for (const node of byFile.values()) {
+        const parent = byFile.get(parents.get(node.x.file));
+        if (parent && parent.depth + 1 === node.depth) {
+            parent.children.push(node);
+            node.parent = parent;
+        }
+    }
+    let lanes = 0;
+    let levels = 0;
+    const nodes = [...byFile.values()];
+    for (const node of [...nodes].reverse()) {
+        levels = Math.max(levels, node.depth + 1);
+        node.lane = node.children.length ? (node.children[0].lane + node.children.at(-1).lane) / 2 : lanes++;
+    }
+    for (const node of nodes) node.lane = lanes - 1 - node.lane;
+    return { nodes, lanes, levels };
+}
+
+async function branchForkRender(target, file, parent, floor) {
+    const view = document.querySelector('#rs_panel .rs_tree_fork');
+    if (!view || !parent || floor === null) return;
+    try {
+        // Read the child snapshot first: the parent can have changed since the fork.
+        const read = async name => {
+            const data = await postJson('/api/chats/get', {
+                ch_name: target.character.name, file_name: name, avatar_url: target.avatar,
+            });
+            return Array.isArray(data) && typeof data[floor + 1]?.mes === 'string' ? data[floor + 1] : null;
+        };
+        const automaticFloor = target.floors.get(file) ?? branchAt(file) ??
+            Number(file.match(/^Checkpoint #(\d+) - /)?.[1]);
+        const snapshot = target.nativeParents.get(file) === parent && automaticFloor === floor
+            ? await read(file).catch(() => null) : null;
+        const message = snapshot ?? await read(parent);
+        if (!view.isConnected || state.target !== target) return;
+        view.textContent = message ? '' : '找不到这一楼的正文';
+        if (!message) return;
+        const heading = document.createElement('small');
+        heading.textContent = snapshot ? '分支副本中的楼层正文' : '来源聊天当前的楼层正文';
+        const content = document.createElement('p');
+        content.textContent = message.mes;
+        view.append(heading, content);
+    } catch {
+        if (view.isConnected) view.textContent = '读取这一楼失败';
+    }
+}
+
 function branchTreeRender(target) {
     const panel = $('#rs_panel .rs_tree');
+    const previous = panel.find('.rs_tree_nodes')[0];
+    const scroll = previous && [previous.scrollLeft, previous.scrollTop];
     const notes = settings().branchNotes || {};
-    const rows = target.rows.map(({ x, depth, unresolved }, i) => {
+    const layout = branchGraphLayout(target.rows, target.parents);
+    const rows = layout.nodes.map(({ x, depth, unresolved, lane, parent }, i) => {
+        const left = 12 + lane * 156;
+        const top = 14 + depth * 114;
+        const center = left + 68;
+        const from = parent ? 80 + parent.lane * 156 : center;
+        const fork = branchForkFloor(target, x.file);
+        const edge = parent ? `<i class="rs_tree_edge" style="left:${from}px;top:${top - 52}px;width:1px;height:24px"></i>
+            <i class="rs_tree_edge" style="left:${Math.min(from, center)}px;top:${top - 28}px;width:${Math.abs(from-center)}px;height:1px"></i>
+            <i class="rs_tree_edge" style="left:${center}px;top:${top - 28}px;width:1px;height:28px"></i>
+            <span class="rs_tree_floor" style="left:${center}px;top:${top - 24}px">${fork === null ? '楼层待补' : `第 ${fork} 楼`}</span>` : '';
         const note = notes[branchNoteKey(target, x.file)];
         const at = x.file.match(/^(Branch|Checkpoint) #(\d+) - /);
         const info = [x.file === target.cur ? '当前' : '', unresolved ? '来源待确认' : '',
             at ? `${at[1] === 'Checkpoint' ? '存档点' : '分支'} · 第 ${at[2]} 楼` : depth ? '分支' : '聊天'].filter(Boolean).join(' · ');
-        return `<button type="button" class="rs_tree_node" style="--rs-depth:${Math.min(depth, 5)}" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small></button>`;
+        return `${edge}<button type="button" class="rs_tree_node" style="left:${left}px;top:${top}px" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small></button>`;
     }).join('');
     const row = target.rows[target.focus];
     const file = row?.x.file;
     const note = file ? notes[branchNoteKey(target, file)] : null;
     const parent = file && target.parents.get(file);
-    const parentTitle = parent && (notes[branchNoteKey(target, parent)]?.title || branchLabel(parent));
-    panel.html(`<div class="rs_tree_nodes">${rows || '<div class="rs_empty">没有聊天</div>'}</div>${file ? `
+    const floor = file ? branchForkFloor(target, file) : null;
+    const options = file ? target.chats.filter(x => branchLinkValid(target.parents, file, x.file)).map(x =>
+        `<option value="${escapeHtml(x.file)}"${note?.parent === x.file ? ' selected' : ''}>${escapeHtml(notes[branchNoteKey(target, x.file)]?.title || branchLabel(x.file))}</option>`).join('') : '';
+    const parentTitle = parent && parent !== file && (notes[branchNoteKey(target, parent)]?.title || branchLabel(parent));
+    panel.html(`<div class="rs_tree_nodes">${rows ? `<div class="rs_tree_canvas" style="width:${layout.lanes * 156 + 4}px;height:${layout.levels * 114}px">${rows}</div>` : '<div class="rs_empty">没有聊天</div>'}</div>${file ? `
         <form class="rs_tree_detail">
             <label>分支标题<input name="title" class="text_pole" maxlength="120" value="${escapeHtml(note?.title || '')}" placeholder="${escapeHtml(branchLabel(file))}"></label>
             ${parentTitle ? `<small>源自 ${escapeHtml(parentTitle)}</small>` : ''}
+            <div class="rs_tree_origin">
+                <label>来源聊天<select name="parent" class="text_pole"><option value="">自动识别</option>${options}</select></label>
+                <label>分叉楼层<input type="number" min="0" step="1" name="floor" class="text_pole" value="${note?.floor ?? ''}" placeholder="${floor ?? ''}"></label>
+            </div>
+            ${parentTitle && floor !== null ? `<details class="rs_tree_excerpt" open><summary>第 ${floor} 楼 · 分叉正文</summary><div class="rs_tree_fork">读取中…</div></details>` : ''}
             <label>剧情备注<textarea name="note" class="text_pole" rows="3" maxlength="4000">${escapeHtml(note?.note || '')}</textarea></label>
             ${row.x.last ? `<details><summary>最后一条消息</summary><p>${escapeHtml(previewText(row.x.last, 450))}</p></details>` : ''}
             <div class="rs_tree_actions"><button type="submit" class="rs_pz_card_btn">保存备注</button>${file !== target.cur ? '<button type="button" class="rs_pz_card_btn rs_tree_open">打开聊天</button>' : ''}</div>
         </form>` : ''}`);
+    const canvas = panel.find('.rs_tree_nodes')[0];
+    const selected = canvas.querySelector('[aria-pressed="true"]');
+    canvas.scrollLeft = scroll?.[0] ?? Math.max(0, (selected?.offsetLeft || 0) - 70);
+    canvas.scrollTop = scroll?.[1] ?? Math.max(0, (selected?.offsetTop || 0) - 80);
+    if (parentTitle && floor !== null) branchForkRender(target, file, parent, floor);
 }
 
 async function branchTreeLoad(target) {
@@ -678,20 +780,25 @@ async function branchTreeLoad(target) {
     try {
         const chats = await branchChats(target.character);
         if (!chats.some(x => x.file === target.cur)) chats.unshift({ file: target.cur, last: '' });
-        const parents = await branchParents(target.character, chats.filter(x =>
-            x.file !== target.cur && /^(?:Branch|Checkpoint) #\d+ - /.test(x.file)));
+        const parents = await branchParents(target.character, chats.filter(x => x.file !== target.cur));
         if (state.target !== target) return;
         if (currentChar()?.avatar !== target.avatar || ctx().groupId || ctx().getCurrentChatId?.() !== target.cur) {
             panel.html('<div class="rs_empty">聊天已切换，请重新打开分支管理</div>');
             return;
         }
-        parents.set(target.cur, ctx().chatMetadata?.main_chat || null);
-        for (const message of ctx().chat || []) {
+        parents.set(target.cur, String(ctx().chatMetadata?.main_chat || '').replace(/\.jsonl$/i, '') || null);
+        const floors = new Map();
+        for (const [index, message] of (ctx().chat || []).entries()) {
             const file = message?.extra?.bookmark_link;
-            if (file && file !== target.cur && !parents.get(file)) parents.set(file, target.cur);
+            if (file && file !== target.cur && (!parents.get(file) || parents.get(file) === target.cur)) {
+                parents.set(file, target.cur);
+                floors.set(file, index);
+            }
         }
-        target.parents = parents;
-        target.rows = branchTreeRows(chats, parents, target.cur);
+        target.chats = chats;
+        target.nativeParents = parents;
+        target.floors = floors;
+        refreshBranchTree(target);
         target.focus = Math.max(0, target.rows.findIndex(row => row.x.file === target.cur));
         branchTreeRender(target);
     } catch (error) {
@@ -10372,15 +10479,22 @@ function bindPanelEvents() {
             const prefs = settings();
             const key = branchNoteKey(t, file);
             const notes = { ...prefs.branchNotes };
-            if (title || note) notes[key] = { title, note };
+            const parent = String(data.get('parent') || '');
+            const floorText = String(data.get('floor') || '');
+            const floor = floorText === '' ? null : Number(floorText);
+            if (parent && (!t.chats.some(x => x.file === parent) || !branchLinkValid(t.parents, file, parent))) return;
+            if (floor !== null && (!Number.isSafeInteger(floor) || floor < 0)) return;
+            if (title || note || parent || floor !== null) notes[key] = { title, note, parent, floor };
             else delete notes[key];
             prefs.branchNotes = notes;
             ctx().saveSettingsDebounced();
             t.dirty = false;
+            refreshBranchTree(t);
+            t.focus = t.rows.findIndex(row => row.x.file === file);
             const scroll = $('#rs_panel .rs_tree_nodes').scrollTop();
             branchTreeRender(t);
             $('#rs_panel .rs_tree_nodes').scrollTop(scroll);
-            toastr.success('分支备注已保存');
+            toastr.success('分支节点已保存');
         })
         .on('click', '#rs_panel .rs_tree_open', function () {
             const t = state.target;
