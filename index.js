@@ -39,6 +39,7 @@ const DEFAULTS = {
     selectGuard: true,
     editBodyOnly: true,
     branchChip: true,
+    branchNotes: {},
     jumpBar: true,
     holdScroll: true,
 
@@ -467,7 +468,7 @@ function updateChipsById(id) {
     favMarksSoon();
 }
 
-const BRANCH_CACHE_KEY = 'regenSplice:branchMain';
+const BRANCH_CACHE_KEY = 'regenSplice:branchMain:v2';
 const branchMainCache = new Map((() => {
     try {
         return Object.entries(JSON.parse(localStorage.getItem(BRANCH_CACHE_KEY) || '{}'));
@@ -515,14 +516,35 @@ function flip(set, k) {
     else set.add(k);
 }
 async function chatMain(ch, file) {
-    if (branchMainCache.has(file)) return branchMainCache.get(file);
-    let main = null;
+    const key = JSON.stringify([ch.avatar, file]);
+    if (branchMainCache.has(key)) return branchMainCache.get(key);
     try {
         const data = await postJson('/api/chats/get', { ch_name: ch.name, file_name: file, avatar_url: ch.avatar });
-        main = (Array.isArray(data) ? data[0] : null)?.chat_metadata?.main_chat ?? null;
-    } catch { }
-    branchMainCache.set(file, main);
-    return main;
+        if (!Array.isArray(data) || !data[0]) return undefined;
+        const main = data[0].chat_metadata?.main_chat || null;
+        branchMainCache.set(key, main);
+        return main;
+    } catch {
+        return undefined;
+    }
+}
+
+async function branchChats(ch) {
+    const list = await postJson('/api/characters/chats', { avatar_url: ch.avatar, simple: true });
+    return (Array.isArray(list) ? list : Object.values(list || {}))
+        .map(x => ({ file: String(x.file_name || '').replace(/\.jsonl$/i, ''), last: String(x.mes ?? '') }))
+        .filter(x => x.file);
+}
+
+async function branchParents(ch, chats) {
+    const parents = new Map();
+    for (let i = 0; i < chats.length; i += 3) {
+        await Promise.all(chats.slice(i, i + 3).map(async ({ file }) => {
+            parents.set(file, await chatMain(ch, file));
+        }));
+    }
+    saveBranchCache();
+    return parents;
 }
 
 const branchAt = file => {
@@ -538,11 +560,7 @@ async function loadBranches() {
         return;
     }
     const cur = c.getCurrentChatId?.() ?? ch.chat;
-    let list = await postJson('/api/characters/chats', { avatar_url: ch.avatar, simple: true });
-    list = Array.isArray(list) ? list : Object.values(list || {});
-    const chats = list
-        .map(x => ({ file: String(x.file_name || '').replace(/\.jsonl$/, ''), last: String(x.mes ?? ''), date: x.last_mes ?? '' }))
-        .filter(x => x.file);
+    const chats = await branchChats(ch);
     const parent = c.chatMetadata?.main_chat || null;
     const curAt = branchAt(cur);
     const groups = new Map();
@@ -551,15 +569,11 @@ async function loadBranches() {
         if (!groups.get(k).some(y => y.file === x.file)) groups.get(k).push(x);
     };
     const candidates = chats.filter(x => x.file !== cur && branchAt(x.file) !== null);
-    const mains = [];
-    for (let i = 0; i < candidates.length; i += 3) {
-        mains.push(...await Promise.all(candidates.slice(i, i + 3).map(x => chatMain(ch, x.file))));
-    }
-    saveBranchCache();
-    candidates.forEach((x, i) => {
+    const mains = await branchParents(ch, candidates);
+    candidates.forEach(x => {
         const k = branchAt(x.file);
-        if (mains[i] === cur) push(k, { ...x, rel: '分支' });
-        else if (parent && mains[i] === parent && k === curAt) push(k, { ...x, rel: '同级分支' });
+        if (mains.get(x.file) === cur) push(k, { ...x, rel: '分支' });
+        else if (parent && mains.get(x.file) === parent && k === curAt) push(k, { ...x, rel: '同级分支' });
     });
     if (parent && curAt !== null) {
         push(curAt, { ...(chats.find(x => x.file === parent) || { file: parent, last: '', date: '' }), rel: '主线' });
@@ -596,6 +610,94 @@ function updateBranchChip(id, el = mesEl(id)) {
     const $chip = ensureChip(el, 'rs_bchip', '<span class="rs_bchip"><i class="fa-solid fa-code-branch"></i><span class="rs_bchip_num"></span></span>');
     $chip.find('.rs_bchip_num').text(list.length + 1);
     $chip.attr('data-id', id);
+}
+
+function branchTreeRows(chats, parents, cur) {
+    const files = new Set(chats.map(x => x.file));
+    const children = new Map();
+    for (const x of chats) {
+        const parent = parents.get(x.file);
+        if (!files.has(parent) || parent === x.file) continue;
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(x);
+    }
+    const seen = new Set();
+    const rows = [];
+    function walk(root, unresolved) {
+        const pending = [{ x: root, depth: 0, unresolved }];
+        while (pending.length) {
+            const row = pending.pop();
+            if (seen.has(row.x.file)) continue;
+            seen.add(row.x.file);
+            rows.push(row);
+            const next = children.get(row.x.file) || [];
+            for (let i = next.length - 1; i >= 0; i--) {
+                pending.push({ x: next[i], depth: row.depth + 1, unresolved: false });
+            }
+        }
+    }
+    const roots = chats.filter(x => !files.has(parents.get(x.file)));
+    roots.sort((a, b) => Number(b.file === cur) - Number(a.file === cur));
+    for (const x of roots) walk(x, !!parents.get(x.file) || /^(?:Branch|Checkpoint) #\d+ - /.test(x.file));
+    for (const x of chats) if (!seen.has(x.file)) walk(x, true);
+    return rows;
+}
+
+function branchNoteKey(target, file) {
+    return JSON.stringify([target.avatar, file]);
+}
+
+function branchTreeRender(target) {
+    const panel = $('#rs_panel .rs_tree');
+    const notes = settings().branchNotes || {};
+    const rows = target.rows.map(({ x, depth, unresolved }, i) => {
+        const note = notes[branchNoteKey(target, x.file)];
+        const at = x.file.match(/^(Branch|Checkpoint) #(\d+) - /);
+        const info = [x.file === target.cur ? '当前' : '', unresolved ? '来源待确认' : '',
+            at ? `${at[1] === 'Checkpoint' ? '存档点' : '分支'} · 第 ${at[2]} 楼` : depth ? '分支' : '聊天'].filter(Boolean).join(' · ');
+        return `<button type="button" class="rs_tree_node" style="--rs-depth:${Math.min(depth, 5)}" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small></button>`;
+    }).join('');
+    const row = target.rows[target.focus];
+    const file = row?.x.file;
+    const note = file ? notes[branchNoteKey(target, file)] : null;
+    const parent = file && target.parents.get(file);
+    const parentTitle = parent && (notes[branchNoteKey(target, parent)]?.title || branchLabel(parent));
+    panel.html(`<div class="rs_tree_nodes">${rows || '<div class="rs_empty">没有聊天</div>'}</div>${file ? `
+        <form class="rs_tree_detail">
+            <label>分支标题<input name="title" class="text_pole" maxlength="120" value="${escapeHtml(note?.title || '')}" placeholder="${escapeHtml(branchLabel(file))}"></label>
+            ${parentTitle ? `<small>源自 ${escapeHtml(parentTitle)}</small>` : ''}
+            <label>剧情备注<textarea name="note" class="text_pole" rows="3" maxlength="4000">${escapeHtml(note?.note || '')}</textarea></label>
+            ${row.x.last ? `<details><summary>最后一条消息</summary><p>${escapeHtml(previewText(row.x.last, 450))}</p></details>` : ''}
+            <div class="rs_tree_actions"><button type="submit" class="rs_pz_card_btn">保存备注</button>${file !== target.cur ? '<button type="button" class="rs_pz_card_btn rs_tree_open">打开聊天</button>' : ''}</div>
+        </form>` : ''}`);
+}
+
+async function branchTreeLoad(target) {
+    const panel = $('#rs_panel .rs_tree');
+    panel.html('<div class="rs_empty">正在读取分支…</div>');
+    try {
+        const chats = await branchChats(target.character);
+        if (!chats.some(x => x.file === target.cur)) chats.unshift({ file: target.cur, last: '' });
+        const parents = await branchParents(target.character, chats.filter(x =>
+            x.file !== target.cur && /^(?:Branch|Checkpoint) #\d+ - /.test(x.file)));
+        if (state.target !== target) return;
+        if (currentChar()?.avatar !== target.avatar || ctx().groupId || ctx().getCurrentChatId?.() !== target.cur) {
+            panel.html('<div class="rs_empty">聊天已切换，请重新打开分支管理</div>');
+            return;
+        }
+        parents.set(target.cur, ctx().chatMetadata?.main_chat || null);
+        for (const message of ctx().chat || []) {
+            const file = message?.extra?.bookmark_link;
+            if (file && file !== target.cur && !parents.get(file)) parents.set(file, target.cur);
+        }
+        target.parents = parents;
+        target.rows = branchTreeRows(chats, parents, target.cur);
+        target.focus = Math.max(0, target.rows.findIndex(row => row.x.file === target.cur));
+        branchTreeRender(target);
+    } catch (error) {
+        console.warn('[重生成拼接] 读取分支树失败', error);
+        if (state.target === target) panel.html('<div class="rs_empty">读取聊天失败，请重新打开分支管理重试</div>');
+    }
 }
 
 function branchLabel(file) {
@@ -1875,9 +1977,9 @@ async function collect(text, from) {
 }
 
 async function renderLib() {
-    const q = String($('#rs_panel .rs_lib_q').val() ?? '').trim();
+    const q = String($('#rs_panel .rs_lib_box .rs_lib_q').val() ?? '').trim();
     const lib = (await getLib()).filter(x => !q || x.text.includes(q));
-    $('#rs_panel .rs_lib_list').html(lib.length
+    $('#rs_panel .rs_lib_box .rs_lib_list').html(lib.length
         ? lib.map(x => `
 <div class="rs_lib_item" data-id="${x.id}">
   <div class="rs_lib_main">
@@ -2151,7 +2253,8 @@ const isDirty = () => {
     if (t.kind === 'preset') return !!pz.tgt?.dirty;
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') return false;
+    if (t.kind === 'tree') return !!t.dirty;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'tree') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -2171,6 +2274,7 @@ function ensureShell() {
         <option value="css">美化</option>
         <option value="fav">收藏</option>
         <option value="gen">生成记录</option>
+        <option value="tree">分支管理</option>
         <option value="api">API</option>
         <option value="bin">回收站</option>
         <option value="set">设置</option>
@@ -2293,6 +2397,7 @@ function ensureShell() {
     <div class="rs_fav"></div>
     <div class="rs_gen"></div>
     <div class="rs_api"></div>
+    <div class="rs_tree"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
       <div class="rs_bar rs_pz_head">
@@ -2414,12 +2519,13 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') {
+        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'tree') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
-        if (t.kind === 'set') renderSettings();
+        if (t.kind === 'tree') branchTreeLoad(t);
+        else if (t.kind === 'set') renderSettings();
         else if (t.kind === 'fav') {
             fav.open = null;
             favRender();
@@ -9280,6 +9386,16 @@ const LOADERS = {
     set: async () => ({ kind: 'set', subtitle: '插件设置', initial: '' }),
     fav: async () => ({ kind: 'fav', subtitle: '收藏的楼层', initial: '' }),
     gen: async () => ({ kind: 'gen', subtitle: '每次生成用了什么', initial: '' }),
+    tree: async () => {
+        const character = currentChar();
+        const c = ctx();
+        const cur = c.getCurrentChatId?.();
+        if (!character || c.groupId || !cur) {
+            toastr.info('先打开一条单人角色聊天');
+            return null;
+        }
+        return { kind: 'tree', subtitle: character.name, character, avatar: character.avatar, cur, initial: '' };
+    },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
@@ -9837,7 +9953,7 @@ function bindPanelEvents() {
             lib.ed = 'new';
             bzRender();
         })
-        .on('input', '#rs_panel .rs_lib_q', function () {
+        .on('input', '#rs_panel .rs_bz_main .rs_lib_q', function () {
             lib.q = this.value;
             clearTimeout(bz.qt);
             bz.qt = setTimeout(libListRender, 150);
@@ -10154,7 +10270,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_lib_btn', () => toggleBox('lib'))
         .on('click', '#rs_panel .rs_lib_add', collectSelection)
-        .on('input', '#rs_panel .rs_lib_q', renderLib)
+        .on('input', '#rs_panel .rs_lib_box .rs_lib_q', renderLib)
         .on('click', '#rs_panel .rs_lib_main', function () { useLibItem($(this).closest('.rs_lib_item').data('id')); })
         .on('click', '#rs_panel .rs_lib_del', function () { deleteLibItem($(this).closest('.rs_lib_item').data('id')); })
         .on('input', '#rs_panel .rs_body_text', onBodyInput)
@@ -10174,6 +10290,48 @@ function bindPanelEvents() {
             const prev = state.target?.kind;
             const ok = await switchTarget(LOADERS[this.value]);
             if (!ok && prev) $(this).val(prev);
+        })
+        .on('click', '#rs_panel .rs_tree_node', async function () {
+            const t = state.target;
+            const index = Number(this.dataset.index);
+            if (!t?.rows?.[index] || t.focus === index) return;
+            const scroll = this.closest('.rs_tree_nodes').scrollTop;
+            if (t.dirty && !(await askConfirm('放弃未保存的分支备注？'))) return;
+            if (state.target !== t) return;
+            t.dirty = false;
+            t.focus = index;
+            branchTreeRender(t);
+            const list = document.querySelector('#rs_panel .rs_tree_nodes');
+            list.scrollTop = scroll;
+            list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        })
+        .on('input', '#rs_panel .rs_tree_detail', () => { state.target.dirty = true; })
+        .on('submit', '#rs_panel .rs_tree_detail', function (e) {
+            e.preventDefault();
+            const t = state.target;
+            const file = t?.rows?.[t.focus]?.x.file;
+            if (!file) return;
+            const data = new FormData(this);
+            const title = String(data.get('title')).trim();
+            const note = String(data.get('note')).trim();
+            const prefs = settings();
+            const key = branchNoteKey(t, file);
+            const notes = { ...prefs.branchNotes };
+            if (title || note) notes[key] = { title, note };
+            else delete notes[key];
+            prefs.branchNotes = notes;
+            ctx().saveSettingsDebounced();
+            t.dirty = false;
+            const scroll = $('#rs_panel .rs_tree_nodes').scrollTop();
+            branchTreeRender(t);
+            $('#rs_panel .rs_tree_nodes').scrollTop(scroll);
+            toastr.success('分支备注已保存');
+        })
+        .on('click', '#rs_panel .rs_tree_open', function () {
+            const t = state.target;
+            if (currentChar()?.avatar !== t.avatar || ctx().groupId) return toastr.warning('角色已切换，请重新打开分支管理');
+            const file = t.rows?.[t.focus]?.x.file;
+            if (file) openBranch(file).catch(() => toastr.error('无法打开这条聊天'));
         })
         .on('click', '#rs_panel .rs_bodyonly', () => {
             if (isDirty()) {
