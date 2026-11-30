@@ -3859,3 +3859,17 @@ body > #rs_cp {
 #rs_ball_menu button:is(:hover, :focus-visible) {
     background: color-mix(in srgb, currentColor 12%, transparent);
 }
+
+#rs_panel .rs_tree_story {
+    display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+    flex: 0 0 auto; border-bottom: 1px solid var(--rs-line);
+}
+#rs_panel .rs_tree_story select { min-width: 0; flex: 1; }
+#rs_panel .rs_tree_preview { white-space: pre-wrap; max-height: 240px; overflow: auto; }
+@media (min-width: 760px) {
+    #rs_panel.rs_mode_tree .rs_tree {
+        display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 52fr) minmax(0, 48fr);
+    }
+    #rs_panel .rs_tree_story { grid-column: 1 / -1; }
+    #rs_panel .rs_tree_nodes, #rs_panel .rs_tree_detail { min-height: 0; }
+}
