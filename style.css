@@ -146,9 +146,6 @@
     color: var(--rs-accent);
 }
 
-#rs_panel .rs_lib_box,
-#rs_panel .rs_find_box,
-
 #rs_panel .rs_lib_head {
     display: flex;
     gap: 8px;
@@ -3562,3 +3559,73 @@ body > #rs_cp {
     resize: none;
 }
 
+
+#rs_panel:not(.rs_ref_open) > :is(.rs_ref_controls,.rs_ref_pane,.rs_ref_grip) {
+    display: none !important;
+}
+#rs_panel > :is(.rs_lib_box,.rs_find_box) {
+    flex: none;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--rs-line);
+    max-height: 24%;
+    overflow: auto;
+}
+#rs_panel .rs_lib_head { align-items: center; }
+#rs_panel .rs_lib_box .rs_empty { padding: 4px 8px; }
+#rs_panel .rs_lib_box .rs_lib_list { max-height: 105px; }
+#rs_panel .rs_pz > .rs_pz_sec > .rs_pz_head {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 8px;
+}
+#rs_panel .rs_pz_head > .rs_pz_q {
+    flex: 0 1 85px;
+    width: 20%;
+    min-width: 42px;
+    margin: 0;
+}
+#rs_panel .rs_pz_head > .rs_pz_label { font-size: 12px; white-space: nowrap; }
+#rs_panel .rs_pz_head > :is(.rs_pz_kind,.rs_pz_tkind) { max-width: 25%; min-width: 0; }
+#rs_panel .rs_pz_head > :is(.rs_pz_tgt,.rs_pz_src) { min-width: 40px; }
+#rs_panel .rs_pz_head > .rs_pz_save { flex: none; width: auto; padding-inline: 6px; }
+#rs_panel .rs_pz_tools { flex: none; font-size: 12px; }
+#rs_panel .rs_pz_tools summary { cursor: pointer; white-space: nowrap; }
+#rs_panel .rs_pz_tools_pop {
+    position: absolute;
+    right: 8px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+    max-width: calc(100% - 16px);
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+    border: 1px solid var(--rs-line);
+    border-radius: 10px;
+}
+#rs_panel .rs_quick_choices { flex-wrap: nowrap; overflow-x: auto; }
+#rs_panel .rs_quick_choices > select {
+    width: auto;
+    max-width: 115px;
+    flex: 0 0 auto;
+    font-size: 12px;
+}
+#rs_panel .rs_gen_controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+}
+#rs_panel .rs_gen_controls > input { width: 0; min-width: 0; flex: 1; margin: 0; }
+#rs_panel .rs_gen_controls > button { flex: none; }
+#rs_panel .rs_gen_order_item header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: baseline;
+    padding: 8px 12px;
+    border-top: 1px solid var(--rs-line);
+}
+#rs_panel .rs_gen_order_item header span { opacity: .65; font-size: 12px; }
+#rs_panel .rs_gen_order_item pre { white-space: pre-wrap; overflow-wrap: anywhere; }
