@@ -247,6 +247,9 @@ function db() {
             r.onupgradeneeded = () => r.result.createObjectStore('snaps');
             r.onsuccess = () => res(r.result);
             r.onerror = () => rej(r.error);
+        }).catch(error => {
+            dbPromise = null;
+            throw error;
         });
     }
     return dbPromise;
@@ -281,6 +284,32 @@ async function idbPut(key, value) {
     }
 }
 
+async function idbUpdate(key, transform) {
+    try {
+        const database = await db();
+        return await new Promise(resolve => {
+            const tx = database.transaction('snaps', 'readwrite');
+            const store = tx.objectStore('snaps');
+            const read = store.get(key);
+            let next;
+            read.onsuccess = () => {
+                try {
+                    next = transform(read.result || []);
+                    store.put(next, key);
+                } catch (error) {
+                    console.warn('[重生成拼接] 更新存储失败', error);
+                    tx.abort();
+                }
+            };
+            tx.oncomplete = () => resolve(next);
+            tx.onabort = () => resolve(null);
+        });
+    } catch (error) {
+        console.warn('[重生成拼接] 更新存储失败', error);
+        return null;
+    }
+}
+
 const unHtml = h => $('<div>').html(String(h ?? '')).text();
 const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
@@ -288,22 +317,22 @@ const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
 const BIN_TYPES = { api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
+const activeBinItems = list => list.filter(item => item.time >= Date.now() - BIN_DAYS * 864e5);
+
 async function binAll() {
-    const cut = Date.now() - BIN_DAYS * 864e5;
-    return ((await idbGet(BIN_KEY)) || []).filter(x => x.time >= cut);
+    return activeBinItems(await idbGet(BIN_KEY));
 }
 
 async function binAdd(items) {
     const list = (Array.isArray(items) ? items : [items]).map(x => ({ id: pzUid(), time: Date.now(), ...x }));
     if (!list.length) return true;
-    if (!(await idbPut(BIN_KEY, [...list, ...(await binAll())].slice(0, BIN_MAX)))) return false;
-    const have = new Set((await binAll()).map(x => x.id));
-    return list.every(x => have.has(x.id));
+    if (list.length > BIN_MAX) return false;
+    return !!await idbUpdate(BIN_KEY, old => [...list, ...activeBinItems(old)].slice(0, BIN_MAX));
 }
 
 async function binDrop(ids) {
     const set = new Set(ids);
-    await idbPut(BIN_KEY, (await binAll()).filter(x => !set.has(x.id)));
+    return !!await idbUpdate(BIN_KEY, old => activeBinItems(old).filter(x => !set.has(x.id)));
 }
 
 const getSnaps = key => idbGet(key);
@@ -6646,7 +6675,7 @@ async function binAct(id, a) {
         if (!ok) return toastr.error('没能恢复');
         toastr.success(`「${x.label}」已恢复`);
     }
-    await binDrop([id]);
+    if (!await binDrop([id])) toastr.warning('回收站条目未移除');
     binRender();
 }
 
@@ -6817,7 +6846,7 @@ const gen = { list: [], saved: null, cur: null, open: null, keyword: '', ordered
 async function genSaved() {
     if (!gen.saved) {
         const v = await idbGet(GEN_KEY);
-        gen.saved = Array.isArray(v) ? v : [];
+        gen.saved ??= Array.isArray(v) ? v : [];
     }
     return gen.saved;
 }
@@ -6828,9 +6857,11 @@ function genAll() {
 }
 
 async function genKeep(r) {
-    const list = (await genSaved()).filter(x => x.id !== r.id);
-    gen.saved = [structuredClone(r), ...list].sort((a, b) => b.at - a.at).slice(0, GEN_KEEP);
-    await idbPut(GEN_KEY, gen.saved);
+    const snapshot = structuredClone(r);
+    const saved = await idbUpdate(GEN_KEY, list => [snapshot, ...list.filter(x => x.id !== r.id)]
+        .sort((a, b) => b.at - a.at).slice(0, GEN_KEEP));
+    if (saved) gen.saved = saved;
+    else toastr.warning('生成记录暂时只保存在当前页面');
 }
 
 function genText(c) {
@@ -6839,9 +6870,13 @@ function genText(c) {
     return c == null ? '' : String(c);
 }
 
+const genLastBefore = new WeakMap();
+
 function genStart(type, _opts, dryRun) {
     if (dryRun) return;
     gen.cur = { id: pzUid(), at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatLabel: favChatLabel(), wi: [], parts: null, mesid: null };
+    const last = ctx().chat?.at(-1);
+    if (last) genLastBefore.set(gen.cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
 }
 
 function genWi(list) {
@@ -6942,7 +6977,10 @@ async function genEnd() {
     if (!gen.list.includes(cur) || cur.type === 'impersonate' || cur.type === 'quiet' || cur.chat !== favChatId()) return;
     const chat = ctx().chat;
     const i = chat.length - 1;
-    if (i < 0 || chat[i].is_user) return;
+    const latest = chat[i];
+    if (!latest || latest.is_user) return;
+    const before = genLastBefore.get(cur);
+    if (before?.last === latest && before.text === latest.mes && before.date === latest.send_date && before.swipe === latest.swipe_id) return;
     cur.mesid = i;
     cur.date = String(chat[i].send_date ?? '');
     if (cur.parts.length === 1 && cur.parts[0].name === '整个提示词') {
@@ -6963,9 +7001,11 @@ async function genFor(i) {
     const chat = favChatId();
     const date = String(m.send_date ?? '');
     const list = genAll().filter(r => r.chat === chat);
-    const r = list.find(x => date && x.date === date) || list.find(x => x.mesid === i);
+    const sameDate = date ? list.filter(x => x.date === date) : [];
+    const r = sameDate.find(x => x.mesid === i) || (sameDate.length === 1 ? sameDate[0] : null)
+        || list.find(x => x.mesid === i && (!date || !x.date));
     if (!r) return toastr.info('这楼没有记录。插件装好以后生成的楼层才有');
-    showTarget(await LOADERS.gen());
+    if (!await switchTarget(LOADERS.gen)) return;
     gen.open = r.id;
     gen.keyword = '';
     gen.ordered = false;
@@ -6981,7 +7021,7 @@ function genRefresh() {
 }
 
 const genTime = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const genTok = ms => ms.reduce((a, m) => a + m.tokens, 0);
+const genTok = ms => ms.reduce((sum, m) => sum + (Number(m.tokens) || 0), 0);
 const genLen = ms => ms.reduce((a, m) => a + (m.text?.length ?? m.len ?? 0), 0);
 const genSize = ms => genTok(ms) ? `${genTok(ms)} token` : `${genLen(ms)} 字`;
 
@@ -10002,3 +10042,5 @@ jQuery(() => {
         }
     });
 });
+
+export { binAdd, binAll, binDrop, binRender, pzLoadPreset, pzWorldList, wiName, chatGet };
