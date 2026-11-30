@@ -2063,9 +2063,11 @@ function ensureShell() {
           <select class="rs_pz_kind text_pole"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="w">世界书</option><option value="f">导入的文件</option></select>
           <select class="rs_pz_src text_pole"></select>
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
+        </div>
+        <div class="rs_pz_actions">
           <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
           <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
-          <div class="rs_icon rs_pz_all fa-solid fa-check-double" title="全选列表里的"></div>
+          <button type="button" class="rs_plain_action rs_pz_all">全选</button>
         </div>
         <div class="rs_pz_cats" data-side="src"></div>
         <div class="rs_pz_list rs_pz_src_list"></div>
@@ -2081,17 +2083,23 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tkind text_pole"><option value="p">预设</option><option value="w">世界书</option></select>
           <select class="rs_pz_tgt text_pole"></select>
+          <button type="button" class="rs_pz_save rs_plain_action">保存</button>
+        </div>
+        <div class="rs_pz_actions">
           <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索条目" placeholder="搜索">
           <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
 
-          <div class="rs_icon rs_pz_undo fa-solid fa-rotate-left" title="撤回"></div>
-          <div class="rs_icon rs_pz_redo fa-solid fa-rotate-right" title="重做"></div>
-          <button type="button" class="rs_pz_save rs_plain_action">保存</button>
+          <button type="button" class="rs_plain_action rs_pz_undo">撤回</button>
+          <button type="button" class="rs_plain_action rs_pz_redo">重做</button>
+
+          <button type="button" class="rs_plain_action rs_pz_tokbtn">统计</button>
+          <button type="button" class="rs_plain_action rs_pz_schbtn">方案</button>
+          <button type="button" class="rs_plain_action rs_pz_use">启用</button>
         </div>
 
         <div class="rs_pz_tokbar"></div>
         <div class="rs_pz_tokopts"><span class="rs_chip rs_pz_toksort">按 token 从多到少排</span></div>
-        <div class="rs_pz_category_bar"><div class="rs_pz_cats" data-side="tgt"></div><div class="rs_pz_inline_actions"><div class="rs_icon rs_pz_tokbtn fa-solid fa-chart-simple" title="统计 token"></div><div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案" aria-label="开关方案"></div><div class="rs_icon rs_pz_use fa-solid fa-circle-play" title="切换到这个预设"></div></div></div>
+        <div class="rs_pz_cats" data-side="tgt"></div>
         <div class="rs_pz_list rs_pz_tgt_list" data-drop="pz"></div>
       </div>
       <div class="rs_pz_sch">
@@ -3146,10 +3154,9 @@ function pzVisible(list, side, foldKey) {
     return out;
 }
 
-function pzRowHtml(e, side, other, x = {}) {
-    const st = other ? (pzSame(other, e) ? 'same' : 'diff') : side === 'src' ? 'new' : '';
+function pzRowHtml(e, side, x = {}) {
     const sel = side === 'src' && pz.sel.has(e.key);
-    const tag = st && st !== 'same' ? `<span class="rs_pz_tag rs_pz_${st}">${st === 'diff' ? (side === 'tgt' ? '与来源不同' : '与目标不同') : '新'}</span>` : '';
+    const tag = pzChangeBadge(e, side);
     const cat = x.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(e.cat)}</span>` : '';
     const count = e.div && !x.flat ? `<span class="rs_pz_cnt">${x.n} 条</span>` : '';
     const fold = e.div && !x.flat ? `<span class="rs_pz_fold fa-solid ${x.open ? 'fa-chevron-down' : 'fa-chevron-right'}"></span>` : '';
@@ -3168,37 +3175,46 @@ function pzOriginalKey(target) {
 }
 
 async function pzInitBaseline(target) {
-    target.baseline = pzBaseline(target);
-    const original = await idbGet(pzOriginalKey(target));
-    target.original = Array.isArray(original[0]) ? new Map(original[0]) : null;
+    const baseline = pzBaseline(target);
+    const key = pzOriginalKey(target);
+    const saved = await idbGet(key);
+    const original = Array.isArray(saved[0]) ? saved : await idbUpdate(key, existing =>
+        Array.isArray(existing[0]) ? existing : [[...baseline]]);
+    target.original = Array.isArray(original?.[0]) ? new Map(original[0]) : baseline;
+    target.originalSaved = !!original;
 }
 
 function pzBaseline(target) {
-    const rows = target.type === 'w' ? pzWorldList(target.data) : target.data.prompts;
-    return new Map(rows.map(row => [String(row.uid ?? row.identifier), String(row.content ?? '')]));
+    const prompts = target.type === 'w' ? pzFromWorld(target.data) : pzFromPreset(target.data, target.name);
+    return new Map(prompts.map(entry => [String(entry.id), {
+        content: entry.content, name: entry.name, role: entry.role, enabled: entry.enabled,
+    }]));
 }
 
-function pzCompare(e, side, chosen) {
+function pzOriginalChange(e, side) {
     if (e.marker) return null;
-    const id = String(e.id);
-    const target = side === 'tgt' ? pz.tgt : null;
-    const last = target ? target.baseline?.get(id) ?? '' : e.originalContent ?? e.content;
-    const original = target?.original ? target.original.get(id) ?? '' : null;
-    if (lf(last) === lf(e.content) && (original === null || lf(original) === lf(e.content))) return null;
-    const mode = original !== null && (chosen === 'original' || (!chosen && lf(last) === lf(e.content))) ? 'original' : 'last';
-    return { mode, original, before: mode === 'original' ? original : last };
+    const stored = side === 'tgt' ? pz.tgt?.original?.get(String(e.id)) : e.originalEntry;
+    if (stored === undefined && side === 'src') return null;
+    const old = typeof stored === 'string' ? { content: stored } : stored;
+    const fields = [['name', '名称'], ['role', '角色'], ['enabled', '启用']]
+        .filter(([key]) => old && Object.hasOwn(old, key) && old[key] !== e[key]);
+    const before = old?.content ?? '';
+    return { before, fields, old, added: !old, changed: lf(before) !== lf(e.content) || fields.length > 0 };
 }
 
-function pzCmpHtml(e, side, chosen) {
-    const cmp = pzCompare(e, side, chosen);
-    if (!cmp) return '';
-    const label = side === 'src' ? '编辑前' : '上次保存';
-    const menu = cmp.original === null ? '' : `<select class="text_pole rs_pz_cmp_choice" aria-label="对比版本">
-        <option value="last"${cmp.mode === 'last' ? ' selected' : ''}>上次保存</option>
-        <option value="original"${cmp.mode === 'original' ? ' selected' : ''}>原版</option>
-    </select>`;
-    const beforeLabel = cmp.mode === 'original' ? '原版' : label;
-    return menu + pzDiffHtml(cmp.before, e.content, beforeLabel);
+function pzChangeBadge(e, side) {
+    const change = pzOriginalChange(e, side);
+    if (!change) return '';
+    const label = change.added ? '新增' : change.changed ? '已改' : '未改';
+    return `<span class="rs_pz_tag rs_pz_${change.changed || change.added ? 'diff' : 'same'}">${label}</span>`;
+}
+
+function pzCmpHtml(e, side) {
+    const change = pzOriginalChange(e, side);
+    if (!change?.changed && !change?.added) return '';
+    const value = (key, v) => key === 'enabled' ? (v ? '开启' : '关闭') : key === 'role' ? PZ_ROLES.find(([id]) => id === v)?.[1] ?? v : v;
+    const fields = change.fields.map(([key, label]) => `<div class="rs_pz_field_diff">${label} · ${escapeHtml(value(key, change.old[key]))} → ${escapeHtml(value(key, e[key]))}</div>`).join('');
+    return fields + (lf(change.before) !== lf(e.content) ? pzDiffHtml(change.before, e.content, '原版') : '');
 }
 
 function pzCardHtml(e, side) {
@@ -3208,16 +3224,15 @@ function pzCardHtml(e, side) {
     return `<div class="rs_pz_card">
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称">${showRole ? `<select class="rs_pz_cf text_pole" data-f="role">${roles}</select>` : ''}</div>
   ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
-  <details class="rs_pz_cmpbox"${diff ? '' : ' hidden'}><summary>正文改动</summary><div class="rs_pz_cmp_content">${diff}</div></details>
+  <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
   ${side === 'tgt' && !e.marker ? '<div class="rs_pz_card_foot"><button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button></div>' : ''}
 </div>`;
 }
 
-function pzItemHtml(v, side, maps) {
+function pzItemHtml(v, side) {
     const e = v.e;
-    const other = maps ? pzFind(e, maps) : null;
     const open = pz.open.has(side + e.key);
-    return `<div class="rs_pz_item${open ? ' rs_pz_open' : ''}" data-k="${escapeHtml(e.key)}">${pzRowHtml(e, side, other, v)}${open ? pzCardHtml(e, side) : ''}</div>`;
+    return `<div class="rs_pz_item${open ? ' rs_pz_open' : ''}" data-k="${escapeHtml(e.key)}">${pzRowHtml(e, side, v)}${open ? pzCardHtml(e, side) : ''}</div>`;
 }
 
 function pzFitCards() {
@@ -3234,12 +3249,11 @@ function pzFit(el) {
 function pzRenderList(side) {
     const src = pz.src?.entries || [];
     const list = side === 'src' ? src : pz.tl;
-    const maps = side === 'src' ? pzMaps(pz.tl) : pz.src ? pzMaps(src) : null;
     const rows = pzVisible(list, side, side);
     const empty = side === 'src'
         ? (src.length ? '没有符合的条目' : '没有来源条目')
         : (pz.tl.length ? '没有符合的条目' : '这个预设还没有条目');
-    $(`#rs_panel .rs_pz_${side}_list`).html(rows.length ? rows.map(v => pzItemHtml(v, side, maps)).join('') : `<div class="rs_empty">${empty}</div>`);
+    $(`#rs_panel .rs_pz_${side}_list`).html(rows.length ? rows.map(v => pzItemHtml(v, side)).join('') : `<div class="rs_empty">${empty}</div>`);
     const heads = list.filter(e => e.div);
     if (!heads.some(e => e.key === pz.catf[side])) pz.catf[side] = '';
     $(`#rs_panel .rs_pz_cats[data-side="${side}"]`).toggleClass('rs_on', heads.length > 0).html(heads.length
@@ -3363,20 +3377,19 @@ function pzRefreshItem(side, key) {
     const $item = $(`#rs_panel .rs_pz_${side}_list > .rs_pz_item[data-k="${CSS.escape(key)}"]`);
     if (!e || !$item.length) return;
     const src = pz.src?.entries || [];
-    const maps = side === 'src' ? pzMaps(pz.tl) : pz.src ? pzMaps(src) : null;
     const v = { e };
     if (e.div && !pzQuery(side)) {
         const list = side === 'src' ? src : pz.tl;
         Object.assign(v, { n: pzGroupSize(list, list.indexOf(e)), open: pz.unfold.has(side + key) });
     } else if (pzQuery(side)) v.flat = true;
-    const $new = $(pzItemHtml(v, side, maps));
+    const $new = $(pzItemHtml(v, side));
     $item.replaceWith($new);
     $new.find('.rs_pz_ct').each(function () { pzFit(this); });
 }
 
 function pzSetField(side, e, f, v, session) {
     if (side === 'src') {
-        if (f === 'content') e.originalContent ??= e.content;
+        e.originalEntry ??= { content: e.content, name: e.name, role: e.role, enabled: e.enabled };
         e[f] = v;
         return;
     }
@@ -3401,7 +3414,6 @@ function pzCardInput(el) {
     const e = pzEntryOf(side, item.dataset.k);
     if (!e || (f === 'content' && e.marker)) return;
     pzSetField(side, e, f, el.value, true);
-    if (f !== 'content') return;
     clearTimeout(pz.cmpTimer);
     pz.cmpTimer = setTimeout(() => pzRefreshCmp(item, side, e), PZ_CMP_DELAY);
 }
@@ -3410,10 +3422,12 @@ function pzRefreshCmp(item, side, e) {
     if (!item.isConnected) return;
     const box = item.querySelector('.rs_pz_cmpbox');
     if (!box) return;
-    const chosen = box.querySelector('.rs_pz_cmp_choice')?.value;
-    const diff = pzCmpHtml(e, side, chosen);
+    const diff = pzCmpHtml(e, side);
     box.hidden = !diff;
-    box.querySelector('.rs_pz_cmp_content').innerHTML = diff;
+    box.innerHTML = diff;
+    const name = item.querySelector('.rs_pz_row .rs_pz_name');
+    name?.querySelector('.rs_pz_tag')?.remove();
+    name?.insertAdjacentHTML('beforeend', pzChangeBadge(e, side));
 }
 
 function pzCardDone(el) {
@@ -3425,6 +3439,7 @@ function pzCardDone(el) {
     if (!e) return;
     const $row = $(item).children('.rs_pz_row');
     $row.find('.rs_pz_nm').text(e.name || '（无名）');
+    pzRefreshCmp(item, side, e);
     pzRenderAct();
 }
 
@@ -3786,10 +3801,12 @@ async function pzSave() {
     const write = d => (world ? pzWriteWorld(t.name, d) : pzWrite(pm, t.name, d));
     const $btn = $('#rs_panel .rs_pz_save').addClass('rs_off');
     const submitted = structuredClone(t.data);
-    if (!t.original) {
-        const original = await idbUpdate(pzOriginalKey(t), existing => existing.length ? existing : [[...t.baseline]]);
-        if (original) t.original = new Map(original[0]);
-        else toastr.warning('这次未能保存原版对照');
+    if (!t.originalSaved) {
+        const original = await idbUpdate(pzOriginalKey(t), existing => Array.isArray(existing[0]) ? existing : [[...t.original]]);
+        if (original) {
+            t.original = new Map(original[0]);
+            t.originalSaved = true;
+        } else toastr.warning('原版对照暂未写入，可在当前面板查看');
     }
     let ok = false;
     try {
@@ -3801,7 +3818,6 @@ async function pzSave() {
     $btn.removeClass('rs_off');
     if (!ok) return;
     if (before) await binAdd(pzRemoved({ ...t, data: submitted }, before));
-    t.baseline = pzBaseline({ type: t.type, data: submitted });
     t.dirty = JSON.stringify(pzSnap(t)) !== JSON.stringify(pzSnap({ type: t.type, data: submitted }));
     if (pz.tgt === t && !t.dirty) pzRender();
     else pzButtons();
@@ -8637,12 +8653,6 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_pick_list > .rs_pz_item', function (e) { pzPickTap(this, !$(e.target).closest('.rs_pz_pickit').length); })
         .on('click', '#rs_panel .rs_pz_pos', () => pzOpenPick(true))
         .on('click', '#rs_panel .rs_pz_pick_close', () => pzOpenPick(false))
-        .on('change', '#rs_panel .rs_pz_cmp_choice', function () {
-            const item = this.closest('.rs_pz_item');
-            const side = pzSideOf(item);
-            const entry = pzEntryOf(side, item.dataset.k);
-            if (entry) pzRefreshCmp(item, side, entry);
-        })
         .on('input', '#rs_panel .rs_pz_cf', function () { pzCardInput(this); })
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
