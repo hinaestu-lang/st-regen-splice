@@ -2838,7 +2838,7 @@ function pzDivRules() {
     return rules;
 }
 
-const pzIsDivider = e => !e.marker && (PZ_DIVIDER.test(e.name) || pzDivRules().some(r => (r.re ? r.re.test(e.name) : e.name.includes(r.text))));
+const pzIsDivider = e => !e.marker && ((!String(e.content ?? '').trim() && PZ_DIVIDER.test(e.name)) || pzDivRules().some(r => (r.re ? r.re.test(e.name) : e.name.trim() === r.text)));
 const pzCatName = n => pzDivRules().reduce((t, r) => (r.text ? t.split(r.text).join(' ') : t), n).replace(PZ_DECOR, ' ').replace(/[\p{Extended_Pictographic}️‍⬇⬆↓↑▽△]/gu, ' ').replace(/\s+/g, ' ').trim();
 
 function pzClassify(list) {
@@ -6801,7 +6801,7 @@ const GEN_WI_POS = ['角色前', '角色后', '作者注释前', '作者注释�
 const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文' };
 const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展' };
 const GEN_TC = [['instruction', '系统提示', '预设'], ['charDescription', '角色描述', '角色卡'], ['charPersonality', '角色性格', '角色卡'], ['scenarioText', '场景', '角色卡'], ['userPersona', '用户人设', '人设'], ['worldInfoString', '世界书', '世界书'], ['examplesString', '对话示例', '角色卡'], ['summarizeString', '总结', '扩展'], ['authorsNoteString', '作者注释', '扩展'], ['chatVectorsString', '向量记忆', '扩展'], ['dataBankVectorsString', '资料库', '扩展'], ['mesSendString', '聊天记录', '聊天']];
-const gen = { list: [], saved: null, cur: null, open: null, tab: 'wi', keyword: '', groups: new Set(), searchClosed: new Set(), exp: new Set() };
+const gen = { list: [], saved: null, cur: null, open: null, keyword: '', groups: new Set(), searchClosed: new Set(), exp: new Set() };
 
 async function genSaved() {
     if (!gen.saved) {
@@ -6817,9 +6817,13 @@ function genAll() {
 }
 
 async function genKeep(r) {
-    const lite = { ...r, lite: true, parts: r.parts.map(p => ({ ...p, msgs: p.msgs.map(m => ({ role: m.role, tokens: m.tokens, len: m.text.length })) })) };
     const list = (await genSaved()).filter(x => x.id !== r.id);
-    gen.saved = [lite, ...list].slice(0, GEN_KEEP);
+    gen.saved = [r, ...list].sort((a, b) => b.at - a.at).slice(0, GEN_KEEP).map((record, index) => {
+        if (index < GEN_MAX || record.lite) return record;
+        return { ...record, lite: true, parts: record.parts.map(p => ({
+            ...p, msgs: p.msgs.map(({ role, tokens, text }) => ({ role, tokens, len: text?.length ?? 0 })),
+        })) };
+    });
     await idbPut(GEN_KEY, gen.saved);
 }
 
@@ -6959,7 +6963,6 @@ async function genFor(i) {
     gen.keyword = '';
     gen.groups.clear();
     gen.searchClosed.clear();
-    gen.tab = 'wi';
     gen.exp.clear();
     genRender();
 }
@@ -6993,18 +6996,35 @@ function genGroupHtml(r) {
         if (!groups.has(src)) groups.set(src, []);
         groups.get(src).push([i, p]);
     });
+    const books = new Map();
+    r.wi.forEach((entry, index) => {
+        const name = entry.world || '未识别世界书';
+        const fields = [name, '世界书', entry.name, entry.content, ...entry.keys];
+        if (query && !fields.some(field => String(field ?? '').toLowerCase().includes(query))) return;
+        if (!books.has(name)) books.set(name, []);
+        books.get(name).push([entry, index]);
+    });
     const sections = [];
+    for (const [name, entries] of books) {
+        const key = 'book:' + name;
+        const open = query ? !gen.searchClosed.has(key) : gen.groups.has(key);
+        const rows = open ? entries.map(([entry, index]) => {
+            const id = `${r.id}:w${index}`;
+            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, `<pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>`)}</div></div>`;
+        }).join('') : '';
+        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(key)}">${open ? '▾' : '▸'} 世界书 · ${escapeHtml(name)} · ${entries.length} 条</button>${rows}</section>`);
+    }
     for (const [src, parts] of groups) {
         if (!parts.length) continue;
         const open = query ? !gen.searchClosed.has(src) : gen.groups.has(src);
-        const name = escapeHtml(src);
+        const name = escapeHtml(src === '世界书' ? '世界书 · 实际发送的提示词' : src);
         const rows = open ? parts.map(([i, p]) => {
             const k = `${r.id}:p${i}`;
             const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
             const inner = r.lite ? '<div class="rs_fav_note">这条记录只保存了名称、来源和统计</div>' : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
             return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
         }).join('') : '';
-        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${name}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
+        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
     }
     return sections.join('') || '<div class="rs_empty">没有匹配的提示词</div>';
 
@@ -7025,34 +7045,15 @@ async function genRender() {
             const all = x.parts.flatMap(p => p.msgs);
             return `<div class="rs_pz_row rs_gen_row" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
         };
-        $box.html(`<div class="rs_fav_note">每次生成用到的世界书条目和提示词。最近 ${GEN_KEEP} 次一直留着；提示词全文只有最近 ${GEN_MAX} 次、而且刷新页面前能看</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">还没有记录。发一条消息或者重新生成一次，这里就会出现。聊天里楼层的「…」菜单里点书本图标，也能直接看那一楼的。</div>'}</div>`);
+        $box.html(`<div class="rs_fav_note">每次生成用到的世界书条目和提示词。最近 ${GEN_KEEP} 次一直留着；提示词全文只有最近 ${GEN_MAX} 次，刷新后仍可查看</div><div class="rs_pz_list">${genAll().map(row).join('') || '<div class="rs_empty">还没有记录。发一条消息或者重新生成一次，这里就会出现。聊天里楼层的「…」菜单里点书本图标，也能直接看那一楼的。</div>'}</div>`);
         return;
     }
     const live = r.mesid != null && r.chat === favChatId() && r.mesid < ctx().chat.length;
-    const head = `<div class="rs_bar rs_fav_head"><span class="rs_icon rs_gen_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(r.mesid != null ? `第 ${r.mesid} 楼` : GEN_TYPES[r.type] || r.type)} · ${genTime(r.at)}</div>${live ? '<span class="rs_icon rs_gen_jump fa-solid fa-location-arrow" title="跳到聊天里这楼"></span>' : ''}${r.lite ? '' : '<span class="rs_icon rs_gen_copy fa-solid fa-copy" title="复制整个提示词"></span>'}</div>
-<div class="rs_bar"><div class="rs_rx_tabs rs_gen_tabs"><span data-t="wi" class="${gen.tab === 'wi' ? 'rs_on' : ''}">世界书 ${r.wi.length}</span><span data-t="pr" class="${gen.tab === 'pr' ? 'rs_on' : ''}">提示词 ${r.parts.length}</span></div></div>`;
-    let body = '';
-    const pre = (k, html) => gen.exp.has(k) ? `<div class="rs_gen_body">${html}</div>` : '';
-    if (gen.tab === 'wi') {
-        const books = new Map();
-        r.wi.forEach((e, i) => {
-            if (!books.has(e.world)) books.set(e.world, []);
-            books.get(e.world).push([e, i]);
-        });
-        body = [...books].map(([w, list]) => `<div class="rs_gen_grp">${escapeHtml(w || '（不知道是哪本）')} · ${list.length} 条</div>` + list.map(([e, i]) => {
-            const k = `${r.id}:w${i}`;
-            const keys = !e.constant && e.keys.length ? `<div class="rs_pz_pv">关键词：${escapeHtml(e.keys.join('、'))}</div>` : '';
-            return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || `条目 ${e.uid}`)}</span>${genWiTag(e)}</div>${keys}<div class="rs_pz_pv">${e.content.length} 字${e.order != null ? ` · 顺序 ${e.order}` : ''}</div>${pre(k, `<pre class="rs_fav_raw">${escapeHtml(e.content)}</pre>`)}</div></div>`;
-        }).join('')).join('') || '<div class="rs_empty">这次没有触发世界书条目</div>';
-    } else {
-        body = `<input class="rs_gen_search text_pole" type="search" aria-label="搜索提示词" placeholder="${r.lite ? '搜索名称或来源' : '搜索名称、来源或正文'}"><div class="rs_gen_groups"></div>`;
-    }
+    const head = `<div class="rs_bar rs_fav_head"><span class="rs_icon rs_gen_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title">${escapeHtml(r.mesid != null ? `第 ${r.mesid} 楼` : GEN_TYPES[r.type] || r.type)} · ${genTime(r.at)}</div>${live ? '<span class="rs_icon rs_gen_jump fa-solid fa-location-arrow" title="跳到聊天里这楼"></span>' : ''}${r.lite ? '' : '<span class="rs_icon rs_gen_copy fa-solid fa-copy" title="复制整个提示词"></span>'}</div> `;
     const top = $box.find('.rs_gen_scroll').scrollTop() || 0;
-    $box.html(`${head}<div class="rs_gen_scroll">${body}</div>`);
-    if (gen.tab === 'pr') {
-        $box.find('.rs_gen_search').val(gen.keyword);
-        $box.find('.rs_gen_groups').html(genGroupHtml(r));
-    }
+    $box.html(`${head}<div class="rs_gen_scroll"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索名称、来源或已保存的正文"><div class="rs_gen_groups"></div></div>`);
+    $box.find('.rs_gen_search').val(gen.keyword);
+    $box.find('.rs_gen_groups').html(genGroupHtml(r));
     $box.find('.rs_gen_scroll').scrollTop(top);
 }
 
@@ -8828,11 +8829,6 @@ function bindPanelEvents() {
             else gen.groups.add(src);
             genRender();
         })
-        .on('click', '#rs_panel .rs_gen_tabs span', function () {
-            gen.tab = this.dataset.t;
-            $('#rs_panel .rs_gen_scroll').scrollTop(0);
-            genRender();
-        })
         .on('click', '#rs_panel .rs_gen_item', function (e) {
             if ($(e.target).closest('.rs_gen_body').length) return;
             const k = this.dataset.k;
@@ -9568,7 +9564,7 @@ function renderSettings() {
       <label>正文标签（“只编辑正文”时只留这个标签里的内容，比如 content）<input type="text" id="rs_body_tag" class="text_pole"></label>
       <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
       <div class="rs_set_h">预设缝合</div>
-      <label>分类标题的写法（一行一种；条目名里有这段字就当成分类，比如 ‖ 或 【分类】；用 /.../ 包起来是正则，比如 /^┌.*┐$/）。━━、═══、☆☆ 这种连着的符号不用写，本来就能认出来
+      <label>分类标题的写法（一行一种；填写完整标题，比如 『文风设置』；用 /.../ 包起来是正则，比如 /^┌.*┐$/）。空正文且标题含连续分隔符的条目会自动识别
         <textarea id="rs_pz_divs" class="text_pole" rows="4" placeholder="‖&#10;/^┌.*┐$/"></textarea>
       </label>
       <div class="rs_set_note rs_pz_divs_n"></div>
