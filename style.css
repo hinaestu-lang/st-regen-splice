@@ -3665,9 +3665,10 @@ body > #rs_cp {
     padding: 2px 5px;
 }
 #rs_panel .rs_pz_edit_head > input {
-    flex: 1 1 0;
+    flex: 0 1 10em;
     width: 0;
     min-width: 2em;
+    max-width: 42%;
     text-overflow: ellipsis;
 }
 #rs_panel .rs_pz_edit_head > select { flex: none; width: 3.5em; }
@@ -3705,4 +3706,9 @@ body > #rs_cp {
 }
 #rs_panel .rs_pz_sentence_origin { overflow-wrap: anywhere; }
 #rs_panel .rs_pz_sentence > button { flex: none; white-space: nowrap; }
-#rs_panel .rs_pz_sentence_picker select { width: 100%; }
+
+
+#rs_panel .rs_pz_edit_head > .rs_pz_collapse { margin-inline-start: auto; }
+#rs_panel .rs_pz_library_from { font-size: .8em; }
+#rs_panel .rs_pz_library_del { flex: none; padding: 4px 8px; }
+#rs_panel .rs_pz_library_insert { flex: none; white-space: nowrap; padding-inline: 3px; }
