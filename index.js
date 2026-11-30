@@ -7406,24 +7406,56 @@ async function genParts(msgs) {
 }
 
 const genDrafts = new WeakMap();
+const genReady = new WeakMap();
+const genWrites = new WeakMap();
+
+function genPromptOf(data) {
+    const prompt = data?.messages ?? data?.prompt?.messages ?? data?.prompt ?? data;
+    if (typeof prompt === 'string') return prompt.trim() ? prompt : null;
+    if (Array.isArray(prompt) && prompt.some(m => typeof m?.role === 'string' && m.content != null)) return prompt;
+    return null;
+}
 
 function genData(data, dryRun) {
     const cur = gen.cur;
     if (dryRun || !cur || cur.parts) return;
-    const prompt = data?.prompt ?? data?.messages;
-    if (typeof prompt !== 'string' && !Array.isArray(prompt)) return;
-    if (Array.isArray(prompt) && ctx().eventTypes?.CHAT_COMPLETION_SETTINGS_READY) {
-        genDrafts.set(cur, structuredClone(prompt));
-        return;
-    }
-    return genRecordPrompt(cur, prompt);
+    const prompt = genPromptOf(data);
+    if (prompt) genDrafts.set(cur, structuredClone(prompt));
 }
 
 function genChatRequest(data) {
     const cur = gen.cur;
-    if (!cur || cur.parts || !genDrafts.has(cur) || !Array.isArray(data?.messages)) return;
-    if (data.type && data.type !== cur.type) return;
-    return genRecordPrompt(cur, data.messages);
+    if (!cur || cur.parts || cur.chat !== favChatId() || (data?.type && data.type !== cur.type)) return;
+    const prompt = genPromptOf(data);
+    if (Array.isArray(prompt)) genReady.set(cur, structuredClone(prompt));
+}
+
+function genRequestPrompt(input, init) {
+    if (String(init?.method || input?.method || 'GET').toUpperCase() !== 'POST' || typeof init?.body !== 'string') return null;
+    const url = new URL(input?.url ?? input, location.href);
+    if (url.origin !== location.origin ||
+        !/\/api\/backends\/(?:chat-completions|text-completions)\/generate\/?$/.test(url.pathname)) return null;
+    return genPromptOf(JSON.parse(init.body));
+}
+
+function bindGenRequestCapture() {
+    const fetch = window.fetch;
+    if (typeof fetch !== 'function') return;
+    window.fetch = function (input, init) {
+        const cur = gen.cur;
+        try {
+            if (cur && !genWrites.has(cur) && cur.chat === favChatId()) {
+                const prompt = genRequestPrompt(input, init);
+                if (prompt) {
+                    const write = genRecordPrompt(cur, prompt).catch(error => {
+                        console.warn('[重生成拼接] 请求正文记录失败', error);
+                    });
+                    genWrites.set(cur, write);
+                }
+            }
+        } catch { /* Recording must never block generation. */ }
+        return Reflect.apply(fetch, this, arguments);
+    };
 }
 
 async function genRecordPrompt(cur, prompt) {
@@ -7450,11 +7482,14 @@ async function genEnd() {
     const cur = gen.cur;
     if (!cur) return;
     gen.cur = null;
+    await genWrites.get(cur);
+    const ready = genReady.get(cur);
     const draft = genDrafts.get(cur);
+    genReady.delete(cur);
     genDrafts.delete(cur);
-    if (draft && !cur.parts) {
-        cur.preDispatch = true;
-        await genRecordPrompt(cur, draft);
+    if (!cur.parts && (ready || draft)) {
+        cur.captureStage = ready ? 'ready' : 'assembled';
+        await genRecordPrompt(cur, ready || draft);
     }
     if (!gen.list.includes(cur) || cur.type === 'impersonate' || cur.type === 'quiet' || cur.chat !== favChatId()) return;
     const chat = ctx().chat;
@@ -7586,7 +7621,8 @@ async function genRender() {
         ? '<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>'
         : `<button type="button" class="rs_pz_card_btn rs_gen_order">${gen.ordered ? '按来源' : '发送顺序'}</button>`;
     const note = r.lite ? '<div class="rs_fav_note">这条旧记录只保存了名称和统计，当时发送的原文无法补回。</div>'
-        : r.preDispatch ? '<div class="rs_fav_note">这次未收到发送事件，以下是发送前组装的提示词。</div>' : '';
+        : r.captureStage === 'ready' ? '<div class="rs_fav_note">以下是酒馆发送事件提供的提示词。</div>'
+        : r.preDispatch || r.captureStage === 'assembled' ? '<div class="rs_fav_note">这次仅抓到组装阶段的提示词。</div>' : '';
     $box.html(`${head}<div class="rs_gen_scroll"><div class="rs_gen_controls"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索">${action}</div>${note}<div class="rs_gen_groups"></div></div>`);
     $box.find('.rs_gen_search').val(gen.keyword);
     $box.find('.rs_gen_groups').html(genDetailHtml(r));
@@ -10489,6 +10525,7 @@ jQuery(() => {
     if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, rtyStop);
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
+    try { bindGenRequestCapture(); } catch { /* Event capture remains available. */ }
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
     if (ev.CHAT_COMPLETION_SETTINGS_READY) {
         const listen = c.eventSource.makeLast ?? c.eventSource.on;
