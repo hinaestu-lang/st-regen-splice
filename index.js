@@ -1036,8 +1036,11 @@ async function savedTarget(key, initial, rest) {
 function nameLabels(list, curMark) {
     const count = new Map();
     list.forEach(x => count.set(x.name, (count.get(x.name) || 0) + 1));
+    const number = new Map();
     return new Map(list.map(x => {
-        const dup = count.get(x.name) > 1 ? `（${String(x.id).replace(/^c:/, '').replace(/\.[^.]+$/, '')}）` : '';
+        const index = (number.get(x.name) || 0) + 1;
+        number.set(x.name, index);
+        const dup = count.get(x.name) > 1 ? index : '';
         return [x.id, x.name + dup + (x.id === curMark ? ' · 当前' : '')];
     }));
 }
@@ -2205,12 +2208,12 @@ function ensureShell() {
         <div class="rs_pz_actions">
           <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
 
-          <button type="button" class="rs_plain_action rs_pz_undo">撤回</button>
-          <button type="button" class="rs_plain_action rs_pz_redo">重做</button>
+          <button type="button" class="rs_plain_action rs_pz_undo" title="撤回" aria-label="撤回"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+          <button type="button" class="rs_plain_action rs_pz_redo" title="重做" aria-label="重做"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
 
-          <button type="button" class="rs_plain_action rs_pz_tokbtn">统计</button>
-          <button type="button" class="rs_plain_action rs_pz_schbtn">方案</button>
-          <button type="button" class="rs_plain_action rs_pz_use">启用</button>
+          <button type="button" class="rs_plain_action rs_pz_tokbtn" title="统计" aria-label="统计"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></button>
+          <button type="button" class="rs_plain_action rs_pz_schbtn" title="方案" aria-label="方案"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>
+          <button type="button" class="rs_plain_action rs_pz_use" title="启用" aria-label="启用"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
         </div>
 
         <div class="rs_pz_tokbar"></div>
@@ -3890,7 +3893,6 @@ async function pzSave() {
 }
 const PZ_DIFF_MAX = 600000;
 const PZ_CHAR_MAX = 250000;
-const PZ_KEEP_CTX = 2;
 
 function pzLcs(A, B) {
     const n = A.length;
@@ -3915,105 +3917,68 @@ function pzLcs(A, B) {
 
 function editedRanges(original, current) {
     if (original === current || !current) return [];
-    const a = original.split('\n');
-    const b = current.split('\n');
-    const offsets = [];
-    let offset = 0;
-    for (const line of b) { offsets.push(offset); offset += line.length + 1; }
-    if (a.length * b.length > PZ_DIFF_MAX) {
-        let left = 0;
-        let right = 0;
-        while (left < Math.min(original.length, current.length) && original[left] === current[left]) left++;
-        while (right < Math.min(original.length, current.length) - left && original.at(-right - 1) === current.at(-right - 1)) right++;
-        return left < current.length - right ? [[left, current.length - right]] : [];
-    }
-    const ops = pzLcs(a, b);
+    const a = original.match(/[^\n]*\n|[^\n]+$/g) || [];
+    const b = current.match(/[^\n]*\n|[^\n]+$/g) || [];
     const ranges = [];
+    let offset = 0;
+    if (a.length * b.length > PZ_DIFF_MAX) return changedCharacters(original, current, 0);
+    const ops = pzLcs(a, b);
     for (let i = 0; i < ops.length;) {
-        if (ops[i][0] === ' ') { i++; continue; }
-        const removed = [];
-        const added = [];
-        while (i < ops.length && ops[i][0] !== ' ') {
-            const [op, oldIndex, newIndex] = ops[i++];
-            if (op === '-') removed.push(a[oldIndex]);
-            else added.push(newIndex);
+        if (ops[i][0] === ' ') {
+            offset += b[ops[i++][2]].length;
+            continue;
         }
-        added.forEach((line, index) => {
-            const old = removed[index];
-            const next = b[line];
-            const base = offsets[line];
-            if (old === undefined || old.length * next.length > PZ_CHAR_MAX) {
-                if (next) ranges.push([base, base + next.length]);
-                return;
-            }
-            for (const [op, , pos] of pzLcs(old, next)) {
-                if (op !== '+') continue;
-                const begin = base + pos;
-                const last = ranges.at(-1);
-                if (last?.[1] === begin) last[1]++;
-                else ranges.push([begin, begin + 1]);
-            }
-        });
+        let before = '';
+        let after = '';
+        while (i < ops.length && ops[i][0] !== ' ') {
+            const [op, from, to] = ops[i++];
+            if (op === '-') before += a[from];
+            else after += b[to];
+        }
+        ranges.push(...changedCharacters(before, after, offset));
+        offset += after.length;
     }
     return ranges;
 }
 
-function pzCharHtml(a, b, side) {
-    const A = [...a];
-    const B = [...b];
-    if (A.length * B.length > PZ_CHAR_MAX) return escapeHtml(side === '-' ? a : b);
-    let html = '';
-    let run = '';
-    let on = false;
-    const flush = () => {
-        if (run) html += on ? `<mark>${escapeHtml(run)}</mark>` : escapeHtml(run);
-        run = '';
-    };
-    pzLcs(A, B).forEach(([t, i, j]) => {
-        if (t !== ' ' && t !== side) return;
-        const hit = t === side;
-        if (hit !== on) {
-            flush();
-            on = hit;
+function changedCharacters(before, after, offset) {
+    const A = [...before];
+    const B = [...after];
+    let start = 0;
+    while (start < A.length && start < B.length && A[start] === B[start]) {
+        offset += B[start++].length;
+    }
+    let endA = A.length;
+    let endB = B.length;
+    while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) {
+        endA--;
+        endB--;
+    }
+    if (endB === start) return [];
+    if (endA === start) return [[offset, offset + B.slice(start, endB).join('').length]];
+    if ((endA - start) * (endB - start) > PZ_CHAR_MAX) return [];
+    const ranges = [];
+    for (const [op, , pos] of pzLcs(A.slice(start, endA), B.slice(start, endB))) {
+        if (op === '-') continue;
+        const end = offset + B[start + pos].length;
+        if (op === '+') {
+            if (ranges.at(-1)?.[1] === offset) ranges.at(-1)[1] = end;
+            else ranges.push([offset, end]);
         }
-        run += side === '-' ? A[i] : B[j];
-    });
-    flush();
-    return html;
+        offset = end;
+    }
+    return ranges;
 }
 
 function pzDiffHtml(a, b, beforeLabel) {
-    const A = a ? lf(a).split('\n') : [];
-    const B = b ? lf(b).split('\n') : [];
-    if (A.length * B.length > PZ_DIFF_MAX) return '<div class="rs_empty">内容太长，没法逐行对比</div>';
-    const ops = pzLcs(A, B);
-    if (ops.every(o => o[0] === ' ')) return '<div class="rs_empty">这一版无正文改动</div>';
-    const plain = (s, cls = '') => `<div class="rs_pz_dl${cls}">${s || '&nbsp;'}</div>`;
-    let html = `<div class="rs_pz_legend"><span class="rs_pz_dl_del">${escapeHtml(beforeLabel)}</span><span class="rs_pz_dl_add">修改后</span></div>`;
-    for (let k = 0; k < ops.length;) {
-        if (ops[k][0] === ' ') {
-            let e = k;
-            while (e < ops.length && ops[e][0] === ' ') e++;
-            const run = ops.slice(k, e).map(o => plain(escapeHtml(A[o[1]])));
-            const head = k === 0 ? 0 : PZ_KEEP_CTX;
-            const tail = e === ops.length ? 0 : PZ_KEEP_CTX;
-            html += run.length > head + tail + 2
-                ? run.slice(0, head).join('') + plain(`…… ${run.length - head - tail} 行相同 ……`, ' rs_pz_dl_skip') + run.slice(run.length - tail).join('')
-                : run.join('');
-            k = e;
-            continue;
-        }
-        let e = k;
-        while (e < ops.length && ops[e][0] !== ' ') e++;
-        const dels = ops.slice(k, e).filter(o => o[0] === '-').map(o => o[1]);
-        const adds = ops.slice(k, e).filter(o => o[0] === '+').map(o => o[2]);
-        html += `<div class="rs_pz_hunk">`;
-        dels.forEach((i, x) => { html += plain(x < adds.length ? pzCharHtml(A[i], B[adds[x]], '-') : escapeHtml(A[i]), ' rs_pz_dl_del'); });
-        adds.forEach((j, x) => { html += plain(x < dels.length ? pzCharHtml(A[dels[x]], B[j], '+') : escapeHtml(B[j]), ' rs_pz_dl_add'); });
-        html += '</div>';
-        k = e;
-    }
-    return html;
+    const original = lf(a);
+    const removed = editedRanges(lf(b), original);
+    if (!removed.length) return '';
+    return `<div class="rs_pz_legend">${escapeHtml(beforeLabel)} · 删改部分</div>`
+        + removed.map(([start, end]) => {
+            const part = original.slice(start, end).replace(/\n/g, '↵\n');
+            return `<div class="rs_pz_dl"><mark class="rs_changed">${escapeHtml(part)}</mark></div>`;
+        }).join('');
 }
 
 function pzPrompt(id) {
