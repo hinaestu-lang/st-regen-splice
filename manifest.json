@@ -3,9 +3,9 @@
     "loading_order": 100,
     "requires": [],
     "optional": [],
-    "js": "index.js",
+    "js": "native-entry.js",
     "css": "style.css",
     "author": "Masaka",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "homePage": ""
 }
