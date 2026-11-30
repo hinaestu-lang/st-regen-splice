@@ -1058,7 +1058,6 @@
     border: 1.5px solid var(--rs-accent);
 }
 
-#rs_panel .rs_pz_insert.rs_off,
 #rs_panel .rs_pz_save.rs_off,
 #rs_panel .rs_rx_save.rs_off {
     opacity: 0.4;
