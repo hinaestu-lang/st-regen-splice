@@ -2654,7 +2654,6 @@ async function closePanel(force = false, keepDraft = false) {
     window.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('scroll', fitToViewport);
-    document.querySelector('.rs_full_editor[open]')?.close();
     focusedEditor = null;
     $('#rs_overlay').remove();
 }
@@ -8403,55 +8402,47 @@ function insertSnippet(field, encoded) {
 let focusedEditor = null;
 
 function openFullEditor(field) {
-    if (!field?.isConnected || field.readOnly || field.disabled || document.querySelector('.rs_full_editor')) return;
-    const start = field.selectionStart;
-    const end = field.selectionEnd;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'rs_full_editor';
-    dialog.setAttribute('aria-label', '全屏编辑');
-    dialog.innerHTML = '<header><b>全屏编辑</b><button type="button" data-close>取消</button><button type="button" data-apply>应用</button></header>' +
-        '<textarea class="rs_full_text" aria-label="正文" spellcheck="false"></textarea>';
-    const editor = dialog.querySelector('textarea');
     const panel = document.getElementById('rs_panel');
-    panel.append(dialog);
+    if (!panel || !field?.isConnected || field.readOnly || field.disabled || panel.querySelector('.rs_full_editor')) return;
+
+    const view = document.createElement('section');
+    view.className = 'rs_full_editor';
+    view.setAttribute('aria-label', '全屏编辑');
+    view.innerHTML = '<header><b>全屏编辑</b><button type="button" data-close>取消</button><button type="button" data-apply>应用</button></header>' +
+        '<textarea class="rs_full_text" aria-label="正文" spellcheck="false"></textarea>';
+    const editor = view.querySelector('textarea');
     editor.value = field.value;
     const shortcutBar = Array.from(panel.querySelectorAll('.rs_editor_tools')).find(tools => quickField(tools) === field);
     if (shortcutBar) {
         const copy = shortcutBar.cloneNode(true);
         copy.dataset.field = '.rs_full_text';
         copy.querySelector('.rs_editor_full')?.remove();
+        copy.querySelector('details')?.removeAttribute('open');
         editor.before(copy);
     }
-    dialog.querySelector('[data-close]').onclick = () => dialog.close();
-    dialog.querySelector('[data-apply]').onclick = () => {
-        if (field.isConnected && field.value !== editor.value) {
-            field.value = editor.value;
-            field.setSelectionRange(editor.selectionStart, editor.selectionEnd);
-            field.dispatchEvent(new Event('input', { bubbles: true }));
-            field.dispatchEvent(new Event('change', { bubbles: true }));
+    const close = () => {
+        view.remove();
+        panel.classList.remove('rs_edit_screen');
+    };
+    view.querySelector('[data-close]').onclick = close;
+    view.querySelector('[data-apply]').onclick = () => {
+        const { value, selectionStart, selectionEnd } = editor;
+        close();
+        if (!field.isConnected || field.value === value) return;
+        field.value = value;
+        field.setSelectionRange(selectionStart, selectionEnd);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    view.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !event.isComposing) {
+            event.stopPropagation();
+            close();
         }
-        dialog.close();
-    };
-    let frame;
-    const viewport = window.visualViewport;
-    const size = () => {
-        dialog.style.height = (viewport?.height ?? window.innerHeight) + 'px';
-        dialog.style.width = (viewport?.width ?? window.innerWidth) + 'px';
-    };
-    dialog.addEventListener('close', () => {
-        cancelAnimationFrame(frame);
-        viewport?.removeEventListener('resize', size);
-        window.removeEventListener('resize', size);
-        dialog.remove();
-    }, { once: true });
-    dialog.showModal();
-    size();
-    viewport?.addEventListener('resize', size);
-    window.addEventListener('resize', size);
-    frame = requestAnimationFrame(() => {
-        editor.focus();
-        editor.setSelectionRange(start, end);
     });
+    panel.append(view);
+    panel.classList.add('rs_edit_screen');
+    editor.setSelectionRange(field.selectionStart, field.selectionEnd);
 }
 
 function bindPanelEvents() {

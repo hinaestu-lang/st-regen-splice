@@ -3542,7 +3542,17 @@ body > #rs_cp {
 }
 #rs_panel .rs_editor_full { flex: none; white-space: nowrap; }
 #rs_panel .rs_active_full[hidden] { display: none; }
-#rs_panel .rs_full_editor[open] {
+#rs_overlay #rs_panel.rs_edit_screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+}
+#rs_panel.rs_edit_screen > :not(.rs_full_editor) { visibility: hidden; }
+#rs_panel .rs_full_editor {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -3553,7 +3563,6 @@ body > #rs_cp {
     background: var(--rs-bg, var(--SmartThemeBlurTintColor, Canvas));
     color: var(--rs-text, var(--SmartThemeBodyColor, CanvasText));
 }
-#rs_panel .rs_full_editor::backdrop { background: Canvas; }
 #rs_panel .rs_full_editor header {
     display: flex;
     align-items: center;
