@@ -1220,6 +1220,29 @@ function worldNames() {
     }).get().filter(Boolean).sort(compareFileNames);
 }
 
+async function worldOwners() {
+    const c = ctx();
+    const wi = await pzWorldApi();
+    const owners = new Map();
+    const attach = (name, books) => {
+        for (const title of books.filter(Boolean)) {
+            if (!owners.has(title)) owners.set(title, new Set());
+            owners.get(title).add(name);
+        }
+    };
+    for (const ch of c.characters || []) attach(ch.name, [ch.data?.extensions?.world]);
+    for (const link of wi?.world_info?.charLore || []) {
+        const ch = c.characters?.find(x => x.avatar?.replace(/\\.[^.]+$/, '') === link.name);
+        attach(ch?.name || link.name, link.extraBooks || []);
+    }
+    return owners;
+}
+
+function worldSearchLabel(book, owners) {
+    const names = [...(owners.get(book) || [])].filter(Boolean);
+    return names.length ? `【${names.join('、')}】${book}` : book;
+}
+
 async function worldTarget(book, uid) {
     const c = ctx();
     const names = worldNames();
@@ -1236,19 +1259,7 @@ async function worldTarget(book, uid) {
     const data = await c.loadWorldInfo(book);
     const entries = pzWorldList(data || {});
 
-    const wi = await pzWorldApi();
-    const owners = new Map();
-    const attach = (name, books) => {
-        for (const title of books.filter(Boolean)) {
-            if (!owners.has(title)) owners.set(title, new Set());
-            owners.get(title).add(name);
-        }
-    };
-    for (const ch of c.characters || []) attach(ch.name, [ch.data?.extensions?.world]);
-    for (const link of wi?.world_info?.charLore || []) {
-        const ch = c.characters?.find(x => x.avatar?.replace(/\\.[^.]+$/, '') === link.name);
-        attach(ch?.name || link.name, link.extraBooks || []);
-    }
+    const owners = await worldOwners();
     const groups = names.reduce((out, name) => {
         const letter = fileInitial(name);
         if (!out.has(letter)) out.set(letter, []);
@@ -1256,7 +1267,7 @@ async function worldTarget(book, uid) {
         return out;
     }, new Map());
     const bookOpts = Array.from(groups, ([letter, books]) => `<optgroup label="${letter}">${books.map(n => {
-        return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(n)}</option>`;
+        return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(worldSearchLabel(n, owners))}</option>`;
     }).join('')}</optgroup>`).join('');
     const linked = [...(owners.get(book) || [])];
     const roleLine = linked.length ? `<div class="rs_wi_owner"><b>关联角色</b> ${escapeHtml(linked.join('、'))}</div>` : '';
@@ -1444,10 +1455,11 @@ async function wfindRender() {
     const cur = state.target?.book;
     const books = wfind.all ? worldNames() : cur ? [cur] : [];
     const rows = [];
-    if (wfind.all && q) {
-        for (const b of books) if (b.toLowerCase().includes(q)) rows.push({ book: b, name: b, pv: '世界书', isBook: true });
-    }
+    const owners = await worldOwners();
+    if (seq !== wfind.seq) return;
     for (const b of books) {
+        const label = worldSearchLabel(b, owners);
+        if (wfind.all && q && label.toLowerCase().includes(q)) rows.push({ book: b, name: label, pv: '', isBook: true });
         const data = await ctx().loadWorldInfo(b);
         if (seq !== wfind.seq) return;
         for (const e of pzWorldList(data || {})) {
@@ -1455,7 +1467,7 @@ async function wfindRender() {
             const keys = [...(e.key || []), ...(e.keysecondary || [])].join(' ');
             if (q && ![name, keys, e.content].some(x => String(x || '').toLowerCase().includes(q))) continue;
             const hitContent = q && !name.toLowerCase().includes(q) && !keys.toLowerCase().includes(q);
-            rows.push({ book: b, uid: e.uid, name, off: e.disable, pv: (wfind.all ? b + ' · ' : '') + wfindSnip(e.content, hitContent ? q : '') });
+            rows.push({ book: b, uid: e.uid, name, off: e.disable, pv: (label + ' · ') + wfindSnip(e.content, hitContent ? q : '') });
         }
     }
     const shown = rows.slice(0, 200);
@@ -2001,7 +2013,7 @@ function ensureShell() {
       </select>
       <div class="rs_bar_title rs_title"></div>
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
-      <div class="rs_icon rs_close fa-solid fa-xmark" title="关闭"></div>
+      <button type="button" class="rs_pz_card_btn rs_editor_full rs_active_full" hidden>全屏编辑</button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
     </div>
     <div class="rs_pickers"></div>
     <div class="rs_bar">
@@ -2215,6 +2227,8 @@ function applySplitRatio() {
 }
 
 function showTarget(t) {
+    focusedEditor = null;
+    $('#rs_panel .rs_active_full').prop('hidden', true);
     shelfClose();
     if (!t) return;
     ensureShell();
@@ -2268,7 +2282,9 @@ function showTarget(t) {
     fillRefSelect(t.ref);
     $('#rs_panel .rs_save').text(t.saveLabel);
     state.diff = t.kind !== 'msg';
-    $('#rs_panel .rs_diff').toggle(t.kind !== 'msg').toggleClass('rs_on', state.diff);
+    const hasRef = !!t.refs[state.ref]?.text?.trim();
+    $('#rs_panel .rs_diff').toggle(t.kind !== 'msg' && hasRef).toggleClass('rs_on', state.diff);
+    $('#rs_panel .rs_use').toggle(hasRef);
     $('#rs_panel .rs_ver_add').toggle(!!t.key && !t.empty);
     updateRefButtons();
 
@@ -2638,6 +2654,8 @@ async function closePanel(force = false, keepDraft = false) {
     window.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('scroll', fitToViewport);
+    document.querySelector('.rs_full_editor[open]')?.close();
+    focusedEditor = null;
     $('#rs_overlay').remove();
 }
 
@@ -8314,18 +8332,147 @@ async function openFromBall() {
 const QUICK_FORMATS = [
     ['<></>', '<>{selection}</>'],
     ['标签', '<{tag}>\n{selection}\n</{tag}>'],
-    ['Markdown', '## 标题\n\n{selection}'],
-    ['Markdown 列表', '- {selection}'],
-    ['YAML', 'key: |\n{indent}'],
+    ['Markdown 标题', '## {selection}', 'Markdown'],
+    ['粗体', '**{selection}**', 'Markdown'],
+    ['斜体', '*{selection}*', 'Markdown'],
+    ['引用', '{quote}', 'Markdown'],
+    ['无序列表', '{bullet}', 'Markdown'],
+    ['有序列表', '{ordered}', 'Markdown'],
+    ['任务列表', '{task}', 'Markdown'],
+    ['代码块', '\x60\x60\x60\n{selection}\n\x60\x60\x60', 'Markdown'],
+    ['链接', '[{selection}](https://)', 'Markdown'],
+    ['表格', '| 列一 | 列二 |\n| --- | --- |\n| {selection} |  |', 'Markdown'],
+    ['键值', 'key: {yamlValue}', 'YAML'],
+    ['列表', '{bullet}', 'YAML'],
+    ['内联列表', '[{yamlArray}]', 'YAML'],
+    ['多行文本', 'key: |\n{indent}', 'YAML'],
+    ['折叠文本', 'key: >\n{indent}', 'YAML'],
+    ['嵌套对象', 'parent:\n  child: {yamlValue}', 'YAML'],
+    ['文档分隔', '---\n{selection}', 'YAML'],
 ];
 const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::name::value}}'];
 
 function quickInsert(selector, values) {
-    return `<details class="rs_quick_tools"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(item => { const [label, value] = Array.isArray(item) ? item : [item, item]; return `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(label)}</button>`; }).join('')}</div></details>`;
+    const groups = new Map();
+    const buttons = [];
+    for (const item of values) {
+        const [label, value, group] = Array.isArray(item) ? item : [item, item];
+        if (group) {
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
+        } else {
+            buttons.push(`<button type="button" class="rs_pz_card_btn rs_quick_insert" data-insert="${encodeURIComponent(value)}">${escapeHtml(label)}</button>`);
+        }
+    }
+    const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
+    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>快捷插入</summary><div class="rs_quick_choices">${[...menus, ...buttons].join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full">全屏编辑</button></div>`;
+}
+
+function quickField(control) {
+    const tools = control.closest('.rs_editor_tools');
+    if (!tools) return null;
+    for (let el = tools.nextElementSibling; el; el = el.nextElementSibling) {
+        if (el.matches(tools.dataset.field)) return el;
+        const field = el.querySelector(tools.dataset.field);
+        if (field) return field;
+    }
+    return null;
+}
+
+function insertSnippet(field, encoded) {
+    if (!field || field.readOnly || field.disabled || !encoded) return;
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    const selection = field.value.slice(start, end);
+    const snippet = decodeURIComponent(encoded);
+    const tag = snippet.includes('{tag}') ? window.prompt('标签名', 'content') : '';
+    if (tag == null || (snippet.includes('{tag}') && !/^[\p{L}_][\p{L}\p{N}_:-]*$/u.test(tag))) return;
+    const lines = selection.split('\n');
+    const yamlLines = selection ? lines.map(line => JSON.stringify(line.trim())) : [];
+    const values = { tag, selection, indent: lines.map(line => '  ' + line).join('\n'),
+        quote: lines.map(line => '> ' + line).join('\n'), bullet: lines.map(line => '- ' + line).join('\n'),
+        ordered: lines.map((line, i) => (i + 1) + '. ' + line).join('\n'),
+        task: lines.map(line => '- [ ] ' + line).join('\n'),
+        yamlValue: selection ? JSON.stringify(selection) : '', yamlArray: yamlLines.join(', ') };
+    const insert = snippet.replace(/\{(tag|selection|indent|quote|bullet|ordered|task|yamlValue|yamlArray)\}/g, (_, key) => values[key]);
+    field.setRangeText(insert, start, end, 'end');
+    field.focus();
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+let focusedEditor = null;
+
+function openFullEditor(field) {
+    if (!field?.isConnected || field.readOnly || field.disabled || document.querySelector('.rs_full_editor')) return;
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rs_full_editor';
+    dialog.setAttribute('aria-label', '全屏编辑');
+    dialog.innerHTML = '<header><b>全屏编辑</b><button type="button" data-close>取消</button><button type="button" data-apply>应用</button></header>' +
+        '<textarea class="rs_full_text" aria-label="正文" spellcheck="false"></textarea>';
+    const editor = dialog.querySelector('textarea');
+    const panel = document.getElementById('rs_panel');
+    panel.append(dialog);
+    editor.value = field.value;
+    const shortcutBar = Array.from(panel.querySelectorAll('.rs_editor_tools')).find(tools => quickField(tools) === field);
+    if (shortcutBar) {
+        const copy = shortcutBar.cloneNode(true);
+        copy.dataset.field = '.rs_full_text';
+        copy.querySelector('.rs_editor_full')?.remove();
+        editor.before(copy);
+    }
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    dialog.querySelector('[data-apply]').onclick = () => {
+        if (field.isConnected && field.value !== editor.value) {
+            field.value = editor.value;
+            field.setSelectionRange(editor.selectionStart, editor.selectionEnd);
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        dialog.close();
+    };
+    let frame;
+    const viewport = window.visualViewport;
+    const size = () => {
+        dialog.style.height = (viewport?.height ?? window.innerHeight) + 'px';
+        dialog.style.width = (viewport?.width ?? window.innerWidth) + 'px';
+    };
+    dialog.addEventListener('close', () => {
+        cancelAnimationFrame(frame);
+        viewport?.removeEventListener('resize', size);
+        window.removeEventListener('resize', size);
+        dialog.remove();
+    }, { once: true });
+    dialog.showModal();
+    size();
+    viewport?.addEventListener('resize', size);
+    window.addEventListener('resize', size);
+    frame = requestAnimationFrame(() => {
+        editor.focus();
+        editor.setSelectionRange(start, end);
+    });
 }
 
 function bindPanelEvents() {
     $(document)
+        .on('focusin', '#rs_panel textarea', function () {
+            if (this.closest('.rs_full_editor') || this.readOnly || this.disabled) return;
+            focusedEditor = this;
+            const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => quickField(tools) === this);
+            $('#rs_panel .rs_active_full').prop('hidden', hasLocal);
+        })
+        .on('pointerdown', '#rs_panel .rs_quick_insert', e => e.preventDefault())
+        .on('click', '#rs_panel .rs_quick_insert', function () {
+            insertSnippet(quickField(this), this.dataset.insert);
+        })
+        .on('change', '#rs_panel .rs_quick_format', function () {
+            insertSnippet(quickField(this), this.value);
+            this.value = '';
+        })
+        .on('click', '#rs_panel .rs_editor_full', function () {
+            openFullEditor(this.matches('.rs_active_full') ? focusedEditor : quickField(this));
+        })
         .on('click', '#rs_panel .rs_wi_sort', function () {
             const select = $('#rs_panel [data-pick="entry"]')[0];
             if (!select) return;
