@@ -811,6 +811,7 @@
 }
 
 #rs_panel .rs_pz_filter {
+    flex-wrap: wrap;
     flex: none;
     display: flex;
     align-items: center;
@@ -1506,6 +1507,7 @@
 
 
 #rs_panel .rs_pz_card_foot {
+    justify-content: flex-end;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -3371,6 +3373,7 @@ body > #rs_cp {
     min-width: 0;
 }
 #rs_panel .rs_wi_toolbar select {
+    min-width: 8rem;
     width: 0;
     flex: 1 1 8rem;
 }
@@ -3391,10 +3394,10 @@ body > #rs_cp {
 }
 #rs_panel .rs_wi_meta_row > label:first-child { flex: 1; }
 #rs_panel .rs_wi_meta_row > label:last-child { flex: 0 0 72px; }
-#rs_panel .rs_pz_filter { flex-wrap: wrap; }
 #rs_panel .rs_pz_rules summary,
 #rs_panel .rs_quick_tools summary,
 #rs_panel .rs_wi_fields summary {
+    font-weight: 600;
     cursor: pointer;
     padding: 4px 6px;
 }
@@ -3410,9 +3413,7 @@ body > #rs_cp {
 }
 #rs_panel .rs_wi_owner b { margin-inline-end: 6px; }
 #rs_panel .rs_wi_toolbar { flex-wrap: wrap; }
-#rs_panel .rs_wi_toolbar select { min-width: 8rem; }
 #rs_panel .rs_wi_toolbar .rs_pz_card_btn { flex: 0 0 auto; }
-#rs_panel .rs_wi_fields summary { font-weight: 600; }
 #rs_panel .rs_gen_item .rs_fav_raw {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -3523,7 +3524,6 @@ body > #rs_cp {
 #rs_panel .rs_pz_save.rs_off { opacity: .55; }
 #rs_panel .rs_pz .rs_pz_head > select { padding-inline: 5px; }
 #rs_panel .rs_pz_cmpbox[hidden] { display: none; }
-#rs_panel .rs_pz_card_foot { justify-content: flex-end; }
 
 
 #rs_panel .rs_pz_field_diff { padding: 4px 10px; overflow-wrap: anywhere; background: rgba(232, 167, 48, .18); }
