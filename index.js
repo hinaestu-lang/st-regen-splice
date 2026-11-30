@@ -1040,7 +1040,7 @@ function nameOpts(list, cur, curMark) {
 }
 
 const charList = () => (ctx().characters || []).filter(c => c?.avatar).map(c => ({ id: c.avatar, name: String(c.name ?? c.avatar) }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+    .sort((a, b) => compareFileNames(a.name, b.name));
 
 async function fullChar(ch) {
     if (!ch?.shallow) return ch;
@@ -1182,10 +1182,12 @@ async function adoptSnaps(from, to) {
     }
 }
 
+const compareFileNames = new Intl.Collator('zh-Hans-u-co-pinyin', { numeric: true, sensitivity: 'base' }).compare;
+
 function worldNames() {
     return $('#world_editor_select option').map(function () {
         return $(this).val() === '' ? null : $(this).text();
-    }).get().filter(Boolean);
+    }).get().filter(Boolean).sort(compareFileNames);
 }
 
 async function worldTarget(book, uid) {
@@ -1216,8 +1218,9 @@ async function worldTarget(book, uid) {
     }
 
     const entry = entries.find(e => String(e.uid) === String(uid)) || entries[0];
-    const entryOpts = entries.map(e =>
-        `<option value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))}${e.disable ? '（已禁用）' : ''}</option>`).join('');
+    const ordered = settings().wiByDepth ? [...entries].sort((a, b) => (Number(a.position) === 4 ? a.depth ?? 4 : Infinity) - (Number(b.position) === 4 ? b.depth ?? 4 : Infinity) || 0) : entries;
+    const entryOpts = ordered.map(e =>
+        `<option data-depth="${Number(e.position) === 4 ? Number(e.depth ?? 4) : ''}" data-order="${entries.indexOf(e)}" value="${e.uid}" ${e === entry ? 'selected' : ''}>${escapeHtml(wiName(e))}${e.disable ? '（已禁用）' : ''}</option>`).join('');
     const initial = lf(entry.content);
     const key = `wi:${book}:${entry.uid}`;
 
@@ -1225,7 +1228,7 @@ async function worldTarget(book, uid) {
         kind: 'world',
         pickers: `${WI_FIND}<select class="rs_pick text_pole" data-pick="book">${bookOpts}</select>${WI_DEL}<span class="rs_pick_br"></span>
 <select class="rs_pick text_pole" data-pick="entry">${entryOpts}</select>
-${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}`,
+${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button><span class="rs_pick_br"></span>${wiFields(entry)}`,
         book,
         uid: entry.uid,
         save: async text => {
@@ -1242,6 +1245,21 @@ ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}`,
             return true;
         },
     });
+}
+
+function wiFields(entry) {
+    const position = Number(entry.position ?? 0);
+    const depth = Number(entry.depth ?? 4);
+    const options = GEN_WI_POS.map((name, i) => `<option value="${i}" ${position === i ? 'selected' : ''}>${name}</option>`).join('');
+    const label = GEN_WI_POS[position] || '未知位置';
+    return `<details class="rs_wi_fields" style="flex:1 0 100%;max-width:100%">
+      <summary>条目设置 · ${label}${position === 4 ? ' · 深度 ' + depth : ''}</summary>
+      <label>嵌入位置 <select class="text_pole rs_wi_position">${options}</select></label>
+      <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label>
+      <label>关键词（每行一个）<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('\n'))}</textarea></label>
+      <label>辅助关键词（每行一个）<textarea class="text_pole rs_wi_secondary" rows="2">${escapeHtml((entry.keysecondary || []).join('\n'))}</textarea></label>
+      <button type="button" class="menu_button rs_wi_meta_save">保存条目设置</button>
+    </details>`;
 }
 
 const WI_FIND = '<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索世界书"></span>';
@@ -2078,6 +2096,7 @@ function ensureShell() {
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
       <div class="rs_icon rs_close fa-solid fa-xmark" title="关闭"></div>
     </div>
+    <nav aria-label="管理工具" class="rs_manage_nav" hidden style="padding:4px 10px;gap:6px;flex-wrap:wrap">${[['world','世界书'],['char','角色卡'],['preset','预设缝合'],['regex','正则']].map(([value, label]) => `<button type="button" class="rs_pz_card_btn rs_manage_jump" data-kind="${value}">${label}</button>`).join('')}</nav>
     <div class="rs_pickers"></div>
     <div class="rs_bar">
       <div class="rs_bar_title">参考</div>
@@ -2141,7 +2160,7 @@ function ensureShell() {
         </div>
         <div class="rs_pz_filter">
           <input type="text" class="rs_pz_q" data-side="src" placeholder="搜索名称或内容">
-          <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="src" title="全部展开/收起分类"></div>
+          <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="src" title="全部展开/收起分类" aria-label="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_all fa-solid fa-check-double" title="全选列表里的"></div>
         </div>
         <div class="rs_pz_cats" data-side="src"></div>
@@ -2166,9 +2185,14 @@ function ensureShell() {
           <input type="text" class="rs_pz_q" data-side="tgt" placeholder="搜索名称或内容">
           <div class="rs_icon rs_pz_foldall fa-solid fa-layer-group" data-side="tgt" title="全部展开/收起分类"></div>
           <div class="rs_icon rs_pz_tokbtn fa-solid fa-chart-simple" title="统计 token"></div>
-          <div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案"></div>
+          <div class="rs_icon rs_pz_schbtn fa-solid fa-sliders" title="开关方案" aria-label="开关方案"></div>
           <div class="rs_icon rs_pz_use fa-solid fa-circle-play" title="切换到这个预设"></div>
         </div>
+      <details style="padding:4px 12px"><summary>分类设置</summary>
+      <label>分类标题的写法（一行一种；填写完整标题，比如 『文风设置』；用 /.../ 包起来是正则，比如 /^┌.*┐$/）。空正文且标题含连续分隔符的条目会自动识别
+        <textarea id="rs_pz_divs" class="text_pole" rows="4" placeholder="‖&#10;/^┌.*┐$/"></textarea>
+      </label>
+      </details>
         <div class="rs_pz_tokbar"></div>
         <div class="rs_pz_tokopts"><span class="rs_chip rs_pz_toksort">按 token 从多到少排</span></div>
         <div class="rs_pz_cats" data-side="tgt"></div>
@@ -2227,7 +2251,7 @@ function ensureShell() {
     </div>
     <div class="rs_body_wrap">
       <div class="rs_body_back" aria-hidden="true"></div>
-      <textarea class="rs_body_text" spellcheck="false"></textarea>
+      ${quickInsert('.rs_body_text', [...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_body_text" spellcheck="false"></textarea>
     </div>
   </div>
 </div>`);
@@ -2279,6 +2303,7 @@ function showTarget(t) {
     if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
+        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
         $('#rs_panel .rs_title').text(t.subtitle);
         if (t.kind === 'set') renderSettings();
         else if (t.kind === 'fav') {
@@ -2297,6 +2322,7 @@ function showTarget(t) {
     if (t.kind === 'preset' || t.kind === 'regex' || t.kind === 'css') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
+        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
         $('#rs_panel .rs_title').text(t.subtitle);
         if (settings().lastKind !== t.kind) {
             settings().lastKind = t.kind;
@@ -2311,6 +2337,7 @@ function showTarget(t) {
 
     $('#rs_panel .rs_title').html(t.subtitle || '');
     $('#rs_panel .rs_kind').val(t.kind);
+        $('#rs_panel .rs_manage_nav').prop('hidden', false).css('display', ['world', 'char', 'preset', 'regex', 'set'].includes(t.kind) ? 'flex' : 'none').find('button').each(function () { this.disabled = this.dataset.kind === t.kind; });
     if (settings().lastKind !== t.kind) {
         settings().lastKind = t.kind;
         ctx().saveSettingsDebounced();
@@ -2768,7 +2795,7 @@ async function pzLive(pm) {
 
 function pzNames(pm) {
     const { preset_names } = pm.getPresetList();
-    return Array.isArray(preset_names) ? [...preset_names] : Object.keys(preset_names || {});
+    return (Array.isArray(preset_names) ? [...preset_names] : Object.keys(preset_names || {})).sort(compareFileNames);
 }
 
 function pzStored(pm, name) {
@@ -3209,7 +3236,7 @@ function pzCardHtml(e, side, other) {
     const same = other && !e.marker && !differs;
     return `<div class="rs_pz_card">
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称">${showRole ? `<select class="rs_pz_cf text_pole" data-f="role">${roles}</select>` : ''}</div>
-  <textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
+  ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_MACROS, '「」', '【】', '——'])}<textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea>
   ${differs ? `<div class="rs_pz_cmpbox">${pzCmpHtml(e, side, other)}</div>` : ''}
   <div class="rs_pz_card_foot">
     ${side === 'src' && !same ? '<span class="rs_pz_card_note">这里改的只影响插入的内容</span>' : ''}
@@ -3264,6 +3291,7 @@ function pzPosLabel() {
 }
 
 function pzRender() {
+    $('#rs_pz_divs').val(settings().pzDividers);
     pz.editing = null;
     pz.tl = pzTgtEntries();
     pzRenderList('src');
@@ -4495,7 +4523,7 @@ function rxOpenEd(id) {
 <div class="rs_rx_form">
   <input type="text" class="rs_rx_f rs_pz_ed_name" data-f="scriptName" placeholder="名称">
   <div class="rs_rx_lb">查找</div>
-  <textarea class="rs_rx_f rs_rx_code" data-f="findRegex" rows="2" spellcheck="false" placeholder="/表达式/标志，比如 /<think>[\\s\\S]*?<\\/think>/g"></textarea>
+  ${quickInsert('[data-f="findRegex"]', [String.raw`\s`, String.raw`[\s\S]*?`, '(.*?)', '(?:)', '^', '$'])}<textarea class="rs_rx_f rs_rx_code" data-f="findRegex" rows="2" spellcheck="false" placeholder="/表达式/标志，比如 /<think>[\\s\\S]*?<\\/think>/g"></textarea>
   <div class="rs_rx_err"></div>
   <div class="rs_rx_rep">
     <div class="rs_rx_lb rs_rx_lbrow"><span>替换为</span><span class="rs_bar_spacer"></span>
@@ -6045,6 +6073,8 @@ function tfPutBlock(name, line) {
 
 function tfAdd(url, name) {
     url = String(url || '').trim();
+    const wrapped = url.match(/^(?:@import\s+)?url\(\s*(["']?)([^"')]+)\1\s*\)\s*;?$/i);
+    if (wrapped) url = wrapped[2].trim();
     name = String(name || '').trim().replace(/["';{}]/g, '');
     if (!/^(?:https?:\/\/|\/)/i.test(url)) return toastr.warning('填一个字体链接');
     const file = TY_FONT_EXT.test(url);
@@ -8322,8 +8352,62 @@ async function openFromBall() {
     }
 }
 
+const QUICK_MACROS = ['{{user}}', '{{char}}', '{{getvar::name}}', '{{setvar::name::value}}'];
+
+function quickInsert(selector, values) {
+    return `<details style="margin:4px 0"><summary>快捷插入</summary><div style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 0">${values.map(value => `<button type="button" class="rs_pz_card_btn rs_quick_insert" data-field="${escapeHtml(selector)}" data-insert="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div></details>`;
+}
+
 function bindPanelEvents() {
     $(document)
+        .on('click', '#rs_panel .rs_manage_jump', function () {
+            const select = $('#rs_panel .rs_kind');
+            if (select.val() !== this.dataset.kind) select.val(this.dataset.kind).trigger('change');
+        })
+        .on('click', '#rs_panel .rs_wi_sort', function () {
+            const select = $('#rs_panel [data-pick="entry"]')[0];
+            if (!select) return;
+            const selected = select.value;
+            const byDepth = settings().wiByDepth = !settings().wiByDepth;
+            const depth = option => option.dataset.depth === '' ? Infinity : Number(option.dataset.depth);
+            const order = (a, b) => Number(a.dataset.order) - Number(b.dataset.order);
+            select.append(...Array.from(select.options).sort((a, b) => (byDepth ? depth(a) - depth(b) : 0) || order(a, b)));
+            select.value = selected;
+            this.textContent = byDepth ? '按原顺序' : '按深度排序';
+            ctx().saveSettingsDebounced();
+        })
+        .on('click', '#rs_panel .rs_wi_meta_save', async function () {
+            const target = state.target;
+            if (target?.kind !== 'world') return;
+            const fields = $(this).closest('.rs_wi_fields');
+            const raw = fields.find('.rs_wi_depth').val();
+            const depth = Number(raw);
+            if (!raw || !Number.isInteger(depth) || depth < 0) return toastr.warning('深度须为非负整数');
+            const position = Number(fields.find('.rs_wi_position').val());
+            const keys = selector => String(fields.find(selector).val()).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+            this.disabled = true;
+            try {
+                const data = structuredClone(await ctx().loadWorldInfo(target.book));
+                const entry = data?.entries?.[target.uid];
+                if (!entry) return toastr.error('找不到这个条目');
+                Object.assign(entry, { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') });
+                if (!await pzWriteWorld(target.book, data)) return;
+                fields.find('summary').text('条目设置 · ' + GEN_WI_POS[position] + (position === 4 ? ' · 深度 ' + depth : ''));
+                if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '');
+                toastr.success('条目设置已保存');
+            } catch (error) {
+                console.error(error);
+                toastr.error('保存条目设置失败');
+            } finally { this.disabled = false; }
+        })
+        .on('change', '#rs_pz_divs', function () {
+            settings().pzDividers = this.value;
+            ctx().saveSettingsDebounced();
+            if (pz.src?.entries) pzClassify(pz.src.entries);
+            pz.tl = pzTgtEntries();
+            pzRenderList('src');
+            pzRenderList('tgt');
+        })
         .on('change', '#rs_panel .rs_pz_kind', function () { pzSetKind(this.value); })
         .on('change', '#rs_panel .rs_pz_src', async function () {
             if (!this.value) return;
@@ -9563,11 +9647,6 @@ function renderSettings() {
       </label>
       <label>正文标签（“只编辑正文”时只留这个标签里的内容，比如 content）<input type="text" id="rs_body_tag" class="text_pole"></label>
       <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
-      <div class="rs_set_h">预设缝合</div>
-      <label>分类标题的写法（一行一种；填写完整标题，比如 『文风设置』；用 /.../ 包起来是正则，比如 /^┌.*┐$/）。空正文且标题含连续分隔符的条目会自动识别
-        <textarea id="rs_pz_divs" class="text_pole" rows="4" placeholder="‖&#10;/^┌.*┐$/"></textarea>
-      </label>
-      <div class="rs_set_note rs_pz_divs_n"></div>
       <div class="rs_set_h">聊天文件</div>
       <div class="rs_set_note">迁移后坏掉、只在欢迎页显示的聊天，可以在这里找出来删掉</div>
       <div class="menu_button rs_cc_load">检查聊天文件</div>
@@ -9700,18 +9779,6 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
         if (!this.checked) scr.held = false;
     });
-    const divCount = () => {
-        const live = ctx().getPresetManager?.('openai')?.getPresetList?.()?.settings;
-        const cats = pzFromPreset({ prompts: live?.prompts || [], prompt_order: live?.prompt_order || [] }).filter(e => e.div).map(e => pzCatName(e.name) || e.name.trim());
-        $('#rs_panel .rs_pz_divs_n').text(cats.length ? `当前预设认出 ${cats.length} 个分类：${cats.slice(0, 12).join('、')}${cats.length > 12 ? '…' : ''}` : '当前预设没认出分类');
-    };
-    $('#rs_pz_divs').val(s.pzDividers).on('input', function () {
-        settings().pzDividers = this.value;
-        ctx().saveSettingsDebounced();
-        if (pz.src?.entries) pzClassify(pz.src.entries);
-        divCount();
-    });
-    divCount();
     $('#rs_cliche_on').prop('checked', s.clicheOn).on('change', function () { setClicheSetting('clicheOn', this.checked); });
     $('#rs_cliche_whole').prop('checked', s.clicheWhole).on('change', function () { setClicheSetting('clicheWhole', this.checked); });
     $('#rs_cliche_words').val(s.clicheWords).on('input', function () { setClicheSetting('clicheWords', this.value); });
