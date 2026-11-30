@@ -19,6 +19,7 @@ const DEFAULTS = {
     panelText: '',
     dim: 45,
     pzRatio: 0.45,
+    pzWideRatio: 0.5,
     pzSchemes: {},
     pzRadio: {},
     snapKeep: 30,
@@ -146,7 +147,7 @@ function refreshSwipeUI(id, msg) {
     }
 }
 
-const BTN_HTML = '<div title="版本拼接" class="mes_button regen_splice_btn fa-solid fa-scissors"></div><div title="收藏这一楼" class="mes_button rs_fav_btn fa-regular fa-star"></div><div title="这楼生成时用了什么" class="mes_button rs_gen_btn fa-solid fa-book-open"></div>';
+const BTN_HTML = '<button type="button" title="收藏这一楼" aria-label="收藏这一楼" class="mes_button rs_fav_btn fa-regular fa-star"></button>';
 const UNDO_LIMIT = 100;
 const TYPING_PAUSE = 800;
 
@@ -161,15 +162,10 @@ const CHAR_FIELDS = [
 ];
 
 function injectButtons() {
-    const add = el => {
-        $(el).find('.regen_splice_btn, .rs_fav_btn, .rs_gen_btn').remove();
-        $(el).prepend(BTN_HTML);
-    };
-    $('#message_template .mes_buttons .extraMesButtons').each(function () {
-        if (!$(this).find('.rs_gen_btn').length) add(this);
-    });
-    $('#chat .mes .extraMesButtons').each(function () {
-        if (!$(this).find('.rs_gen_btn').length) add(this);
+    $('#message_template .mes_buttons .extraMesButtons, #chat .mes .extraMesButtons').each(function () {
+        const menu = $(this);
+        menu.find('.regen_splice_btn, .rs_gen_btn').remove();
+        if (!menu.find('.rs_fav_btn').length) menu.prepend(BTN_HTML);
     });
 }
 
@@ -2329,10 +2325,18 @@ function fitToViewport() {
 
 function applySplitRatio() {
     if (gripDrag) return;
-    const pzSec = $('#rs_panel .rs_pz > .rs_pz_sec').first();
-    if (pzSec.is(':visible')) {
+    const panel = document.getElementById('rs_panel');
+    const wide = (window.visualViewport?.width ?? window.innerWidth) >= 960;
+    const changedAxis = panel?.classList.contains('rs_pz_wide') !== wide;
+    panel?.classList.toggle('rs_pz_wide', wide);
+    const stitch = panel?.querySelector('.rs_pz');
+    const source = stitch?.firstElementChild;
+    if (source && stitch.clientHeight > 0) {
         const pr = Math.min(0.8, Math.max(0.15, Number(settings().pzRatio) || DEFAULTS.pzRatio));
-        pzSec.css('height', Math.round(Math.max(155, pzSec.parent().height() * pr)) + 'px');
+        source.style.height = wide ? '' : Math.round(Math.max(155, stitch.clientHeight * pr)) + 'px';
+        const wr = Math.min(0.65, Math.max(0.35, Number(settings().pzWideRatio) || DEFAULTS.pzWideRatio));
+        stitch.style.setProperty('--rs-pz-source', wr * 100 + '%');
+        if (changedAxis) pzFitCards();
     }
     const ratio = Math.min(0.8, Math.max(0.15, Number(settings().splitRatio) || DEFAULTS.splitRatio));
     const r = $('#rs_overlay').hasClass('rs_kb') ? Math.min(ratio, KEYBOARD_REF_RATIO) : ratio;
@@ -2670,13 +2674,25 @@ const GRIP_KEYS = { rs_ref_pane: 'splitRatio', rs_pz_sec: 'pzRatio' };
 
 function onGripDown(e, grip) {
     const el = grip.previousElementSibling;
-    const key = Object.keys(GRIP_KEYS).find(c => el.classList.contains(c));
+    const key = Object.keys(GRIP_KEYS).find(c => el?.classList.contains(c));
+    if (!key) return;
+    if (key === 'rs_pz_sec' && grip.closest('.rs_pz_wide')) {
+        const root = grip.parentElement;
+        gripDrag = { root, x: e.clientX, w: el.offsetWidth, total: root.clientWidth, key: 'pzWideRatio' };
+        grip.setPointerCapture?.(e.pointerId);
+        return;
+    }
     gripDrag = { y: e.clientY, h: el.offsetHeight, el, total: el.parentElement.offsetHeight, key: GRIP_KEYS[key] };
     grip.setPointerCapture?.(e.pointerId);
 }
 function onGripMove(e) {
     const d = gripDrag;
     if (!d) return;
+    if (d.key === 'pzWideRatio') {
+        d.ratio = Math.min(0.65, Math.max(0.35, (d.w + e.clientX - d.x) / d.total));
+        d.root.style.setProperty('--rs-pz-source', d.ratio * 100 + '%');
+        return;
+    }
     d.el.style.height = Math.min(d.total * 0.8, Math.max(d.total * 0.15, d.h + e.clientY - d.y)) + 'px';
 }
 function onGripUp() {
@@ -2684,7 +2700,12 @@ function onGripUp() {
     if (!d) return;
     gripDrag = null;
     if (d.key === 'splitRatio' && $('#rs_overlay').hasClass('rs_kb')) return;
-    settings()[d.key] = d.el.offsetHeight / d.el.parentElement.offsetHeight;
+    if (d.key === 'pzWideRatio') {
+        if (d.ratio !== undefined) settings().pzWideRatio = d.ratio;
+        pzFitCards();
+    } else {
+        settings()[d.key] = d.el.offsetHeight / d.el.parentElement.offsetHeight;
+    }
     ctx().saveSettingsDebounced();
 }
 
@@ -2822,10 +2843,6 @@ async function reloadCurrent() {
     if (t.kind === 'char') showTarget(await charTarget(t.field, t.avatar));
     else if (t.kind === 'persona') showTarget(await personaTarget(t.avatar));
     else if (t.kind === 'world') showTarget(await worldTarget(t.book, $('#rs_panel .rs_pick[data-pick="entry"]').val()));
-}
-
-function openPanel(id) {
-    showTarget(msgTarget(id));
 }
 
 const PZ_PREVIEW = 46;
@@ -7305,28 +7322,6 @@ async function genEnd() {
     genRefresh();
 }
 
-async function genFor(i) {
-    await genSaved();
-    const m = ctx().chat[i];
-    if (!m) return;
-    const chat = favChatId();
-    const date = String(m.send_date ?? '');
-    const list = genAll().filter(r => r.chat === chat);
-    const sameDate = date ? list.filter(x => x.date === date) : [];
-    const r = sameDate.find(x => x.mesid === i) || (sameDate.length === 1 ? sameDate[0] : null)
-        || list.find(x => x.mesid === i && (!date || !x.date));
-    if (!r) return toastr.info('这楼没有记录。插件装好以后生成的楼层才有');
-    if (!await switchTarget(LOADERS.gen)) return;
-    gen.open = r.id;
-    gen.keyword = '';
-    gen.ordered = false;
-    gen.presetPreview = null;
-    gen.groups.clear();
-    gen.searchClosed.clear();
-    gen.exp.clear();
-    genRender();
-}
-
 function genRefresh() {
     if (state.target?.kind === 'gen' && $('#rs_overlay').length) genRender();
 }
@@ -9343,14 +9338,8 @@ function bindPanelEvents() {
         .on('pointerdown', e => {
             if ($('#rs_vmenu').length && !$(e.target).closest('#rs_vmenu, .rs_vchip, .rs_bchip').length) closeVersionMenu();
         })
-        .on('click', '.regen_splice_btn', function () {
-            openPanel(Number($(this).closest('.mes').attr('mesid')));
-        })
         .on('click', '.rs_fav_btn', function () {
             favToggle(Number($(this).closest('.mes').attr('mesid')));
-        })
-        .on('click', '.rs_gen_btn', function () {
-            genFor(Number($(this).closest('.mes').attr('mesid')));
         })
         .on('click', '#rs_panel .rs_fav_row', function () {
             fav.open = this.dataset.id;

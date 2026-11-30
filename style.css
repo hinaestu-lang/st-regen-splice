@@ -1,7 +1,3 @@
-.mes[is_user="true"] .regen_splice_btn {
-    display: none;
-}
-
 #rs_overlay {
     position: fixed;
     top: 0;
@@ -3326,10 +3322,6 @@ body > #rs_cp {
     opacity: 0.6;
 }
 
-#chat .mes[is_user="true"] .rs_gen_btn {
-    display: none;
-}
-
 #rs_panel .rs_api_pre {
     gap: 10px;
     padding: 0 14px 8px;
@@ -3712,3 +3704,23 @@ body > #rs_cp {
 #rs_panel .rs_pz_library_from { font-size: .8em; }
 #rs_panel .rs_pz_library_del { flex: none; padding: 4px 8px; }
 #rs_panel .rs_pz_library_insert { flex: none; white-space: nowrap; padding-inline: 3px; }
+
+#rs_panel.rs_mode_preset.rs_pz_wide {
+    width: min(max(var(--rs-w, 720px), 1100px), calc(100% - 24px));
+}
+#rs_panel.rs_mode_preset.rs_pz_wide:not(.rs_editor_zoom) > .rs_pz {
+    display: grid;
+    grid-template-columns: minmax(0, var(--rs-pz-source, 50%)) 10px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+}
+#rs_panel.rs_pz_wide .rs_pz > .rs_pz_sec:first-child { grid-area: 1 / 1; min-width: 0; }
+#rs_panel.rs_pz_wide .rs_pz > .rs_pz_sec:not(:first-child) { grid-area: 1 / 3; min-width: 0; }
+#rs_panel.rs_pz_wide .rs_pz > .rs_grip {
+    grid-area: 1 / 2;
+    width: 10px;
+    height: auto;
+    cursor: col-resize;
+    align-self: stretch;
+}
+#rs_panel.rs_pz_wide .rs_pz > .rs_grip span { width: 3px; height: 36px; }
+#rs_panel.rs_pz_wide .rs_pz > .rs_pz_act { grid-area: 2 / 1 / 3 / -1; }
