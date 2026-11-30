@@ -2203,9 +2203,6 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tgt text_pole" aria-label="目标预设"></select>
           <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索目标条目" placeholder="搜索">
-          <button type="button" class="rs_pz_save" aria-live="polite" disabled>已保存</button>
-        </div>
-        <div class="rs_pz_actions">
           <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
 
           <button type="button" class="rs_plain_action rs_pz_undo" title="撤回" aria-label="撤回"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
@@ -2214,6 +2211,7 @@ function ensureShell() {
           <button type="button" class="rs_plain_action rs_pz_tokbtn" title="统计" aria-label="统计"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_schbtn" title="方案" aria-label="方案"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_use" title="启用" aria-label="启用"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+          <button type="button" class="rs_pz_save" aria-live="polite" disabled>已保存</button>
         </div>
 
         <div class="rs_pz_tokbar"></div>
@@ -2894,6 +2892,7 @@ function pzEntry(p, enabled, inOrder) {
         enabled,
         inOrder,
         marker: !!p.marker,
+        origin: p.rsSpliceOrigin,
     };
 }
 
@@ -3082,6 +3081,7 @@ function pzBuildFileSource(i) {
     const list = f.entries || (pzNorm(f.text) ? [{ name: f.name.replace(/\.[^.]+$/, ''), content: pzNorm(f.text) }] : []);
     pz.src = {
         v: 'f:' + i,
+        fileName: f.name,
         entries: pzClassify(list.map((e, j) => (e.key ? { ...e } : { key: `f:${i}:${j}`, id: null, role: 'system', raw: null, enabled: true, ...e }))),
     };
 }
@@ -3303,19 +3303,27 @@ function pzCmpHtml(e, side) {
 
 function pzInlineChanges(e, side) {
     const before = pzOriginalChange(e, side)?.before ?? e.content;
-    return backHtml(e.content, editedRanges(lf(before), lf(e.content)), 'rs_changed', -1)
-        + (e.content.endsWith('\n') ? '\u200b' : '');
+    const content = lf(e.content);
+    const ranges = editedRanges(lf(before), content).flatMap(([start, end]) =>
+        [...content.slice(start, end).matchAll(/[^\s](?:[^\n]*[^\s])?/g)]
+            .map(m => [start + m.index, start + m.index + m[0].length]));
+    return backHtml(content, ranges, 'rs_changed', -1) + (content.endsWith('\n') ? '\u200b' : '');
 }
 
 function syncPresetMarks(field) {
     const marks = field.parentElement.querySelector('.rs_pz_text_marks');
-    if (marks) marks.scrollTop = field.scrollTop;
+    if (!marks) return;
+    marks.scrollTop = field.scrollTop;
+    marks.scrollLeft = field.scrollLeft;
 }
 
 function pzCardHtml(e, side) {
     const roles = PZ_ROLES.map(([v, t]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${t}</option>`).join('');
     const diff = pzCmpHtml(e, side);
-    return `<div class="rs_pz_card">
+    const origin = side === 'tgt' && e.origin?.name
+        ? `<div class="rs_pz_origin">出处 · ${escapeHtml(e.origin.name)}${e.origin.entry ? ' / ' + escapeHtml(e.origin.entry) : ''}</div>`
+        : '';
+    return `<div class="rs_pz_card">${origin}
   <div class="rs_pz_card_row"><input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称"><select class="rs_pz_cf text_pole" data-f="role">${roles}</select></div>
   ${e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'])}<div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
@@ -3339,6 +3347,18 @@ function pzFit(el) {
     const max = Math.max(PZ_CARD_MIN, (list?.clientHeight || window.innerHeight / 2) - 110);
     el.style.height = 'auto';
     el.style.height = Math.max(PZ_CARD_MIN, Math.min(el.scrollHeight + 2, max)) + 'px';
+    const marks = el.parentElement.querySelector('.rs_pz_text_marks');
+    if (marks) {
+        const style = getComputedStyle(el);
+        for (const prop of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontKerning', 'lineHeight',
+            'letterSpacing', 'wordSpacing', 'tabSize', 'textIndent', 'textAlign', 'direction', 'padding',
+            'whiteSpace', 'wordBreak', 'overflowWrap', 'textTransform']) marks.style[prop] = style[prop];
+        marks.style.left = style.borderLeftWidth;
+        marks.style.top = style.borderTopWidth;
+        marks.style.width = el.clientWidth + 'px';
+        marks.style.height = el.clientHeight + 'px';
+        syncPresetMarks(el);
+    }
 }
 
 function pzRenderList(side) {
@@ -3660,11 +3680,12 @@ function pzInsert(here) {
     let add = 0;
     let rep = 0;
     for (const e of picks) {
+        const rsSpliceOrigin = { name: pz.src.ruleName || pz.src.fileName, entry: e.name };
         const o = pzFind(e, maps);
         if (o) {
             const p = pzPrompt(o.id);
             if (p && !pzSame(o, e)) {
-                Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content });
+                Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content, rsSpliceOrigin });
                 rep++;
             }
             continue;
@@ -3674,7 +3695,7 @@ function pzInsert(here) {
         const id = base.identifier && !prompts.some(x => x.identifier === base.identifier) ? base.identifier : pzUid();
         prompts.push({
             system_prompt: false, marker: false, injection_position: 0, injection_depth: 4, forbid_overrides: false,
-            ...base, identifier: id, name: e.name, role: e.role || base.role || 'system', content: e.content,
+            ...base, identifier: id, name: e.name, role: e.role || base.role || 'system', content: e.content, rsSpliceOrigin,
         });
         pzOrder(t.data).order.splice(at, 0, { identifier: id, enabled: pzSrcOn(e) });
         ids.splice(at++, 0, id);
@@ -3972,7 +3993,7 @@ function changedCharacters(before, after, offset) {
 
 function pzDiffHtml(a, b, beforeLabel) {
     const original = lf(a);
-    const removed = editedRanges(lf(b), original);
+    const removed = editedRanges(lf(b), original).filter(([start, end]) => original.slice(start, end).trim());
     if (!removed.length) return '';
     return `<div class="rs_pz_legend">${escapeHtml(beforeLabel)} · 删改部分</div>`
         + removed.map(([start, end]) => {
@@ -6984,14 +7005,42 @@ async function genParts(msgs) {
     return parts;
 }
 
-async function genData(data, dryRun) {
+const genDrafts = new WeakSet();
+
+function genData(data, dryRun) {
     const cur = gen.cur;
     if (dryRun || !cur || cur.parts) return;
-    const p = data?.prompt;
-    if (Array.isArray(p)) cur.parts = await genParts(p);
-    else if (typeof p === 'string') cur.parts = [{ id: '', name: '整个提示词', src: '其他', msgs: [{ role: '', text: p, tokens: 0 }] }];
-    else return;
-    gen.list.unshift(cur);
+    const prompt = data?.prompt ?? data?.messages;
+    if (typeof prompt !== 'string' && !Array.isArray(prompt)) return;
+    if (Array.isArray(prompt) && ctx().eventTypes?.CHAT_COMPLETION_SETTINGS_READY) {
+        genDrafts.add(cur);
+        return;
+    }
+    return genRecordPrompt(cur, prompt);
+}
+
+function genChatRequest(data) {
+    const cur = gen.cur;
+    if (!cur || cur.parts || !genDrafts.has(cur) || !Array.isArray(data?.messages)) return;
+    if (data.type && data.type !== cur.type) return;
+    return genRecordPrompt(cur, data.messages);
+}
+
+async function genRecordPrompt(cur, prompt) {
+    const captured = structuredClone(prompt);
+    if (Array.isArray(captured)) {
+        try {
+            cur.parts = await genParts(captured);
+        } catch (error) {
+            console.warn('[重生成拼接] 提示词来源识别失败', error);
+            cur.parts = [{ id: '', name: '发送的消息', src: '来源不明', msgs: captured.map(m =>
+                ({ role: String(m?.role || ''), text: genText(m?.content), tokens: 0 })) }];
+        }
+    } else {
+        cur.parts = [{ id: '', name: '整个提示词', src: '其他', msgs: [{ role: '', text: captured, tokens: 0 }] }];
+    }
+    genDrafts.delete(cur);
+    if (!gen.list.includes(cur)) gen.list.unshift(cur);
     if (gen.list.length > GEN_KEEP) gen.list.length = GEN_KEEP;
     await genKeep(cur);
     genRefresh();
@@ -7001,6 +7050,7 @@ async function genEnd() {
     const cur = gen.cur;
     if (!cur) return;
     gen.cur = null;
+    genDrafts.delete(cur);
     if (!gen.list.includes(cur) || cur.type === 'impersonate' || cur.type === 'quiet' || cur.chat !== favChatId()) return;
     const chat = ctx().chat;
     const i = chat.length - 1;
@@ -7100,9 +7150,9 @@ function genGroupHtml(r) {
             const k = `${r.id}:p${i}`;
             const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
             const preview = (src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined);
-            const inner = !gen.exp.has(k) ? '' : r.lite ? (typeof preview === 'string'
+            const inner = !gen.exp.has(k) ? '' : !p.msgs.some(m => typeof m.text === 'string') ? (typeof preview === 'string'
                 ? `<div class="rs_fav_note">当前预设对照</div><pre class="rs_fav_raw">${escapeHtml(preview)}</pre>`
-                : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
+                : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.filter(m => typeof m.text === 'string').map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
             return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
         }).join('') : '';
         sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
@@ -7152,7 +7202,7 @@ async function genRender() {
     const action = r.lite
         ? '<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>'
         : `<button type="button" class="rs_pz_card_btn rs_gen_order">${gen.ordered ? '按来源' : '发送顺序'}</button>`;
-    const note = r.lite ? '<div class="rs_fav_note">旧记录只保存了名称和统计。可按条目标识对照当前预设。</div>' : '';
+    const note = r.lite ? '<div class="rs_fav_note">这条旧记录只保存了名称和统计，当时发送的原文无法补回。</div>' : '';
     $box.html(`${head}<div class="rs_gen_scroll"><div class="rs_gen_controls"><input class="rs_gen_search text_pole" type="search" aria-label="搜索生成记录" placeholder="搜索">${action}</div>${note}<div class="rs_gen_groups"></div></div>`);
     $box.find('.rs_gen_search').val(gen.keyword);
     $box.find('.rs_gen_groups').html(genDetailHtml(r));
@@ -10038,6 +10088,10 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
+    if (ev.CHAT_COMPLETION_SETTINGS_READY) {
+        const listen = c.eventSource.makeLast ?? c.eventSource.on;
+        listen.call(c.eventSource, ev.CHAT_COMPLETION_SETTINGS_READY, genChatRequest);
+    }
     c.eventSource.on(ev.GENERATION_ENDED, genEnd);
     c.eventSource.on(ev.GENERATION_STOPPED, genEnd);
     c.eventSource.on(ev.GENERATION_STARTED, (_t, _o, dryRun) => scrGenStart(dryRun));

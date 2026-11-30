@@ -3552,18 +3552,6 @@ body > #rs_cp {
 #rs_panel .rs_pz_card_foot { justify-content: flex-end; }
 
 
-#rs_panel .rs_pz_actions {
-    flex: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 4px;
-    padding: 0 8px;
-    border-bottom: 1px solid var(--rs-line);
-}
-#rs_panel .rs_pz_actions > .rs_pz_rules { flex: none; white-space: nowrap; }
-#rs_panel .rs_pz_actions > .rs_pz_rules[open] { flex: 1 0 100%; order: 1; }
-#rs_panel .rs_pz_actions .rs_on { color: var(--rs-accent); }
 #rs_panel .rs_pz_field_diff { padding: 4px 10px; overflow-wrap: anywhere; background: rgba(232, 167, 48, .18); }
 
 #rs_panel mark.rs_changed { color: inherit; background: rgba(226, 76, 91, .27); }
@@ -3584,9 +3572,9 @@ body > #rs_cp {
 }
 #rs_panel .rs_pz_text_marks {
     position: absolute;
-    inset: 0;
     overflow: hidden;
-    border: 1px solid transparent;
+    border: 0;
+    scrollbar-gutter: auto;
     color: transparent;
     pointer-events: none;
 }
@@ -3626,30 +3614,12 @@ body > #rs_cp {
     background: var(--rs-bg, var(--SmartThemeBlurTintColor));
 }
 
-#rs_panel .rs_pz_head > .rs_pz_tgt {
-    flex: 0 1 8em;
-    max-width: 40%;
-    padding-inline: 6px;
-}
 #rs_panel .rs_pz_head > :is(.rs_pz_kind, .rs_pz_src) {
     padding-inline: 6px;
 }
 #rs_panel .rs_pz_head > .rs_pz_src {
     flex: 1 1 46px;
     min-width: 36px;
-}
-#rs_panel .rs_pz_target_head > .rs_pz_q {
-    flex: 0 1 72px;
-    width: 0;
-    min-width: 42px;
-    margin: 0;
-}
-#rs_panel .rs_pz > .rs_pz_sec > .rs_pz_head .rs_plain_action,
-#rs_panel .rs_pz_actions > button {
-    flex: none;
-    min-height: 32px;
-    padding: 2px 6px;
-    white-space: nowrap;
 }
 #rs_panel .rs_pz_unchanged {
     font-size: .78em;
@@ -3676,3 +3646,25 @@ body > #rs_cp {
 }
 #rs_panel .rs_wi_scheme > select { flex: 1 1 9em; min-width: 0; width: 0; }
 #rs_panel .rs_wi_scheme > button { flex: none; white-space: nowrap; }
+
+#rs_panel .rs_pz_target_head > .rs_pz_save { margin-inline-start: auto; }
+#rs_panel .rs_pz_target_head > .rs_pz_tgt { flex: 1 1 5em; min-width: 3em; max-width: 40%; padding-inline: 6px; }
+#rs_panel .rs_pz_target_head > .rs_pz_q { flex: 1 1 4em; width: 0; min-width: 2.6em; margin: 0; }
+#rs_panel .rs_pz_target_head > .rs_plain_action { flex: none; min-width: 24px; padding-inline: 3px; }
+#rs_panel .rs_pz_target_head > .rs_pz_rules { flex: none; white-space: nowrap; }
+#rs_panel :is(.rs_pz_source_head,.rs_pz_target_head) { position: relative; }
+#rs_panel .rs_pz_target_head > .rs_pz_rules[open] textarea {
+    position: absolute;
+    z-index: 6;
+    right: 8px;
+    width: min(235px, 85%);
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+}
+#rs_panel .rs_pz_text_marks mark { padding: 0; border: 0; font: inherit; letter-spacing: inherit; }
+#rs_panel .rs_pz_origin { font-size: .82em; overflow-wrap: anywhere; }
+
+@media (max-width: 380px) {
+    #rs_panel .rs_pz_target_head > .rs_pz_label { display: none; }
+    #rs_panel .rs_pz_target_head > .rs_pz_save { min-width: 52px; }
+    #rs_panel .rs_pz_target_head > .rs_plain_action { min-width: 22px; }
+}
