@@ -471,7 +471,7 @@ function updateChipsById(id) {
     favMarksSoon();
 }
 
-const BRANCH_CACHE_KEY = 'regenSplice:branchMain:v2';
+const BRANCH_CACHE_KEY = 'regenSplice:branchMain:v3';
 const branchMainCache = new Map((() => {
     try {
         return Object.entries(JSON.parse(localStorage.getItem(BRANCH_CACHE_KEY) || '{}'));
@@ -518,18 +518,61 @@ function flip(set, k) {
     if (set.has(k)) set.delete(k);
     else set.add(k);
 }
-async function chatMain(ch, file) {
+function branchFileName(value) {
+    return typeof value === 'string' ? value.replace(/\.jsonl$/i, '') : '';
+}
+
+function branchMessageLinks(messages) {
+    const links = new Map();
+    for (const [floor, message] of messages.entries()) {
+        const extra = message?.extra;
+        const names = Array.isArray(extra?.branches) ? extra.branches : [];
+        for (const value of [...names, extra?.bookmark_link]) {
+            const file = branchFileName(value);
+            if (file) links.set(file, floor);
+        }
+    }
+    return links;
+}
+
+async function branchChatMeta(ch, file) {
     const key = JSON.stringify([ch.avatar, file]);
     if (branchMainCache.has(key)) return branchMainCache.get(key);
     try {
         const data = await postJson('/api/chats/get', { ch_name: ch.name, file_name: file, avatar_url: ch.avatar });
         if (!Array.isArray(data) || !data[0]) return undefined;
-        const main = String(data[0].chat_metadata?.main_chat || '').replace(/\.jsonl$/i, '') || null;
-        branchMainCache.set(key, main);
-        return main;
+        const meta = {
+            parent: branchFileName(data[0].chat_metadata?.main_chat),
+            links: [...branchMessageLinks(data.slice(1))],
+        };
+        branchMainCache.set(key, meta);
+        return meta;
     } catch {
         return undefined;
     }
+}
+
+function branchApplyRecordedLinks(parents, sources) {
+    const candidates = new Map();
+    for (const [source, links] of sources) {
+        for (const [file, floor] of links) {
+            if (file === source || !parents.has(file)) continue;
+            if (!candidates.has(file)) candidates.set(file, new Map());
+            candidates.get(file).set(source, floor);
+        }
+    }
+    const floors = new Map();
+    for (const [file, origins] of candidates) {
+        const recorded = parents.get(file);
+        if (origins.has(recorded)) floors.set(file, origins.get(recorded));
+        else if (!parents.has(recorded) && origins.size === 1) {
+            const [source, floor] = origins.entries().next().value;
+            if (!branchLinkValid(parents, file, source)) continue;
+            parents.set(file, source);
+            floors.set(file, floor);
+        }
+    }
+    return floors;
 }
 
 async function branchChats(ch) {
@@ -539,11 +582,13 @@ async function branchChats(ch) {
         .filter(x => x.file);
 }
 
-async function branchParents(ch, chats) {
+async function branchParents(ch, chats, sources) {
     const parents = new Map();
     for (let i = 0; i < chats.length; i += 3) {
         await Promise.all(chats.slice(i, i + 3).map(async ({ file }) => {
-            parents.set(file, await chatMain(ch, file));
+            const meta = await branchChatMeta(ch, file);
+            parents.set(file, meta?.parent);
+            if (sources && meta?.links.length) sources.set(file, meta.links);
         }));
     }
     saveBranchCache();
@@ -564,7 +609,7 @@ async function loadBranches() {
     }
     const cur = c.getCurrentChatId?.() ?? ch.chat;
     const chats = await branchChats(ch);
-    const parent = c.chatMetadata?.main_chat || null;
+    const parent = branchFileName(c.chatMetadata?.main_chat);
     const curAt = branchAt(cur);
     const groups = new Map();
     const push = (k, x) => {
@@ -581,11 +626,10 @@ async function loadBranches() {
     if (parent && curAt !== null) {
         push(curAt, { ...(chats.find(x => x.file === parent) || { file: parent, last: '', date: '' }), rel: '主线' });
     }
-    c.chat.forEach((m, i) => {
-        const link = m?.extra?.bookmark_link;
-        const x = link && link !== cur && chats.find(y => y.file === link);
-        if (x) push(i, { ...x, rel: '存档点' });
-    });
+    for (const [file, floor] of branchMessageLinks(c.chat || [])) {
+        const x = file !== cur && chats.find(y => y.file === file);
+        if (x) push(floor, { ...x, rel: '分支 / 存档点' });
+    }
     branchInfo = { cur, groups };
 }
 
@@ -641,7 +685,7 @@ function branchTreeRows(chats, parents, cur) {
     }
     const roots = chats.filter(x => !files.has(parents.get(x.file)));
     roots.sort((a, b) => Number(b.file === cur) - Number(a.file === cur));
-    for (const x of roots) walk(x, !!parents.get(x.file) || /^(?:Branch|Checkpoint) #\d+ - /.test(x.file));
+    for (const x of roots) walk(x, !!parents.get(x.file) || /^(?:Branch|Checkpoint) #\d+ - | - Branch #\d+$/.test(x.file));
     for (const x of chats) if (!seen.has(x.file)) walk(x, true);
     return rows;
 }
@@ -826,8 +870,8 @@ function branchTreeRender(target) {
     const previous = panel.find('.rs_tree_nodes')[0];
     const scroll = previous && [previous.scrollLeft, previous.scrollTop];
     const notes = settings().branchNotes || {};
-    const storyOptions = [...target.stories.keys()].map(file =>
-        `<option value="${escapeHtml(file)}"${file === target.story ? ' selected' : ''}>${escapeHtml(notes[branchNoteKey(target, file)]?.title || branchLabel(file))}</option>`).join('');
+    const storyOptions = [...target.stories].map(([file, entries]) =>
+        `<option value="${escapeHtml(file)}"${file === target.story ? ' selected' : ''}>${escapeHtml(notes[branchNoteKey(target, file)]?.title || branchLabel(file))}${entries[0]?.unresolved ? '（来源待确认）' : ''}</option>`).join('');
     const layout = branchGraphLayout(target.rows, target.parents);
     const rows = layout.nodes.map(({ x, depth, unresolved, lane, parent }, i) => {
         const left = 12 + lane * 156;
@@ -888,21 +932,25 @@ async function branchTreeLoad(target) {
     try {
         const chats = await branchChats(target.character);
         if (!chats.some(x => x.file === target.cur)) chats.unshift({ file: target.cur, last: '' });
-        const parents = await branchParents(target.character, chats.filter(x => x.file !== target.cur));
+        const sources = new Map();
+        const parents = await branchParents(target.character, chats, sources);
         if (state.target !== target) return;
         if (currentChar()?.avatar !== target.avatar || ctx().groupId || ctx().getCurrentChatId?.() !== target.cur) {
             panel.html('<div class="rs_empty">聊天已切换，请重新打开分支管理</div>');
             return;
         }
-        parents.set(target.cur, String(ctx().chatMetadata?.main_chat || '').replace(/\.jsonl$/i, '') || null);
-        const floors = new Map();
-        for (const [index, message] of (ctx().chat || []).entries()) {
-            const file = message?.extra?.bookmark_link;
-            if (file && file !== target.cur && (!parents.get(file) || parents.get(file) === target.cur)) {
-                parents.set(file, target.cur);
-                floors.set(file, index);
-            }
+        const liveParent = branchFileName(ctx().chatMetadata?.main_chat);
+        if (liveParent) parents.set(target.cur, liveParent);
+        const liveLinks = branchMessageLinks(ctx().chat || []);
+        const savedLinks = new Map(sources.get(target.cur));
+        for (const [file, floor] of liveLinks) savedLinks.set(file, floor);
+        sources.set(target.cur, savedLinks);
+        if (liveLinks.size) {
+            const key = JSON.stringify([target.avatar, target.cur]);
+            branchMainCache.set(key, { parent: parents.get(target.cur), links: [...savedLinks] });
+            saveBranchCache();
         }
+        const floors = branchApplyRecordedLinks(parents, sources);
         target.chats = chats;
         target.nativeParents = parents;
         target.floors = floors;
