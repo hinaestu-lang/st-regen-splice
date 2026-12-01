@@ -742,24 +742,37 @@ function branchFloorLabel(target, file) {
     return floor === null ? '楼层待确认' : `第 ${floor} 楼${estimated ? '（推测）' : ''}`;
 }
 
-function branchExcerpt(value, max = 110) {
+function branchBodySource(value) {
     const raw = String(value || '');
-    const content = raw.match(/<content\b[^>]*>([\s\S]*?)(?:<\/content\s*>|$)/i)?.[1] ?? raw;
-    const prose = content
-        .replace(/<(count|bbs_start|bbs_end|ring|mutter|think|thinking)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
-        .replace(/<\/?[a-z][^<>]*>/gi, ' ')
-        .replace(/\s+/g, ' ')
+    const prose = raw.match(/<(content|ink)\b[^>]*>([\s\S]*?)(?:<\/\1\s*>|$)/i)?.[2] ?? raw;
+    return prose.replace(/<(count|bbs_start|bbs_end|ring|mutter|think|thinking|script|style|iframe|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+}
+
+function branchPlainBody(value) {
+    const template = document.createElement('template');
+    template.innerHTML = branchBodySource(value)
+        .replace(/<br\b[^>]*>|<\/(?:p|div|section|article|li|blockquote|h[1-6]|pre|tr)\s*>/gi, '\n');
+    return template.content.textContent
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
         .trim();
+}
+
+function branchExcerpt(value, max = 110) {
+    const prose = branchPlainBody(value).replace(/\s+/g, ' ');
     return prose.length > max ? prose.slice(0, max).trimEnd() + '…' : prose;
 }
 
 function branchReadout(details, content, status) {
+    const prose = branchPlainBody(content);
     const excerpt = details.querySelector('.rs_tree_teaser');
     const body = details.querySelector('p');
-    excerpt.textContent = branchExcerpt(content) || (content ? '展开查看原文' : status);
-    body.textContent = content || '';
-    details.querySelector('.rs_tree_credit').textContent = content ? status : '';
-    details.classList.toggle('rs_tree_has_text', !!content);
+    const teaser = prose.replace(/\s+/g, ' ');
+    excerpt.textContent = teaser.length > 110 ? teaser.slice(0, 110).trimEnd() + '…' : teaser || (content ? '这条消息没有可显示的正文' : status);
+    body.textContent = prose;
+    details.querySelector('.rs_tree_credit').textContent = prose ? status : '';
+    details.classList.toggle('rs_tree_has_text', !!prose);
 }
 
 async function branchPreviewRender(target, file, parent) {
