@@ -331,8 +331,11 @@ async function addSnaps(key, before, after) {
 
 async function buildRefs(key, initial) {
     const refs = [{ label: '打开时', text: initial }];
-    (await getVers(key)).forEach(v => refs.push({ label: `★ ${v.name}`, text: v.text, verId: v.id }));
-    const snaps = await getSnaps(key);
+    const [versions, snaps, original] = await Promise.all([
+        getVers(key), getSnaps(key), key ? idbGet('editOriginal:' + key) : [],
+    ]);
+    if (typeof original[0] === 'string') refs.push({ label: '原版', text: original[0], originalVersion: true });
+    versions.forEach(v => refs.push({ label: `★ ${v.name}`, text: v.text, verId: v.id }));
     for (let i = snaps.length - 1; i >= 0; i--) {
         const sn = snaps[i];
         if (sn.text !== initial) refs.push({ label: `存档 ${fmtTime(sn.time)}`, text: sn.text, snapIdx: i, time: sn.time });
@@ -1378,8 +1381,9 @@ async function postCharUpdate(body) {
 const lf = v => String(v ?? '').replace(/\r\n?/g, '\n');
 
 async function savedTarget(key, initial, rest) {
-    const [refs, original] = await Promise.all([buildRefs(key, initial), key ? idbGet('editOriginal:' + key) : []]);
-    return { refs, original: typeof original[0] === 'string' ? original[0] : initial, originalSaved: typeof original[0] === 'string', key, ref: 0, initial, saveLabel: '保存', closeAfterSave: false, ...rest };
+    const refs = await buildRefs(key, initial);
+    const original = refs.find(ref => ref.originalVersion);
+    return { refs, original: original?.text ?? initial, originalSaved: !!original, key, ref: 0, initial, saveLabel: '保存', closeAfterSave: false, ...rest };
 }
 
 function nameLabels(list, curMark) {
@@ -3286,7 +3290,13 @@ async function onSave() {
     const isNew = t.saveLabel === '新建';
     t.initial = text;
     if (isNew) reloadCurrent();
-    else renderBack();
+    else {
+        if (t.originalSaved && !t.refs.some(ref => ref.originalVersion)) {
+            t.refs.push({ label: '原版', text: t.original, originalVersion: true });
+            fillRefSelect(state.ref);
+        }
+        renderBack();
+    }
 }
 
 async function reloadCurrent() {
@@ -3844,6 +3854,8 @@ function pzCardHtml(e, side) {
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e, side)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
+  ${side === 'tgt' && pzOriginalChange(e, side)?.old != null
+    ? '<details class="rs_pz_full_compare"><summary>全文对照</summary></details>' : ''}
   ${!e.marker && side === 'tgt' ? `<div class="rs_pz_card_foot">
     <button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>
   </div>` : ''}
@@ -4273,6 +4285,32 @@ function pzInsertLibrarySentence(button) {
     if (field && pzInsertQuote(field, lf(row.content), { name: '句子库', entry: row.from })) toastr.success('已插入句子');
 }
 
+function pzFullCompare(details) {
+    if (!details.open) return;
+    const field = details.closest('.rs_pz_item')?.querySelector('.rs_pz_ct');
+    if (!field) return;
+    const { entry, side } = pzFieldEntry(field);
+    const baseline = entry && pzOriginalChange(entry, side)?.old;
+    if (baseline == null) return;
+    let grid = details.querySelector('.rs_pz_compare_grid');
+    if (!grid) {
+        grid = document.createElement('div');
+        grid.className = 'rs_pz_compare_grid';
+        for (const label of ['原版全文', '当前全文']) {
+            const pane = document.createElement('section');
+            const title = document.createElement('strong');
+            title.textContent = label;
+            pane.append(title, document.createElement('pre'));
+            grid.append(pane);
+        }
+        details.append(grid);
+    }
+    const [old, current] = grid.querySelectorAll('pre');
+    const before = typeof baseline === 'string' ? baseline : baseline.content ?? '';
+    if (old.textContent !== before) old.textContent = before;
+    if (current.textContent !== field.value) current.textContent = field.value;
+}
+
 function pzRefreshCmp(item, side, e) {
     if (!item.isConnected) return;
     const box = item.querySelector('.rs_pz_cmpbox');
@@ -4280,6 +4318,8 @@ function pzRefreshCmp(item, side, e) {
     const diff = pzCmpHtml(e, side);
     box.hidden = !diff;
     box.innerHTML = diff;
+    const full = item.querySelector('.rs_pz_full_compare');
+    if (full?.open) pzFullCompare(full);
     const quotes = item.querySelector('.rs_pz_quotes');
     if (quotes) {
         const open = quotes.querySelector('details')?.open;
@@ -9893,6 +9933,9 @@ function toggleEditorSize(field, button) {
 }
 
 function bindPanelEvents() {
+    document.addEventListener('toggle', event => {
+        if (event.target.matches?.('#rs_panel .rs_pz_full_compare')) pzFullCompare(event.target);
+    }, true);
     $(document)
         .on('focusin', '#rs_panel textarea', function () {
             if (expandedEditor || this.readOnly || this.disabled) return;
