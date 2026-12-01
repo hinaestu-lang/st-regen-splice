@@ -742,6 +742,26 @@ function branchFloorLabel(target, file) {
     return floor === null ? '楼层待确认' : `第 ${floor} 楼${estimated ? '（推测）' : ''}`;
 }
 
+function branchExcerpt(value, max = 110) {
+    const raw = String(value || '');
+    const content = raw.match(/<content\b[^>]*>([\s\S]*?)(?:<\/content\s*>|$)/i)?.[1] ?? raw;
+    const prose = content
+        .replace(/<(count|bbs_start|bbs_end|ring|mutter|think|thinking)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+        .replace(/<\/?[a-z][^<>]*>/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return prose.length > max ? prose.slice(0, max).trimEnd() + '…' : prose;
+}
+
+function branchReadout(details, content, status) {
+    const excerpt = details.querySelector('.rs_tree_teaser');
+    const body = details.querySelector('p');
+    excerpt.textContent = branchExcerpt(content) || (content ? '展开查看原文' : status);
+    body.textContent = content || '';
+    details.querySelector('.rs_tree_credit').textContent = content ? status : '';
+    details.classList.toggle('rs_tree_has_text', !!content);
+}
+
 async function branchPreviewRender(target, file, parent) {
     const preview = document.querySelector('#rs_panel .rs_tree_preview');
     const fork = document.querySelector('#rs_panel .rs_tree_fork');
@@ -750,8 +770,15 @@ async function branchPreviewRender(target, file, parent) {
     const child = await read(file);
     if (!preview.isConnected || state.target !== target) return;
     const last = child?.at(-1)?.mes;
-    const listed = target.chats.find(x => x.file === file)?.last;
-    preview.textContent = last || listed || (child ? '这个聊天还没有消息' : '读取消息预览失败');
+    const chat = target.chats.find(x => x.file === file);
+    if (last && chat) chat.last = last;
+    const message = last || chat?.last;
+    branchReadout(preview, message, child ? '暂无消息' : '读取消息失败');
+    if (message) {
+        const node = document.querySelector('#rs_panel .rs_tree_node[aria-pressed="true"]');
+        const teaser = node?.querySelector('.rs_tree_node_excerpt');
+        if (teaser && !teaser.textContent) teaser.textContent = branchExcerpt(message, 54);
+    }
     if (!fork) return;
     let floor = branchForkFloor(target, file);
     let source;
@@ -765,9 +792,9 @@ async function branchPreviewRender(target, file, parent) {
             if (badge) badge.textContent = branchFloorLabel(target, file);
         }
     }
-    fork.previousElementSibling.textContent = `${branchFloorLabel(target, file)} · 分叉正文`;
+    fork.querySelector('summary strong').textContent = `${branchFloorLabel(target, file)} · 分叉处`;
     if (floor === null) {
-        fork.textContent = '无法确认分叉楼层，可在下方填写楼层后保存。';
+        branchReadout(fork, null, '楼层未确认，可在编辑节点里补填。');
         return;
     }
     const manual = settings().branchNotes[branchNoteKey(target, file)];
@@ -775,11 +802,7 @@ async function branchPreviewRender(target, file, parent) {
     if (!snapshot && source === undefined) source = await read(parent);
     if (!fork.isConnected || state.target !== target) return;
     const content = snapshot || source?.[floor]?.mes;
-    const body = document.createElement('p');
-    body.textContent = content || '找不到这一楼的正文';
-    const heading = document.createElement('small');
-    heading.textContent = content ? (snapshot ? '分支副本' : '来源聊天当前版本') : '';
-    fork.replaceChildren(heading, body);
+    branchReadout(fork, content, content ? (snapshot ? '分支副本' : '来源聊天当前版本') : '找不到这一楼的正文');
 }
 
 function branchTreeRender(target) {
@@ -792,7 +815,7 @@ function branchTreeRender(target) {
     const layout = branchGraphLayout(target.rows, target.parents);
     const rows = layout.nodes.map(({ x, depth, unresolved, lane, parent }, i) => {
         const left = 12 + lane * 156;
-        const top = 14 + depth * 114;
+        const top = 14 + depth * 148;
         const center = left + 68;
         const from = parent ? 80 + parent.lane * 156 : center;
         const edge = parent ? `<i class="rs_tree_edge" style="left:${from}px;top:${top - 52}px;width:1px;height:24px"></i>
@@ -803,7 +826,7 @@ function branchTreeRender(target) {
         const at = x.file.match(/^(Branch|Checkpoint) #(\d+) - /);
         const info = [x.file === target.cur ? '当前' : '', unresolved ? '来源待确认' : '',
             at ? `${at[1] === 'Checkpoint' ? '存档点' : '分支'} · 第 ${at[2]} 楼` : depth ? '分支' : '聊天'].filter(Boolean).join(' · ');
-        return `${edge}<button type="button" class="rs_tree_node" style="left:${left}px;top:${top}px" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small></button>`;
+        return `${edge}<button type="button" class="rs_tree_node" style="left:${left}px;top:${top}px" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small><span class="rs_tree_node_excerpt">${escapeHtml(branchExcerpt(note?.note || x.last, 54))}</span></button>`;
     }).join('');
     const row = target.rows[target.focus];
     const file = row?.x.file;
@@ -813,23 +836,33 @@ function branchTreeRender(target) {
     const options = file ? target.chats.filter(x => branchLinkValid(target.parents, file, x.file)).map(x =>
         `<option value="${escapeHtml(x.file)}"${note?.parent === x.file ? ' selected' : ''}>${escapeHtml(notes[branchNoteKey(target, x.file)]?.title || branchLabel(x.file))}</option>`).join('') : '';
     const parentTitle = parent && parent !== file && (notes[branchNoteKey(target, parent)]?.title || branchLabel(parent));
-    panel.html(`<label class="rs_tree_story">故事<select class="text_pole rs_tree_story_select">${storyOptions}</select></label><div class="rs_tree_nodes">${rows ? `<div class="rs_tree_canvas" style="width:${layout.lanes * 156 + 4}px;height:${layout.levels * 114}px">${rows}</div>` : '<div class="rs_empty">没有聊天</div>'}</div>${file ? `
+    const readout = (kind, title) => `<details class="rs_tree_excerpt rs_tree_${kind}">
+        <summary><strong>${escapeHtml(title)}</strong><span class="rs_tree_teaser">读取中…</span></summary>
+        <div class="rs_tree_read"><small class="rs_tree_credit"></small><p></p></div>
+    </details>`;
+    panel.html(`<label class="rs_tree_story">故事<select class="text_pole rs_tree_story_select">${storyOptions}</select></label><div class="rs_tree_nodes">${rows ? `<div class="rs_tree_canvas" style="width:${layout.lanes * 156 + 4}px;height:${layout.levels * 148}px">${rows}</div>` : '<div class="rs_empty">没有聊天</div>'}</div>${file ? `
         <form class="rs_tree_detail">
-            ${parentTitle ? `<details class="rs_tree_excerpt" open><summary>${branchFloorLabel(target, file)} · 分叉正文</summary><div class="rs_tree_fork">读取中…</div></details>` : ''}
-            <details class="rs_tree_excerpt" open><summary>消息预览 · 最后一条</summary><p class="rs_tree_preview">${escapeHtml(row.x.last || '读取中…')}</p></details>
+            <div class="rs_tree_heading">
+                <div><strong>${escapeHtml(note?.title || branchLabel(file))}</strong>${parentTitle ? `<small>源自 ${escapeHtml(parentTitle)}</small>` : ''}</div>
+                ${file !== target.cur ? '<button type="button" class="rs_pz_card_btn rs_tree_open">打开聊天</button>' : ''}
+            </div>
+            ${note?.note ? `<p class="rs_tree_synopsis">${escapeHtml(note.note)}</p>` : ''}
+            ${parentTitle ? readout('fork', `${branchFloorLabel(target, file)} · 分叉处`) : ''}
+            ${readout('preview', parentTitle ? '分支近况 · 最后一条消息' : '聊天近况 · 最后一条消息')}
+            <details class="rs_tree_edit"><summary>编辑节点</summary>
             <label>分支标题<input name="title" class="text_pole" maxlength="120" value="${escapeHtml(note?.title || '')}" placeholder="${escapeHtml(branchLabel(file))}"></label>
-            ${parentTitle ? `<small>源自 ${escapeHtml(parentTitle)}</small>` : ''}
             <div class="rs_tree_origin">
                 <label>来源聊天<select name="parent" class="text_pole"><option value="">自动识别</option>${options}</select></label>
                 <label>分叉楼层<input type="number" min="0" step="1" name="floor" class="text_pole" value="${note?.floor ?? ''}" placeholder="${floor ?? ''}"></label>
             </div>
             <label>剧情备注<textarea name="note" class="text_pole" rows="3" maxlength="4000">${escapeHtml(note?.note || '')}</textarea></label>
-            <div class="rs_tree_actions"><button type="submit" class="rs_pz_card_btn">保存备注</button>${file !== target.cur ? '<button type="button" class="rs_pz_card_btn rs_tree_open">打开聊天</button>' : ''}</div>
+            <div class="rs_tree_actions"><button type="submit" class="rs_pz_card_btn">保存节点</button></div>
+            </details>
         </form>` : ''}`);
     const canvas = panel.find('.rs_tree_nodes')[0];
     const selected = canvas.querySelector('[aria-pressed="true"]');
     canvas.scrollLeft = scroll?.[0] ?? Math.max(0, (selected?.offsetLeft || 0) - 70);
-    canvas.scrollTop = scroll?.[1] ?? Math.max(0, (selected?.offsetTop || 0) - 80);
+    canvas.scrollTop = scroll?.[1] ?? 0;
     if (file) branchPreviewRender(target, file, parentTitle ? parent : null);
 }
 
