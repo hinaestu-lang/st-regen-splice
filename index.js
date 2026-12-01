@@ -2417,6 +2417,7 @@ async function offerDraft() {
 }
 
 function afterEdit() {
+    clearTimeout(backTimer);
     renderBack();
     saveDraftSoon();
 }
@@ -2427,15 +2428,16 @@ function syncBackScroll() {
     if (ta && back) back.scrollTop = ta.scrollTop;
 }
 
-const BACK_LONG = 6000;
-const BACK_LONG_WAIT = 220;
-let backRaf = 0;
+const BODY_DIFF_WAIT = 280;
+const composingFields = new WeakSet();
 let backTimer = 0;
+
 function scheduleBack() {
-    cancelAnimationFrame(backRaf);
     clearTimeout(backTimer);
-    if ((bodyEl()?.value.length || 0) > BACK_LONG) backTimer = setTimeout(afterEdit, BACK_LONG_WAIT);
-    else backRaf = requestAnimationFrame(afterEdit);
+    const target = state.target;
+    backTimer = setTimeout(() => {
+        if (state.target === target) renderBack();
+    }, BODY_DIFF_WAIT);
 }
 
 const state = {
@@ -2725,6 +2727,7 @@ function showTarget(t) {
     shelfClose();
     if (!t) return;
     ensureShell();
+    clearTimeout(backTimer);
     state.showChanges = true;
     $('#rs_panel').removeClass('rs_ref_open');
     $('#rs_panel .rs_body_removed').prop('hidden', true).empty();
@@ -3032,16 +3035,21 @@ function insertSentence(text) {
     wrap.classList.add('rs_flash');
 }
 
-function onBodyInput() {
-    if (!saving) $('#rs_panel .rs_save').text(state.target?.saveLabel || '保存');
+function onBodyInput(event) {
     const ta = bodyEl();
-    if (!state.typing) pushUndo();
+    const startsTyping = !state.typing;
+    if (startsTyping) {
+        pushUndo();
+        updateUndoButtons();
+        if (!saving) $('#rs_panel .rs_save').text(state.target?.saveLabel || '保存');
+    }
     state.typing = true;
     clearTimeout(state.typingTimer);
     state.typingTimer = setTimeout(() => { state.typing = false; }, TYPING_PAUSE);
     state.caret = { s: ta.selectionStart, e: ta.selectionEnd };
     state.last = snap();
-    updateUndoButtons();
+    if (composingFields.has(ta) || event?.originalEvent?.isComposing) return;
+    saveDraftSoon();
     scheduleBack();
 }
 
@@ -3172,7 +3180,6 @@ async function closePanel(force = false, keepDraft = false) {
     else clearDraft();
     clearTimeout(state.typingTimer);
     clearTimeout(backTimer);
-    cancelAnimationFrame(backRaf);
     state.target = null;
     window.removeEventListener('resize', fitToViewport);
     window.visualViewport?.removeEventListener('resize', fitToViewport);
@@ -3994,7 +4001,6 @@ function pzCardInput(el, event) {
     if (f === 'content') {
         const menu = item.querySelector('.rs_pz_sentence');
         if (menu) menu.hidden = true;
-        pzFit(el);
     }
     const e = pzEntryOf(side, item.dataset.k);
     if (!e || (f === 'content' && e.marker)) return;
@@ -4002,8 +4008,21 @@ function pzCardInput(el, event) {
     pzTextEdits.delete(el);
     const edit = candidate?.inputType === event?.inputType ? candidate : null;
     pzSetField(side, e, f, el.value, true, edit);
+    if (!composingFields.has(el) && !event?.isComposing) pzScheduleCard(el);
+}
+
+function pzScheduleCard(el) {
+    const item = el.closest('.rs_pz_item');
+    if (!item) return;
+    const side = pzSideOf(item);
+    const entry = pzEntryOf(side, item.dataset.k);
+    if (!entry || (el.dataset.f === 'content' && entry.marker)) return;
     clearTimeout(pz.cmpTimer);
-    pz.cmpTimer = setTimeout(() => pzRefreshCmp(item, side, e), PZ_CMP_DELAY);
+    pz.cmpTimer = setTimeout(() => {
+        if (!el.isConnected) return;
+        if (el.dataset.f === 'content') pzFit(el);
+        pzRefreshCmp(item, side, entry);
+    }, PZ_CMP_DELAY);
 }
 
 function pzUpdatedQuotes(e, v, side, edit) {
@@ -4232,6 +4251,8 @@ function pzCardDone(el) {
     if (e[el.dataset.f] !== el.value && !el.readOnly) pzSetField(side, e, el.dataset.f, el.value, false);
     const $row = $(item).children('.rs_pz_row');
     $row.find('.rs_pz_nm').text(e.name || '（无名）');
+    clearTimeout(pz.cmpTimer);
+    if (el.dataset.f === 'content') pzFit(el);
     pzRefreshCmp(item, side, e);
     pzRenderAct();
 }
@@ -7121,6 +7142,8 @@ async function thRestore(d) {
 }
 
 function rxCloseEd() {
+    clearTimeout(rxTestTimer);
+    clearTimeout(rx.pvTimer);
     rx.ed = null;
     Object.assign(rt, { tool: null, full: false, host: null, fullEl: null, onChange: null });
     $('#rs_panel .rs_rx_ed').removeClass('rs_rx_full');
@@ -7143,7 +7166,11 @@ function rxEdValues() {
     return s;
 }
 
+let rxTestTimer = 0;
+
 function rxTest() {
+    clearTimeout(rxTestTimer);
+    clearTimeout(rx.pvTimer);
     if (!rx.ed) return;
     const s = rxEdValues();
     const bad = s.findRegex && !rxRegex(s.findRegex);
@@ -7155,7 +7182,6 @@ function rxTest() {
     const $out = $('#rs_panel .rs_rx_out').toggle(!!text);
     const note = out === null ? '' : out === text ? '（没有匹配到）' : out ? '' : '（替换后是空的）';
     if (view === 'text' || note) return $out.removeClass('rs_rx_out_html').text(note || out || '');
-    clearTimeout(rx.pvTimer);
     rx.pvTimer = setTimeout(() => rxPreview($out, out), RX_PREVIEW_WAIT);
 }
 
@@ -7206,6 +7232,8 @@ async function rxEdAct(a) {
 }
 
 function rxReset() {
+    clearTimeout(rxTestTimer);
+    clearTimeout(rx.pvTimer);
     rx.ed = null;
     rx.pick = null;
     rx.dirty = false;
@@ -9981,6 +10009,14 @@ function bindPanelEvents() {
             const inputType = e.originalEvent?.inputType;
             if (inputType) pzTextEdits.set(this, { value: this.value, start: this.selectionStart, end: this.selectionEnd, inputType });
         })
+        .on('compositionstart', '#rs_panel .rs_pz_cf', function () {
+            composingFields.add(this);
+            clearTimeout(pz.cmpTimer);
+        })
+        .on('compositionend', '#rs_panel .rs_pz_cf', function () {
+            composingFields.delete(this);
+            pzScheduleCard(this);
+        })
         .on('input', '#rs_panel .rs_pz_cf', function (e) { pzCardInput(this, e.originalEvent); })
         .on('change', '#rs_panel .rs_pz_cf', function () { pzCardDone(this); })
         .on('copy', '#rs_panel .rs_pz_ct', function (e) { pzCopyQuote(this, e.originalEvent); })
@@ -10023,7 +10059,18 @@ function bindPanelEvents() {
             $(this).toggleClass('rs_on');
             rxTest();
         })
-        .on('input', '#rs_panel .rs_rx_f, #rs_panel .rs_rx_test', rxTest)
+        .on('compositionstart', '#rs_panel .rs_rx_f, #rs_panel .rs_rx_test', function () {
+            composingFields.add(this);
+            clearTimeout(rxTestTimer);
+            clearTimeout(rx.pvTimer);
+        })
+        .on('compositionend input', '#rs_panel .rs_rx_f, #rs_panel .rs_rx_test', function (e) {
+            if (e.type === 'compositionend') composingFields.delete(this);
+            if (composingFields.has(this) || e.originalEvent?.isComposing) return;
+            clearTimeout(rxTestTimer);
+            clearTimeout(rx.pvTimer);
+            rxTestTimer = setTimeout(rxTest, 250);
+        })
         .on('click', '#rs_panel .rs_rx_view span', function () {
             settings().rxView = this.dataset.v;
             ctx().saveSettingsDebounced();
@@ -10541,6 +10588,15 @@ function bindPanelEvents() {
         .on('input', '#rs_panel .rs_lib_box .rs_lib_q', renderLib)
         .on('click', '#rs_panel .rs_lib_main', function () { useLibItem($(this).closest('.rs_lib_item').data('id')); })
         .on('click', '#rs_panel .rs_lib_del', function () { deleteLibItem($(this).closest('.rs_lib_item').data('id')); })
+        .on('compositionstart', '#rs_panel .rs_body_text', function () {
+            composingFields.add(this);
+            clearTimeout(backTimer);
+        })
+        .on('compositionend', '#rs_panel .rs_body_text', function () {
+            composingFields.delete(this);
+            saveDraftSoon();
+            scheduleBack();
+        })
         .on('input', '#rs_panel .rs_body_text', onBodyInput)
         .on('click keyup select', '#rs_panel .rs_body_text', function () {
             state.caret = { s: this.selectionStart, e: this.selectionEnd };
