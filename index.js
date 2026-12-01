@@ -3744,6 +3744,8 @@ function pzRowHtml(e, side, x = {}, editing = false) {
     const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
     const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
     const targetActions = `${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
+    const collectEntry = !e.marker && !e.libId
+        ? '<button type="button" class="rs_pz_card_btn rs_pz_entry_collect rs_plain_action" data-a="entry-collect" title="收录整条到句子库" aria-label="收录整条到句子库">收录</button>' : '';
     const tail = side === 'src'
         ? divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>'
         : radio + divEdit + targetActions;
@@ -3754,10 +3756,10 @@ function pzRowHtml(e, side, x = {}, editing = false) {
             ? '<button type="button" class="rs_pz_library_insert rs_plain_action" title="在光标处插入选中的句子">插句</button>' : '';
         const tools = e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'], '插入');
         const actions = side === 'tgt' ? radio + targetActions : '';
-        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${actions}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
+        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${actions}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
     }
     const remove = e.libId ? '<button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
-    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${remove}</div>`;
+    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${collectEntry}${remove}</div>`;
 }
 
 function pzOriginalKey(target) {
@@ -3842,10 +3844,9 @@ function pzCardHtml(e, side) {
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e, side)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
-  ${e.marker ? '' : `<div class="rs_pz_card_foot">
-    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="entry-collect">收录整条</button>
-    ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
-  </div>`}
+  ${!e.marker && side === 'tgt' ? `<div class="rs_pz_card_foot">
+    <button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>
+  </div>` : ''}
 </div>`;
 }
 
@@ -3989,7 +3990,7 @@ function pzTapItem(item, target) {
         pz.open.delete(side + key);
         return pzRefreshItem(side, key);
     }
-    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag, .rs_pz_library_del, .rs_pz_library_insert').length) return;
+    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag, .rs_pz_library_del, .rs_pz_library_insert, .rs_pz_entry_collect').length) return;
     if (side === 'src' && ($t.closest('.rs_cb_hit').length || (!pzEntryOf(side, key)?.div && !$t.closest('.rs_pz_preview').length))) {
         pzToggleSel(key);
         return pzRenderAct();
@@ -4322,11 +4323,10 @@ async function pzCardAct(btn) {
     if (a === 'entry-collect') {
         if (e.marker || e.libId) return;
         const field = item.querySelector('.rs_pz_ct');
-        if (!field) return;
         const name = item.querySelector('.rs_pz_cf[data-f="name"]')?.value.trim() || e.name || '未命名条目';
         const role = item.querySelector('.rs_pz_cf[data-f="role"]')?.value || e.role || 'system';
         const source = side === 'src' ? pz.src?.ruleName || pz.src?.fileName || pz.src?.sourceName : pz.tgt?.name;
-        await collect(field.value, [source, name].filter(Boolean).join(' / '), { name, role });
+        await collect(field?.value ?? e.content, [source, name].filter(Boolean).join(' / '), { name, role });
         await pzRefreshLibrary();
         return;
     }
@@ -10101,7 +10101,7 @@ function bindPanelEvents() {
         .on('click select', '#rs_panel .rs_pz_ct', function () { if (!this.readOnly) pzSentenceMenu(this); })
         .on('click', '#rs_panel .rs_pz_library_del', function () { pzDeleteLibrarySentence(this); })
         .on('click', '#rs_panel .rs_pz_library_insert', function () { pzInsertLibrarySentence(this); })
-        .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn', function () { pzCardAct(this); })
+        .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn, #rs_panel .rs_pz_entry_collect', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
         .on('click', '#rs_panel .rs_rx_tabs span', function () { rxSetType(this.dataset.t); })
