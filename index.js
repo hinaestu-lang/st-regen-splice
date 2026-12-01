@@ -471,7 +471,7 @@ function updateChipsById(id) {
     favMarksSoon();
 }
 
-const BRANCH_CACHE_KEY = 'regenSplice:branchMain:v3';
+const BRANCH_CACHE_KEY = 'regenSplice:branchMain:v4';
 const branchMainCache = new Map((() => {
     try {
         return Object.entries(JSON.parse(localStorage.getItem(BRANCH_CACHE_KEY) || '{}'));
@@ -542,7 +542,7 @@ async function branchChatMeta(ch, file) {
         const data = await postJson('/api/chats/get', { ch_name: ch.name, file_name: file, avatar_url: ch.avatar });
         if (!Array.isArray(data) || !data[0]) return undefined;
         const meta = {
-            parent: branchFileName(data[0].chat_metadata?.main_chat),
+            parent: branchParentName(file, data[0].chat_metadata?.main_chat),
             links: [...branchMessageLinks(data.slice(1))],
         };
         branchMainCache.set(key, meta);
@@ -552,7 +552,19 @@ async function branchChatMeta(ch, file) {
     }
 }
 
+function branchNumberedName(file) {
+    return file.match(/^(.*?) - (Branch|Checkpoint) #(\d+)$/i);
+}
+
+function branchParentName(file, value) {
+    const parent = branchFileName(value);
+    return parent === file ? '' : parent;
+}
+
 function branchApplyRecordedLinks(parents, sources) {
+    for (const [file, parent] of parents) {
+        if (parent === file) parents.set(file, '');
+    }
     const candidates = new Map();
     for (const [source, links] of sources) {
         for (const [file, floor] of links) {
@@ -570,6 +582,14 @@ function branchApplyRecordedLinks(parents, sources) {
             if (!branchLinkValid(parents, file, source)) continue;
             parents.set(file, source);
             floors.set(file, floor);
+        }
+    }
+    for (const [file, recorded] of parents) {
+        if (parents.has(recorded)) continue;
+        const parent = branchNumberedName(file)?.[1];
+        // An exact standard filename is a fallback. It does not encode the source floor.
+        if (parent && parents.has(parent) && !candidates.has(file) && branchLinkValid(parents, file, parent)) {
+            parents.set(file, parent);
         }
     }
     return floors;
@@ -685,7 +705,7 @@ function branchTreeRows(chats, parents, cur) {
     }
     const roots = chats.filter(x => !files.has(parents.get(x.file)));
     roots.sort((a, b) => Number(b.file === cur) - Number(a.file === cur));
-    for (const x of roots) walk(x, !!parents.get(x.file) || /^(?:Branch|Checkpoint) #\d+ - | - Branch #\d+$/.test(x.file));
+    for (const x of roots) walk(x, !!parents.get(x.file) || !!branchNumberedName(x.file) || /^(?:Branch|Checkpoint) #\d+ - /.test(x.file));
     for (const x of chats) if (!seen.has(x.file)) walk(x, true);
     return rows;
 }
@@ -884,8 +904,10 @@ function branchTreeRender(target) {
             <span class="rs_tree_floor" data-index="${i}" style="left:${center}px;top:${top - 24}px">${branchFloorLabel(target, x.file)}</span>` : '';
         const note = notes[branchNoteKey(target, x.file)];
         const at = x.file.match(/^(Branch|Checkpoint) #(\d+) - /);
+        const checkpoint = at?.[1] === 'Checkpoint' || branchNumberedName(x.file)?.[2].toLowerCase() === 'checkpoint';
+        const kind = checkpoint ? '存档点' : depth || at || branchNumberedName(x.file) ? '分支' : '聊天';
         const info = [x.file === target.cur ? '当前' : '', unresolved ? '来源待确认' : '',
-            at ? `${at[1] === 'Checkpoint' ? '存档点' : '分支'} · 第 ${at[2]} 楼` : depth ? '分支' : '聊天'].filter(Boolean).join(' · ');
+            at ? `${kind} · 第 ${at[2]} 楼` : kind].filter(Boolean).join(' · ');
         return `${edge}<button type="button" class="rs_tree_node" style="left:${left}px;top:${top}px" data-index="${i}" aria-pressed="${target.focus === i}"><strong>${escapeHtml(note?.title || branchLabel(x.file))}</strong><small>${escapeHtml(info)}</small><span class="rs_tree_node_excerpt">${escapeHtml(branchExcerpt(note?.note || x.last, 54))}</span></button>`;
     }).join('');
     const row = target.rows[target.focus];
@@ -939,7 +961,7 @@ async function branchTreeLoad(target) {
             panel.html('<div class="rs_empty">聊天已切换，请重新打开分支管理</div>');
             return;
         }
-        const liveParent = branchFileName(ctx().chatMetadata?.main_chat);
+        const liveParent = branchParentName(target.cur, ctx().chatMetadata?.main_chat);
         if (liveParent) parents.set(target.cur, liveParent);
         const liveLinks = branchMessageLinks(ctx().chat || []);
         const savedLinks = new Map(sources.get(target.cur));
