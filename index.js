@@ -2219,22 +2219,25 @@ function sourceLabel(where) {
     return [kind, t.subtitle?.replace(/<[^>]+>/g, ''), where ?? t.refs?.[state.ref]?.label].filter(Boolean).join(' ');
 }
 
-async function collect(text, from) {
-    text = String(text).trim();
-    if (!text) {
+async function collect(text, from, entry = null) {
+    text = String(text);
+    if (!entry) text = text.trim();
+    if (!text.trim()) {
         toastr.warning('没有可收藏的文字');
         return;
     }
-    const item = { id: pzUid(), text, from, time: Date.now() };
+    const item = { id: pzUid(), text, from, time: Date.now(), ...(entry ? { entry } : {}) };
     const max = Math.max(10, parseInt(settings().libMax) || DEFAULTS.libMax);
     let alreadySaved = false;
     const saved = await idbUpdate('library', list => {
-        alreadySaved = list.some(x => x.text === text);
+        alreadySaved = list.some(x => x.text === text && (entry
+            ? x.entry?.name === entry.name && x.entry?.role === entry.role && x.from === from
+            : !x.entry));
         return alreadySaved ? list : [item, ...list].slice(0, max);
     });
-    if (!saved) return toastr.error('句子未能收录');
-    if (alreadySaved) return toastr.info('素材库里已经有这句了');
-    toastr.success('已收进素材库');
+    if (!saved) return toastr.error(entry ? '条目未能收录' : '句子未能收录');
+    if (alreadySaved) return toastr.info(entry ? '句子库里已经有这条了' : '素材库里已经有这句了');
+    toastr.success(entry ? '整条已收进句子库' : '已收进素材库');
     if (boxOpen('lib')) renderLib();
 }
 
@@ -3571,8 +3574,8 @@ async function pzLoadFile(file) {
 
 async function pzLibraryEntries() {
     return (await getLib()).map(item => ({
-        key: 'l:' + item.id, libId: item.id, name: item.text.trim().slice(0, 24), content: item.text,
-        from: item.from || '未记录出处', role: 'system', enabled: false,
+        key: 'l:' + item.id, libId: item.id, name: item.entry?.name || item.text.trim().slice(0, 24), content: item.text,
+        from: item.from || '未记录出处', role: item.entry?.role || 'system', enabled: false,
     }));
 }
 
@@ -3839,7 +3842,8 @@ function pzCardHtml(e, side) {
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
   ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e, side)}</div>
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
-  ${e.marker || side !== 'tgt' ? '' : `<div class="rs_pz_card_foot">
+  ${e.marker ? '' : `<div class="rs_pz_card_foot">
+    <button type="button" class="rs_pz_card_btn rs_plain_action" data-a="entry-collect">收录整条</button>
     ${side === 'tgt' ? '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>' : ''}
   </div>`}
 </div>`;
@@ -4254,7 +4258,7 @@ async function pzSentenceAct(button) {
 
 async function pzDeleteLibrarySentence(button) {
     const entry = pzEntryOf('src', button.closest('.rs_pz_item').dataset.k);
-    if (!entry?.libId || !(await askConfirm('从句子库删除这句？'))) return;
+    if (!entry?.libId || !(await askConfirm('从句子库移除这项收录？'))) return;
     if (!await idbUpdate('library', list => list.filter(x => x.id !== entry.libId))) return toastr.error('句子未能删除');
     await pzRefreshLibrary();
     toastr.success('已删除句子');
@@ -4315,6 +4319,17 @@ async function pzCardAct(btn) {
     if (!e) return;
     const a = btn.dataset.a;
     if (a === 'sentence-collect') return pzSentenceAct(btn);
+    if (a === 'entry-collect') {
+        if (e.marker || e.libId) return;
+        const field = item.querySelector('.rs_pz_ct');
+        if (!field) return;
+        const name = item.querySelector('.rs_pz_cf[data-f="name"]')?.value.trim() || e.name || '未命名条目';
+        const role = item.querySelector('.rs_pz_cf[data-f="role"]')?.value || e.role || 'system';
+        const source = side === 'src' ? pz.src?.ruleName || pz.src?.fileName || pz.src?.sourceName : pz.tgt?.name;
+        await collect(field.value, [source, name].filter(Boolean).join(' / '), { name, role });
+        await pzRefreshLibrary();
+        return;
+    }
     if (a === 'del') {
         if (!(await askConfirm(`从「${pz.tgt.name}」里删掉「${e.name}」？保存前可以撤回`))) return;
         pzPush();
