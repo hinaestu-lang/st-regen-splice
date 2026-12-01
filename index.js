@@ -1638,7 +1638,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button>${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -1654,7 +1654,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_DEL}</div>${wiSchemeControls(schemes)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_DEL}</div>${wiSchemeControls(schemes)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
         book,
@@ -1908,7 +1908,56 @@ async function wiDeleteBook() {
     else closePanel(true);
 }
 
+function wiDepthGroups(entries) {
+    const groups = new Map();
+    for (const entry of entries) {
+        const pos = Number(entry.position ?? 0);
+        const configured = Number(entry.depth ?? 4);
+        const depth = pos === 4 && Number.isFinite(configured) ? configured : null;
+        const key = `${pos}:${depth}`;
+        if (!groups.has(key)) groups.set(key, { pos, depth, items: [], off: 0 });
+        const group = groups.get(key);
+        group.items.push(entry);
+        if (entry.disable) group.off++;
+    }
+    return [...groups.values()].sort((a, b) => a.pos - b.pos || (a.depth ?? Infinity) - (b.depth ?? Infinity));
+}
+
+async function wiDepthToggle(button) {
+    const target = state.target;
+    if (target?.kind !== 'world') return;
+    const existing = $('#rs_panel .rs_wi_depth');
+    if (existing.length) {
+        existing.remove();
+        button.setAttribute('aria-expanded', 'false');
+        return;
+    }
+    $('#rs_panel .rs_wfind').remove();
+    button.setAttribute('aria-expanded', 'true');
+    const view = $('<section class="rs_wi_depth" aria-label="世界书深度总览">正在读取条目…</section>').insertAfter('#rs_panel .rs_pickers')[0];
+    try {
+        const data = await ctx().loadWorldInfo(target.book);
+        if (!view.isConnected || state.target !== target) return;
+        if (!data?.entries) throw Error('World info entries unavailable');
+        const groups = wiDepthGroups(pzWorldList(data));
+        const max = groups.reduce((n, group) => Math.max(n, group.items.length), 1);
+        view.innerHTML = groups.length ? groups.map(({ pos, depth, items, off }) => {
+            const label = pos === 4 ? (depth === null ? '深度未知' : `深度 ${depth}`) : (GEN_WI_POS[pos] || '位置未知');
+            const on = items.length - off;
+            return `<details class="rs_wi_depth_group">
+                <summary><span>${escapeHtml(label)}</span><span class="rs_wi_depth_bar" aria-hidden="true"><i style="width:${on / max * 100}%"></i><i style="width:${off / max * 100}%"></i></span>
+                <small>${on} 启用${off ? ` · ${off} 禁用` : ''}</small></summary>
+                ${items.map(entry => `<button type="button" class="rs_wi_depth_entry" data-uid="${escapeHtml(entry.uid)}">${escapeHtml(wiName(entry))}${entry.disable ? '（禁用）' : ''}</button>`).join('')}
+            </details>`;
+        }).join('') : '这本世界书没有条目';
+    } catch {
+        if (view.isConnected) view.textContent = '读取世界书失败，关掉总览后可以重试';
+    }
+}
+
 function wfindToggle() {
+    $('#rs_panel .rs_wi_depth').remove();
+    $('#rs_panel .rs_wi_depth_toggle').attr('aria-expanded', 'false');
     if ($('#rs_panel .rs_wfind').length) return $('#rs_panel .rs_wfind').remove();
     wfind.all = false;
     $('#rs_panel .rs_pickers').after(`<div class="rs_wfind">
@@ -2729,6 +2778,7 @@ function showTarget(t) {
     ensureShell();
     clearTimeout(backTimer);
     state.showChanges = true;
+    $('#rs_panel .rs_wi_depth').remove();
     $('#rs_panel').removeClass('rs_ref_open');
     $('#rs_panel .rs_body_removed').prop('hidden', true).empty();
     $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
@@ -9834,6 +9884,11 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_editor_full', function () {
             toggleEditorSize(this.matches('.rs_active_full') ? focusedEditor : quickField(this), this);
+        })
+        .on('click', '#rs_panel .rs_wi_depth_toggle', function () { wiDepthToggle(this); })
+        .on('click', '#rs_panel .rs_wi_depth_entry', function () {
+            const { book } = state.target;
+            switchTarget(() => worldTarget(book, this.dataset.uid));
         })
         .on('click', '#rs_panel .rs_wi_sort', function () {
             const select = $('#rs_panel [data-pick="entry"]')[0];

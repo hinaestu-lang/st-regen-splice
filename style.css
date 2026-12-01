@@ -3869,3 +3869,22 @@ body > #rs_cp {
     #rs_panel .rs_tree_story { grid-column: 1 / -1; }
     #rs_panel .rs_tree_detail { border-block-start: 0; border-inline-start: 1px solid var(--rs-line); }
 }
+
+#rs_panel .rs_wi_depth {
+    flex: none; max-height: 36%; overflow: auto; padding: 4px 12px;
+    border-bottom: 1px solid var(--rs-line);
+}
+#rs_panel .rs_wi_depth_toggle { white-space: nowrap; flex: none; }
+#rs_panel .rs_wi_depth_group + .rs_wi_depth_group { border-top: 1px solid var(--rs-line); }
+#rs_panel .rs_wi_depth_group summary {
+    display: grid; grid-template-columns: minmax(68px, auto) minmax(20px, 1fr) auto;
+    align-items: center; gap: 8px; padding: 8px 0; cursor: pointer;
+}
+#rs_panel .rs_wi_depth_group small { white-space: nowrap; }
+#rs_panel .rs_wi_depth_bar { display: flex; height: 7px; background: var(--rs-soft); border-radius: 6px; overflow: hidden; }
+#rs_panel .rs_wi_depth_bar i:first-child { background: var(--rs-accent); }
+#rs_panel .rs_wi_depth_bar i:last-child { background: color-mix(in srgb, currentColor 32%, transparent); }
+#rs_panel .rs_wi_depth_entry {
+    display: block; width: 100%; text-align: start; font: inherit; color: inherit;
+    background: transparent; padding: 6px 8px; border: 0; cursor: pointer;
+}
