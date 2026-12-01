@@ -8174,6 +8174,12 @@ function genWiTag(e) {
 
 const GEN_SOURCE_ORDER = ['世界书', '预设', '插件注入', '聊天记录', '人设', '角色卡', '酒馆内置', '来源不明'];
 
+function genMatchedWorldEntries(parts) {
+    return new Set(parts.filter(part => genSource(part.src) === '世界书' &&
+        part.id?.startsWith('wi:') && part.msgs.some(message => message.text?.trim()))
+        .map(part => part.id));
+}
+
 function genGroupHtml(r) {
     const groups = new Map(GEN_SOURCE_ORDER.map(src => [src, []]));
     const query = gen.keyword.trim().toLowerCase();
@@ -8186,8 +8192,9 @@ function genGroupHtml(r) {
         groups.get(src).push([i, p]);
     });
     const books = new Map();
-    const hasSentLore = r.parts.some(p => genSource(p.src) === '世界书' && p.msgs.some(m => m.text?.trim()));
-    if (!hasSentLore) r.wi.forEach((entry, index) => {
+    const matchedLore = genMatchedWorldEntries(r.parts);
+    r.wi.forEach((entry, index) => {
+        if (entry.uid != null && matchedLore.has(`wi:${entry.world}:${entry.uid}`)) return;
         const name = entry.world || '未识别世界书';
         const fields = [name, '世界书', entry.name, entry.content, ...entry.keys];
         if (query && !fields.some(field => String(field ?? '').toLowerCase().includes(query))) return;
@@ -8200,14 +8207,14 @@ function genGroupHtml(r) {
         const open = query ? !gen.searchClosed.has(key) : gen.groups.has(key);
         const rows = open ? entries.map(([entry, index]) => {
             const id = `${r.id}:w${index}`;
-            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, gen.exp.has(id) ? `<pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>` : '')}</div></div>`;
+            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, gen.exp.has(id) ? `<div class="rs_fav_note">条目正文 · 未匹配到发送原文</div><pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>` : '')}</div></div>`;
         }).join('') : '';
-        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(key)}">${open ? '▾' : '▸'} 世界书 · ${escapeHtml(name)} · ${entries.length} 条</button>${rows}</section>`);
+        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(key)}">${open ? '▾' : '▸'} 世界书 · ${escapeHtml(name)} · 触发但未匹配 ${entries.length} 条</button>${rows}</section>`);
     }
     for (const [src, parts] of groups) {
         if (!parts.length) continue;
         const open = query ? !gen.searchClosed.has(src) : gen.groups.has(src);
-        const name = escapeHtml(src === '世界书' ? '世界书 · 实际发送的提示词' : src);
+        const name = escapeHtml(src === '世界书' ? '世界书 · 已识别的发送片段' : src);
         const rows = open ? parts.map(([i, p]) => {
             const k = `${r.id}:p${i}`;
             const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
@@ -8273,7 +8280,7 @@ async function genRender() {
         const where = x.mesid != null ? `第 ${x.mesid} 楼` : GEN_TYPES[x.type] || x.type;
         const all = x.parts.flatMap(p => p.msgs);
         const sel = r && x.id === r.id ? ' rs_pz_sel' : '';
-        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
+        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书触发记录 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
     };
     const listHtml = `<div class="rs_gen_list_pane"><div class="rs_fav_note">新生成的正文保留最近 ${GEN_KEEP} 次</div><div class="rs_pz_list">${allList.map(row).join('') || '<div class="rs_empty">暂无生成记录</div>'}</div></div>`;
 
