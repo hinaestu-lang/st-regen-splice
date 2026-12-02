@@ -6807,7 +6807,14 @@ const TY_SAY_MARKS = ['「」', '『』'];
 const TY_SLIDERS = [['size', '字号', 8, 36, 1, 'px', 16], ['lh', '行高', 0.8, 3, 0.05, '', 1.5], ['gap', '段间距', 0, 3, 0.05, 'em', 0.5], ['indent', '首行缩进', -2, 4, 0.25, 'em', 0], ['ls', '字间距', -0.15, 0.3, 0.01, 'em', 0]];
 const TY_PARAGRAPH = { 'font-size': '字号', 'line-height': '行高', margin: '段间距', 'margin-block': '段间距', 'margin-top': '上段距', 'margin-bottom': '下段距', 'margin-block-start': '上段距', 'margin-block-end': '下段距', 'text-indent': '首行缩进', 'letter-spacing': '字间距', 'word-spacing': '词间距', 'text-align': '对齐' };
 const TY_INLINE_TEXT = { 'font-weight': '字重', 'font-style': '字形', 'text-decoration': '装饰线', 'text-decoration-line': '装饰线', 'text-transform': '文字变换' };
-const TF_PROPERTIES = { font: '字体简写', 'font-size': '字号', 'line-height': '行高', 'font-family': '字体', 'font-weight': '字重', 'font-style': '字形', 'font-stretch': '字宽', 'font-variant': '变体', 'font-feature-settings': 'OpenType 特性', 'font-variation-settings': '可变字体轴', 'font-size-adjust': '字号比例', 'font-optical-sizing': '光学尺寸' };
+const TF_PROPERTIES = { font: '字体简写', 'font-family': '字体' };
+const tfIsText = ({ sel }) => sel.split(',').some(selector => {
+    const path = selector.trim();
+    const target = path.split(/\s+→\s+|\s+|[>+~]/).filter(Boolean).at(-1) || '';
+    if (/^(?:html|body|:root|\.mes_text|\.markdown)$/i.test(path)) return true;
+    if (!/^(?:&)?(?:\.mes_text|\.markdown|\.rsty-(?:say|think)|p|h[1-6]|q|blockquote|strong|b|em|i|code|pre|li)(?:$|[.#:[\])])/i.test(target)) return false;
+    return path === target || /\.(?:mes_text|markdown)\b/.test(path) || /#chat\b/.test(path);
+});
 const TY_SKIP = 'q, code, pre, script, style, textarea, .rsty-think, .rsty-say, .rs_inline_box';
 const TY_FONT_EXT = /\.(?:ttf|otf|woff2?)(?:[?#]|$)/i;
 const TY_SAMPLE = '<p>他推开门，屋里没开灯。</p><p>“你怎么才来？”她问。（他身上有雨的味道。）</p><p><em>她伸手把灯打开了。</em></p><h4>小标题</h4>';
@@ -7264,8 +7271,7 @@ function tfFonts() {
 function tfRender() {
     const st = tyState();
     const fonts = tfFonts();
-    const rules = tyCssRuleGroups(TF_PROPERTIES, d => !/^@font-face/i.test(d.sel) &&
-        (!['font-size', 'line-height'].includes(d.name.toLowerCase()) || !tyIsParagraph(d)));
+    const rules = tyCssRuleGroups(TF_PROPERTIES, tfIsText);
     const $m = $('#rs_panel .rs_bz_main');
     const sel = (k, label) => {
         const cur = tyOf(st, k).replace(/^["']|["'].*$/g, '');
@@ -7273,13 +7279,13 @@ function tfRender() {
     };
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>CSS 字体样式</b></div>${rules || '<div class="rs_ty_hint">没有找到字体样式声明</div>'}</div>
-  <details class="rs_ty_role rs_tf_assign"><summary>聊天字体覆盖</summary>${sel('font-body', '正文')}${sel('say-font', '对话')}${sel('think-font', '心理')}${sel('act-font', '动作')}${sel('font-title', '标题')}</details>
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>字体</b><span class="rs_ty_hint">${fonts.length ? `${fonts.length} 种` : '还没有，下面加一个'}</span></div>
+  <div class="rs_ty_role">${sel('font-body', '全局正文')}</div>
+  ${rules ? `<div class="rs_ty_role"><div class="rs_ty_rh"><b>正文和 Markdown 的 CSS 字体</b></div>${rules}</div>` : ''}
+  <details class="rs_ty_role rs_tf_assign"><summary>添加或管理字体${fonts.length ? ` · ${fonts.length}` : ''}</summary>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
     <div class="rs_bz_foot rs_tf_add"><span class="rs_pz_card_btn rs_tf_up">上传字体文件</span><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span><input type="file" class="rs_tf_file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
-  </div>
+  </details>
 </div>`);
     tyCssRulePreviews($m[0]);
     tyWrap($m.find('.rsty-sample')[0]);
