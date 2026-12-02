@@ -5515,7 +5515,7 @@ function rxOpenEd(id) {
 }
 
 const rt = { tool: null, full: false, undo: [], fi: 0, imgs: [], cols: [], host: null, fullEl: null, onChange: null };
-const RT_IMG = /https?:\/\/[^\s"'`<>()\\]+/g;
+const RT_IMG = /data:image\/(?:png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/]+={0,2}|https?:\/\/[^\s"'`<>()\\]+/g;
 const RT_COLOR = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])|\b(?:rgba?|hsla?)\([^()]*\)/g;
 const rtTa = () => rt.host?.querySelector('.rs_rx_reptext') || null;
 const rt$ = sel => $(rt.host).find(sel);
@@ -5524,6 +5524,10 @@ function rtImgHits(text) {
     const out = [];
     for (const m of text.matchAll(RT_IMG)) {
         const u = m[0].replace(/[.,;:!?]+$/, '');
+        if (u.startsWith('data:image/')) {
+            out.push({ s: u, i: m.index });
+            continue;
+        }
         const before = text.slice(Math.max(0, m.index - 12), m.index);
         if (/\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)(?:[?#]|$)/i.test(u) || /(?:url\(\s*["']?|src\s*=\s*["']?)$/i.test(before)) out.push({ s: u, i: m.index });
     }
@@ -5606,7 +5610,7 @@ function rtToolHtml() {
     if (rt.tool === 'find') return `<div class="rs_rx_fb"><input type="text" class="rs_rx_fq" placeholder="查找"><span class="rs_rx_fn"></span><span class="rs_icon fa-solid fa-chevron-up rs_rx_fx" data-x="prev"></span><span class="rs_icon fa-solid fa-chevron-down rs_rx_fx" data-x="next"></span></div>
 <div class="rs_rx_fb"><input type="text" class="rs_rx_fr" placeholder="替换成"><span class="rs_chip rs_rx_fx" data-x="one">替换</span><span class="rs_chip rs_rx_fx" data-x="all">全部</span></div>`;
     if (rt.tool === 'img') {
-        return rt.imgs.length ? rt.imgs.map((x, i) => `<div class="rs_rx_irow" data-i="${i}"><img class="rs_rx_ithumb" src="${escapeHtml(x.s)}" loading="lazy" referrerpolicy="no-referrer" alt=""><input type="url" class="rs_rx_iu" value="${escapeHtml(x.s)}"><span class="rs_rx_cnt">${x.ords.length > 1 ? `×${x.ords.length}` : ''}</span><span class="rs_icon fa-solid fa-paste rs_rx_ipaste" title="粘贴新链接"></span></div>`).join('')
+        return rt.imgs.length ? rt.imgs.map((x, i) => `<div class="rs_rx_irow" data-i="${i}"><img class="rs_rx_ithumb" src="${escapeHtml(x.s)}" loading="lazy" referrerpolicy="no-referrer" alt=""><input type="url" class="rs_rx_iu" aria-label="替换图片链接" placeholder="${x.s.startsWith('data:') ? '本地图片' : '图片链接'}" value="${x.s.startsWith('data:') ? '' : escapeHtml(x.s)}"><button type="button" class="rs_plain_action rs_rx_iupload">上传</button><input type="file" class="rs_rx_ifile" accept="image/*" hidden><span class="rs_rx_cnt">${x.ords.length > 1 ? `×${x.ords.length}` : ''}</span><span class="rs_icon fa-solid fa-paste rs_rx_ipaste" title="粘贴新链接"></span></div>`).join('')
             : '<div class="rs_rx_none">没找到图片链接</div>';
     }
     if (rt.tool === 'color') {
@@ -5716,6 +5720,21 @@ function rtImgSet(row, url) {
     const text = rtTa().value;
     rtSet(rtSwap(text, rtImgHits(text), x.ords, url));
     rtTbox();
+}
+
+async function rtImgUpload(row, file) {
+    if (!file) return;
+    if (!/^image\//i.test(file.type)) return toastr.warning('请选择图片文件');
+    const field = rtTa();
+    if (!field) return;
+    const before = field.value;
+    try {
+        const image = await imageToDataUrl(file, 1200, 'image/webp');
+        if (!row.isConnected || rtTa() !== field || field.value !== before) return;
+        rtImgSet(row, image);
+    } catch {
+        if (row.isConnected) toastr.error('图片读取失败');
+    }
 }
 
 async function rtImgPaste(row) {
@@ -6943,7 +6962,7 @@ async function tyUploadImage(file, input) {
     if (!/^image\//i.test(file.type)) return toastr.warning('请选择图片文件');
     const blocks = bz.blocks;
     try {
-        const url = await imageToDataUrl(file, 1200, 'image/jpeg');
+        const url = await imageToDataUrl(file, 1200, 'image/webp');
         if (state.target?.kind === 'css' && bz.tab === 'ty' && bz.blocks === blocks && input.isConnected) tyApplyImage(url);
     } catch {
         if (input.isConnected) toastr.error('图片读取失败');
@@ -10403,6 +10422,14 @@ function bindPanelEvents() {
         .on('keydown', '#rs_panel .rs_rx_iu', function (e) {
             if (e.key === 'Enter') this.blur();
         })
+        .on('click', '#rs_panel .rs_rx_iupload', function () {
+            this.closest('.rs_rx_irow').querySelector('.rs_rx_ifile').click();
+        })
+        .on('change', '#rs_panel .rs_rx_ifile', function () {
+            const file = this.files?.[0];
+            this.value = '';
+            rtImgUpload(this.closest('.rs_rx_irow'), file);
+        })
         .on('click', '#rs_panel .rs_rx_ipaste', function () { rtImgPaste(this.closest('.rs_rx_irow')); })
         .on('click', '#rs_panel .rs_rx_crow .rs_rx_sw', function () { rtColorPick(this.closest('.rs_rx_crow')); })
         .on('click', '#rs_panel .rs_bz_tabs span', function () {
@@ -11354,12 +11381,16 @@ function imageToDataUrl(file, max = Math.max(64, parseInt(settings().ballImageSi
             const img = new Image();
             img.onerror = () => rej(new Error('图片读取失败'));
             img.onload = () => {
-                const scale = Math.min(1, max / Math.max(img.width, img.height));
-                const canvas = document.createElement('canvas');
-                canvas.width = Math.round(img.width * scale);
-                canvas.height = Math.round(img.height * scale);
-                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                res(canvas.toDataURL(format, 0.84));
+                try {
+                    const scale = Math.min(1, max / Math.max(img.width, img.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                    res(canvas.toDataURL(format, 0.84));
+                } catch (error) {
+                    rej(error);
+                }
             };
             img.src = reader.result;
         };
