@@ -338,7 +338,7 @@ async function buildRefs(key, initial) {
     versions.forEach(v => refs.push({ label: `★ ${v.name}`, text: v.text, verId: v.id }));
     for (let i = snaps.length - 1; i >= 0; i--) {
         const sn = snaps[i];
-        if (sn.text !== initial) refs.push({ label: `存档 ${fmtTime(sn.time)}`, text: sn.text, snapIdx: i, time: sn.time });
+        refs.push({ label: `存档 ${fmtTime(sn.time)}`, text: sn.text, snapIdx: i, time: sn.time });
     }
     return refs;
 }
@@ -2633,7 +2633,7 @@ function ensureShell() {
       <div class="rs_bar_title">参考</div>
 
       <div class="rs_icon rs_use fa-solid fa-file-import" title="整篇换成这一版"></div>
-      <div class="rs_icon rs_ver_del fa-solid fa-trash-can" title="删除"></div>
+      <button type="button" class="rs_plain_action rs_ver_del" title="删除所选存档">删存档</button>
       <div class="rs_icon rs_snap_clear fa-solid fa-broom" title="清空全部存档"></div>
       <select class="rs_ref text_pole"></select>
     </div>
@@ -2958,15 +2958,20 @@ function fillRefSelect(idx) {
 function updateRefButtons() {
     const t = state.target;
     const r = t?.refs[state.ref];
-    const title = r?.verId ? '删除这个版本' : r?.snapIdx !== undefined ? '删除这个存档' : '删除这一楼的这个版本';
-    $('#rs_panel .rs_ver_del').toggle(!!r && (!!r.verId || r.snapIdx !== undefined || r.swipe !== undefined)).attr('title', title);
+    const label = r?.snapIdx !== undefined ? '删存档' : '删版本';
+    $('#rs_panel .rs_ver_del').toggle(!!r && (!!r.verId || r.snapIdx !== undefined || r.swipe !== undefined)).text(label);
     $('#rs_panel .rs_snap_clear').toggle(!!t?.refs.some(x => x.snapIdx !== undefined));
 }
 
 async function refreshRefs(selectVerId) {
     const t = state.target;
-    t.refs = await buildRefs(t.key, t.initial);
-    let idx = selectVerId ? t.refs.findIndex(r => r.verId === selectVerId) : Math.min(state.ref, t.refs.length - 1);
+    const selected = t.refs[state.ref];
+    const refs = await buildRefs(t.key, t.refs[0]?.text ?? t.initial);
+    if (state.target !== t) return;
+    t.refs = refs;
+    let idx = selectVerId ? refs.findIndex(r => r.verId === selectVerId) : refs.findIndex(r =>
+        selected?.verId ? r.verId === selected.verId : selected?.originalVersion ? r.originalVersion :
+            selected?.snapIdx !== undefined && r.snapIdx !== undefined && r.time === selected.time && r.text === selected.text);
     if (idx < 0) idx = 0;
     state.ref = idx;
     state.used = new Set();
@@ -3007,8 +3012,8 @@ async function deleteVersion() {
     } else if (r.snapIdx !== undefined) {
         if (!(await askConfirm(`删除「${r.label}」？可以在回收站找回`))) return;
         const arr = await getSnaps(t.key);
-        if (arr[r.snapIdx]?.time === r.time) {
-            const item = arr[r.snapIdx];
+        const item = arr.find(snap => snap.time === r.time && snap.text === r.text);
+        if (item) {
             if (!await binAdd({ type: 'snap', label: r.label, sub: unHtml(t.subtitle), data: { key: t.key, items: [item] } })) return toastr.error('回收站备份失败，存档已保留');
             if (!await idbUpdate(t.key, list => list.filter(x => x.time !== item.time || x.text !== item.text))) return toastr.error('存档未能删除');
         } else return toastr.info('这条存档已改变');
@@ -3027,8 +3032,10 @@ async function deleteVersion() {
         toastr.success('已删除');
         return;
     } else return;
-    state.ref = 0;
-    await refreshRefs();
+    if (state.target === t) {
+        state.ref = 0;
+        await refreshRefs();
+    }
 }
 
 async function clearSnaps() {
@@ -3360,13 +3367,8 @@ async function onSave() {
     const isNew = t.saveLabel === '新建';
     t.initial = text;
     if (isNew) reloadCurrent();
-    else {
-        if (t.originalSaved && !t.refs.some(ref => ref.originalVersion)) {
-            t.refs.push({ label: '原版', text: t.original, originalVersion: true });
-            fillRefSelect(state.ref);
-        }
-        renderBack();
-    }
+    else if (t.key) await refreshRefs();
+    else renderBack();
 }
 
 async function reloadCurrent() {
@@ -9264,20 +9266,7 @@ async function shelfChatAct(a, fid) {
         return;
     }
     if (a === 'ren') {
-        const name = String(await pzAskText('聊天新名字', fid)).replace(/\.jsonl$/, '').trim();
-        if (!name || name === fid) return;
-        if (shelf.chats.some(x => x.file_id === name)) return toastr.warning('已经有同名的聊天了');
-        const res = await apiPost('/api/chats/rename', { is_group: false, avatar_url: avatar, original_file: `${fid}.jsonl`, renamed_file: `${name}.jsonl` });
-        const data = res?.ok ? await res.json().catch(() => ({})) : null;
-        if (!data || data.error) return toastr.error('改名失败');
-        const next = data.sanitizedFileName || name;
-        if (ch.chat === fid) {
-            ch.chat = next;
-            await postCharUpdate({ avatar, chat: next });
-            if (isCurChar) $('#selected_chat_pole').val(next);
-        }
-        if (isOpen) await c.reloadCurrentChat?.();
-        toastr.success('改好了');
+        if (!await renameChatFile({ avatar, file_id: fid, owner: ch.name }, shelf.chats)) return;
     }
     if (a === 'del') {
         if (isOpen) return toastr.warning('这个聊天正开着，先切到别的聊天再删');
@@ -11424,7 +11413,70 @@ function applyLook() {
 }
 
 const CC_PREVIEW = 40;
-const cc = { list: [], sel: new Set(), badOnly: true, open: new Set() };
+const cc = { list: [], sel: new Set(), badOnly: false, open: new Set(), renaming: false };
+
+async function renameChatFile(x, files) {
+    const current = x.file_id;
+    if (!current) return false;
+    const name = (await pzAskText('聊天新名字', current)).replace(/\.jsonl$/i, '').trim();
+    if (!name || name === current) return false;
+    if (/[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.+$/.test(name)) {
+        toastr.warning('聊天名含有文件名不能使用的字符');
+        return false;
+    }
+    const normalized = value => String(value).normalize('NFC').toLowerCase();
+    if (files.some(file => file.file_id !== current && normalized(file.file_id) === normalized(name) &&
+        (x.group ? file.group : !file.avatar || file.avatar === x.avatar))) {
+        toastr.warning('已经有同名聊天了');
+        return false;
+    }
+    const c = ctx();
+    const isOpen = c.getCurrentChatId?.() === current &&
+        (x.group ? String(c.groupId) === String(x.group) : !c.groupId && currentChar()?.avatar === x.avatar);
+    if (isOpen && $('#mes_stop').is(':visible')) {
+        toastr.warning('请等当前聊天生成结束再改名');
+        return false;
+    }
+    if (x.group) {
+        try {
+            const { renameGroupOrCharacterChat } = await import('/script.js');
+            if (typeof renameGroupOrCharacterChat !== 'function') throw Error('Group chat rename unavailable');
+            await renameGroupOrCharacterChat({ groupId: x.group, oldFileName: current, newFileName: name });
+            return true;
+        } catch {
+            toastr.error('当前酒馆无法从这里改群聊名');
+            return false;
+        }
+    }
+    const character = c.characters.find(ch => ch.avatar === x.avatar);
+    if (!character) return false;
+    const res = await apiPost('/api/chats/rename', { is_group: false, avatar_url: x.avatar, original_file: `${current}.jsonl`, renamed_file: `${name}.jsonl` });
+    const data = res?.ok ? await res.json().catch(() => null) : null;
+    if (!data || data.error) {
+        toastr.error('改名失败');
+        return false;
+    }
+    const next = data.sanitizedFileName || name;
+    if (character.chat === current) {
+        character.chat = next;
+        await postCharUpdate({ avatar: x.avatar, chat: next });
+        if (character === currentChar()) $('#selected_chat_pole').val(next);
+    }
+    if (isOpen && character === currentChar()) await c.reloadCurrentChat?.();
+    toastr.success('聊天已改名');
+    return true;
+}
+
+async function ccRename(key) {
+    const x = cc.list.find(file => file.key === key);
+    if (!x || cc.renaming) return;
+    cc.renaming = true;
+    try {
+        if (await renameChatFile(x, cc.list)) await ccLoad();
+    } finally {
+        cc.renaming = false;
+    }
+}
 
 async function ccLoad() {
     const c = ctx();
@@ -11494,7 +11546,7 @@ function ccRenderList() {
     const row = x => {
         const tags = [x.missing && '角色不存在', !x.missing && x.bad && '可能损坏'].filter(Boolean).map(t => `<span class="rs_pz_tag rs_pz_diff">${t}</span>`).join('');
         const pv = `${x.chat_items || 0} 条 · ${x.file_size || ''} · ${String(x.mes || '').replace(/\s+/g, ' ').slice(0, CC_PREVIEW)}`;
-        return `<div class="rs_pz_row rs_cc_row${cc.sel.has(x.key) ? ' rs_pz_sel' : ''}" data-k="${escapeHtml(x.key)}"><span class="rs_cb_hit"><span class="rs_cb"></span></span><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.file_name.replace(/\.jsonl$/, ''))}</span>${tags}</div><div class="rs_pz_pv">${escapeHtml(pv)}</div></div></div>`;
+        return `<div class="rs_pz_row rs_cc_row${cc.sel.has(x.key) ? ' rs_pz_sel' : ''}" data-k="${escapeHtml(x.key)}"><span class="rs_cb_hit"><span class="rs_cb"></span></span><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.file_name.replace(/\.jsonl$/, ''))}</span>${tags}</div><div class="rs_pz_pv">${escapeHtml(pv)}</div></div>${x.missing ? '' : '<button type="button" class="rs_plain_action rs_cc_rename">改名</button>'}</div>`;
     };
     const html = order.map(o => {
         const items = groups.get(o.id);
@@ -11613,7 +11665,7 @@ function renderSettings() {
       <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
       <div class="rs_set_h">聊天文件</div>
       
-      <div class="menu_button rs_cc_load">检查聊天文件</div>
+      <div class="menu_button rs_cc_load">聊天文件管理</div>
       <div class="rs_cc"></div>
 </div>`);
 
@@ -11751,8 +11803,9 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
     });
     $('#rs_panel .rs_cc_load').on('click', ccLoad);
-    $('#rs_panel .rs_cc').on('click', '.rs_cc_row', function () {
+    $('#rs_panel .rs_cc').on('click', '.rs_cc_row', function (e) {
         const k = this.dataset.k;
+        if ($(e.target).closest('.rs_cc_rename').length) return ccRename(k);
         flip(cc.sel, k);
         ccRenderList();
     }).on('click', '.rs_cc_head', function (e) {
