@@ -7817,7 +7817,7 @@ const GEN_WI_POS = ['角色前', '角色后', '作者注释前', '作者注释�
 const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文' };
 const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展' };
 const GEN_TC = [['instruction', '系统提示', '预设'], ['charDescription', '角色描述', '角色卡'], ['charPersonality', '角色性格', '角色卡'], ['scenarioText', '场景', '角色卡'], ['userPersona', '用户人设', '人设'], ['worldInfoString', '世界书', '世界书'], ['examplesString', '对话示例', '角色卡'], ['summarizeString', '总结', '扩展'], ['authorsNoteString', '作者注释', '扩展'], ['chatVectorsString', '向量记忆', '扩展'], ['dataBankVectorsString', '资料库', '扩展'], ['mesSendString', '聊天记录', '聊天']];
-const gen = { list: [], saved: null, cur: null, open: null, keyword: '', view: 'group', presetPreview: null, groups: new Set(), searchClosed: new Set(), exp: new Set() };
+const gen = { list: [], saved: null, cur: null, open: null, chatGroups: new Map(), keyword: '', view: 'group', presetPreview: null, groups: new Set(), searchClosed: new Set(), exp: new Set() };
 
 async function genSaved() {
     if (!gen.saved) {
@@ -8388,26 +8388,48 @@ function genDetailHtml(record) {
     return gen.view === 'order' ? genOrderedHtml(record) : genGroupHtml(record);
 }
 
+function genChatGroups(records, currentChat, currentLabel) {
+    const groups = new Map();
+    for (const record of records) {
+        const chat = record.chat || '';
+        const label = record.chatLabel || '';
+        const key = JSON.stringify([chat, label]);
+        if (!groups.has(key)) {
+            const current = !!currentChat && chat === currentChat && (!label || label === currentLabel);
+            groups.set(key, { key, title: label || chat || '未记录聊天', current, records: [] });
+        }
+        groups.get(key).records.push(record);
+    }
+    return [...groups.values()].sort((a, b) => Number(b.current) - Number(a.current));
+}
+
 async function genRender() {
     await genSaved();
     const $box = $('#rs_panel .rs_gen');
     const allList = genAll();
+    const chats = genChatGroups(allList, favChatId(), favChatLabel());
     const isWide = $('#rs_panel').hasClass('rs_pz_wide');
-    if (isWide && !gen.open && allList.length) gen.open = allList[0].id;
+    if (isWide && !gen.open && chats.length) gen.open = chats[0].records[0].id;
     const r = allList.find(x => x.id === gen.open) || null;
     if (!r) gen.open = null;
 
     const listTop = $box.find('.rs_gen_list_pane .rs_pz_list').scrollTop() || 0;
     const detailTop = $box.find('.rs_gen_scroll').scrollTop() || 0;
 
-    const here = favChatId();
     const row = x => {
         const where = x.mesid != null ? `第 ${x.mesid} 楼` : GEN_TYPES[x.type] || x.type;
         const all = x.parts.flatMap(p => p.msgs);
         const sel = r && x.id === r.id ? ' rs_pz_sel' : '';
-        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${x.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span>${x.chat !== here ? '<span class="rs_pz_cat_tag">别的聊天</span>' : ''}</div><div class="rs_pz_pv">世界书触发记录 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div>${x.chat !== here ? `<div class="rs_pz_pv">${escapeHtml(x.chatLabel || x.chat)}</div>` : ''}</div></div>`;
+        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${escapeHtml(x.id)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span></div><div class="rs_pz_pv">世界书触发记录 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div></div></div>`;
     };
-    const listHtml = `<div class="rs_gen_list_pane"><div class="rs_fav_note">新生成的正文保留最近 ${GEN_KEEP} 次</div><div class="rs_pz_list">${allList.map(row).join('') || '<div class="rs_empty">暂无生成记录</div>'}</div></div>`;
+    const chatList = chats.map(({ key, title, current, records }, i) => {
+        const open = gen.chatGroups.get(key) ?? (i === 0 || records.some(record => record.id === gen.open));
+        return `<details data-chat-group="${escapeHtml(key)}"${open ? ' open' : ''}>
+            <summary class="rs_pz_row" style="cursor:pointer;overflow-wrap:anywhere">${escapeHtml(title)} · ${records.length} 次${current ? ' · 当前' : ''}</summary>
+            ${records.map(row).join('')}
+        </details>`;
+    }).join('');
+    const listHtml = `<div class="rs_gen_list_pane"><div class="rs_fav_note">新生成的正文保留最近 ${GEN_KEEP} 次</div><div class="rs_pz_list">${chatList || '<div class="rs_empty">暂无生成记录</div>'}</div></div>`;
 
     let detailHtml = '<div class="rs_gen_detail_pane"><div class="rs_empty">在左侧选择一条生成记录查看具体内容</div></div>';
     if (r) {
@@ -10580,6 +10602,12 @@ function bindPanelEvents() {
             favRender();
         })
         .on('click', '#rs_panel .rs_fav_act', function () { favAct(this.dataset.a); })
+        .on('click', '#rs_panel .rs_gen_list_pane details[data-chat-group] > summary', function (e) {
+            e.preventDefault();
+            const group = this.parentElement;
+            group.open = !group.open;
+            gen.chatGroups.set(group.dataset.chatGroup, group.open);
+        })
         .on('click', '#rs_panel .rs_gen_row', function () {
             gen.open = this.dataset.id;
             gen.keyword = '';

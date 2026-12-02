@@ -3912,3 +3912,9 @@ body > #rs_cp {
     font: inherit;
     user-select: text;
 }
+
+#rs_panel .rs_gen_list_pane details[data-chat-group] > summary.rs_pz_row {
+    display: list-item;
+    list-style-position: inside;
+    background: var(--rs-soft);
+}
