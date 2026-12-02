@@ -6798,11 +6798,12 @@ function tyCss(st) {
     };
     const parts = [
         `:root {\n${keys.map(k => `  --rsty-${k}: ${st[k]};`).join('\n')}\n}`,
-        rule('#chat .mes_text, .rsty-sample', { size: 'font-size', lh: 'line-height', ls: 'letter-spacing', 'font-body': 'font-family' }),
+        rule('#chat .mes_text, .rsty-sample', { size: 'font-size', lh: 'line-height', ls: 'letter-spacing', 'font-body': 'font-family', 'body-color': 'color', 'paper-color': 'background-color', 'paper-image': 'background-image' }),
         rule('#chat .mes_text p, .rsty-sample p', { gap: 'margin-bottom', indent: 'text-indent' }),
-        rule('#chat .mes_text :is(h1, h2, h3, h4, h5, h6), .rsty-sample h4', { 'font-title': 'font-family' }),
+        rule('#chat .mes_text :is(h1, h2, h3, h4, h5, h6), .rsty-sample h4', { 'font-title': 'font-family', 'title-color': 'color' }),
         ...TY_ROLES.map(([r]) => rule(roleSel[r], { [`${r}-color`]: 'color', [`${r}-weight`]: 'font-weight', [`${r}-style`]: 'font-style', [`${r}-font`]: 'font-family' })),
     ];
+    if (st['paper-image']) parts.push('#chat .mes_text, .rsty-sample { background-size: cover; background-position: center; background-repeat: no-repeat; }');
     if (st.gap) parts.push('#chat .mes_text p, .rsty-sample p {\n  margin-top: 0;\n}');
     return parts.filter(Boolean).join('\n');
 }
@@ -6901,6 +6902,54 @@ function tyRoleHtml(st, [r, label, hint]) {
 </div>`;
 }
 
+function tyAppearanceHtml(st) {
+    const colors = [['body-color', '正文'], ['title-color', '标题'], ['paper-color', '底色']];
+    const image = tyOf(st, 'paper-image');
+    const url = image.match(/^url\("(https?:\/\/[^"]+|\/(?!\/)[^"]+)"\)$/i)?.[1] || '';
+    return `<div class="rs_ty_role">
+      <div class="rs_ty_rh"><b>颜色</b></div>
+      <div class="rs_ty_look">${colors.map(([key, label]) => {
+          const value = tyOf(st, key);
+          return `<div><span>${label}</span><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${key}" aria-label="调整${label}颜色" style="--c:${escapeHtml(value || 'transparent')}"></button>${value ? `<button type="button" class="rs_plain_action rs_ty_clr" data-k="${key}" aria-label="恢复默认${label}颜色">×</button>` : ''}</div>`;
+      }).join('')}</div>
+      <div class="rs_ty_rh"><b>正文底图</b></div>
+      <div class="rs_ty_image">
+        <input type="text" inputmode="url" class="text_pole rs_ty_image_url" aria-label="正文底图链接" placeholder="${image && !url ? '已上传图片' : '图片链接'}" value="${escapeHtml(url)}">
+        <button type="button" class="rs_plain_action rs_ty_image_apply">应用</button>
+        <button type="button" class="rs_plain_action rs_ty_image_upload">上传</button>
+        ${image ? '<button type="button" class="rs_plain_action rs_ty_clr" data-k="paper-image">移除</button>' : ''}
+        <input type="file" class="rs_ty_image_file" accept="image/*" hidden>
+      </div>
+    </div>`;
+}
+
+function tyImageUrl(input) {
+    const text = String(input ?? '').trim();
+    if (!/^(?:https?:\/\/|\/(?!\/|\\))/i.test(text) || /[\u0000-\u0020"\\]/.test(text)) return null;
+    try {
+        const url = new URL(text, location.origin);
+        if (!['http:', 'https:'].includes(url.protocol)) return null;
+        return text.startsWith('/') ? url.pathname + url.search + url.hash : url.href;
+    } catch { return null; }
+}
+
+function tyApplyImage(url) {
+    tySet('paper-image', `url("${url}")`);
+    tyRender();
+}
+
+async function tyUploadImage(file, input) {
+    if (!file) return;
+    if (!/^image\//i.test(file.type)) return toastr.warning('请选择图片文件');
+    const blocks = bz.blocks;
+    try {
+        const url = await imageToDataUrl(file, 1200, 'image/jpeg');
+        if (state.target?.kind === 'css' && bz.tab === 'ty' && bz.blocks === blocks && input.isConnected) tyApplyImage(url);
+    } catch {
+        if (input.isConnected) toastr.error('图片读取失败');
+    }
+}
+
 function tyRender() {
     const st = tyState();
     const $m = $('#rs_panel .rs_bz_main');
@@ -6912,6 +6961,7 @@ function tyRender() {
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample mes_text">${TY_SAMPLE}</div>
+  ${tyAppearanceHtml(st)}
   ${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}
   <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b><span class="rs_ty_hint">拖动时聊天里马上能看到</span></div>${TY_SLIDERS.map(slider).join('')}</div>
 </div>`);
@@ -10472,6 +10522,19 @@ function bindPanelEvents() {
             tySet(this.dataset.k, '');
             tyRender();
         })
+        .on('click', '#rs_panel .rs_ty_image_apply', function () {
+            const url = tyImageUrl($(this).siblings('.rs_ty_image_url').val());
+            if (!url) return toastr.warning('请输入 HTTP(S) 图片链接或站内图片路径');
+            tyApplyImage(url);
+        })
+        .on('click', '#rs_panel .rs_ty_image_upload', function () {
+            $(this).siblings('.rs_ty_image_file').trigger('click');
+        })
+        .on('change', '#rs_panel .rs_ty_image_file', function () {
+            const file = this.files?.[0];
+            this.value = '';
+            tyUploadImage(file, this);
+        })
         .on('click', '#rs_panel .rs_ty_tri', function () { tyTri(this); })
         .on('click', '#rs_panel .rs_ty_mark', function () { tyMark(this); })
         .on('input', '#rs_panel .rs_ty_r', function () { tySlide(this, false); })
@@ -11283,7 +11346,7 @@ function updateBallToggle() {
         .find('i').attr('class', `fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}`);
 }
 
-function imageToDataUrl(file) {
+function imageToDataUrl(file, max = Math.max(64, parseInt(settings().ballImageSize) || DEFAULTS.ballImageSize), format = 'image/png') {
     return new Promise((res, rej) => {
         const reader = new FileReader();
         reader.onerror = () => rej(reader.error);
@@ -11291,13 +11354,12 @@ function imageToDataUrl(file) {
             const img = new Image();
             img.onerror = () => rej(new Error('图片读取失败'));
             img.onload = () => {
-                const max = Math.max(64, parseInt(settings().ballImageSize) || DEFAULTS.ballImageSize);
                 const scale = Math.min(1, max / Math.max(img.width, img.height));
                 const canvas = document.createElement('canvas');
                 canvas.width = Math.round(img.width * scale);
                 canvas.height = Math.round(img.height * scale);
                 canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                res(canvas.toDataURL('image/png'));
+                res(canvas.toDataURL(format, 0.84));
             };
             img.src = reader.result;
         };

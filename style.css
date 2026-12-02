@@ -3918,3 +3918,7 @@ body > #rs_cp {
     list-style-position: inside;
     background: var(--rs-soft);
 }
+
+#rs_panel .rs_ty_look, #rs_panel .rs_ty_image { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+#rs_panel .rs_ty_look > div { display: flex; align-items: center; gap: 5px; }
+#rs_panel .rs_ty_image_url { flex: 1 1 120px; min-width: 90px; }
