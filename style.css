@@ -3922,3 +3922,9 @@ body > #rs_cp {
 #rs_panel .rs_ty_look, #rs_panel .rs_ty_image { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 #rs_panel .rs_ty_look > div { display: flex; align-items: center; gap: 5px; }
 #rs_panel .rs_ty_image_url { flex: 1 1 120px; min-width: 90px; }
+
+#rs_panel .rs_ty_assets summary { cursor: pointer; }
+#rs_panel .rs_ty_asset_block { padding: 8px 0; border-top: 1px solid var(--rs-line); }
+#rs_panel .rs_ty_asset_block:first-child { margin-top: 8px; }
+#rs_panel .rs_ty_asset_swatches { display: flex; flex-wrap: wrap; gap: 8px; padding: 7px 0; }
+#rs_panel .rs_ty_asset_image { margin-top: 6px; }

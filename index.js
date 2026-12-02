@@ -6622,13 +6622,13 @@ function bzToggleHalf() {
     bzBar();
 }
 
-function bzDeclsIn(b, text, base, at, out) {
+function bzDeclsIn(b, text, base, at, out, all = false) {
     bzItems(text).forEach(it => {
         if (it.t !== 'r' || it.open < 0) return;
         const body0 = it.s + it.open + 1;
         const body = text.slice(body0, it.e - 1);
         if (it.head.startsWith('@')) {
-            if (/^@(?:media|supports|container|layer|document|scope)\b/i.test(it.head)) bzDeclsIn(b, body, base + body0, it.head.replace(/\s+/g, ' '), out);
+            if (/^@(?:media|supports|container|layer|document|scope)\b/i.test(it.head)) bzDeclsIn(b, body, base + body0, it.head.replace(/\s+/g, ' '), out, all);
             return;
         }
         const sel = it.head.replace(/\s+/g, ' ');
@@ -6638,7 +6638,9 @@ function bzDeclsIn(b, text, base, at, out) {
         let st = 0;
         const flush = end => {
             const raw = body.slice(st, end);
-            const m = raw.match(/^(\s*)(--[^\s:;{}]+)(\s*:\s*)([\s\S]*?)(\s*)$/);
+            const m = raw.match(all
+                ? /^(\s*)([-\w]+)(\s*:\s*)([\s\S]*?)(\s*)$/
+                : /^(\s*)(--[^\s:;{}]+)(\s*:\s*)([\s\S]*?)(\s*)$/);
             if (m) {
                 const imp = m[4].match(/\s*!important$/i);
                 const val = imp ? m[4].slice(0, imp.index) : m[4];
@@ -6971,6 +6973,111 @@ async function tyUploadImage(file, input) {
     }
 }
 
+function tyCssHits(block) {
+    const color = [];
+    const image = [];
+    for (const { name, value, vs } of bzDeclsIn(block, block.text, 0, '', [], true)) {
+        const urls = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))\s*\)/gi;
+        for (const match of value.matchAll(urls)) {
+            const url = match[1] || match[2] || match[3];
+            if (!/^--|background|image|mask|list-style|border|content|cursor/i.test(name)) continue;
+            if (/\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)/i.test(url)) continue;
+            if (!/^(?:https?:\/\/|\/(?!\/)|\.\.?\/|data:image\/(?:jpeg|png|gif|webp|avif);base64,)/i.test(url)) continue;
+            image.push({ s: url, i: vs + match.index + match[0].indexOf(url, 4) });
+        }
+        const paint = value.replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi, item => ' '.repeat(item.length));
+        color.push(...rtColorHits(paint).map(hit => ({ s: hit.s, i: vs + hit.i })));
+        const literal = paint.trim();
+        if (/(?:^|-)color$/.test(name) && /^[a-z]+$/i.test(literal) &&
+            !/^(?:inherit|initial|unset|revert|currentcolor)$/i.test(literal)) {
+            color.push({ s: literal, i: vs + paint.indexOf(literal) });
+        }
+    }
+    return { color, image };
+}
+
+function tyCssAssetsRender(box) {
+    if (!box.open || !box.isConnected) return;
+    const groups = bz.blocks.map((block, index) => {
+        const hits = tyCssHits(block);
+        const colors = rtGroup(hits.color)
+            .map(group => ({ ...group, color: rtParse(group.s) })).filter(group => group.color);
+        const images = rtGroup(hits.image);
+        if (!colors.length && !images.length) return '';
+        const name = block.name + (block.off ? '（关闭）' : '');
+        const swatches = colors.map(group => '<button type="button" class="rs_rx_sw rs_ty_asset_color" data-value="' +
+            escapeHtml(group.s) + '" style="--c:' + escapeHtml(rtFormat('rgb', group.color)) + '" title="' + escapeHtml(group.s) +
+            '" aria-label="调整颜色 ' + escapeHtml(group.s) + '"></button>').join('');
+        const thumbnails = images.map((group, i) => '<div class="rs_rx_irow rs_ty_asset_image" data-i="' + i + '">' +
+            '<img class="rs_rx_ithumb" loading="lazy" referrerpolicy="no-referrer" alt="CSS 图片预览" src="' + escapeHtml(group.s) + '">' +
+            '<input type="text" inputmode="url" aria-label="替换 CSS 图片链接" class="rs_rx_iu" placeholder="图片链接" value="' +
+            escapeHtml(group.s.startsWith('data:') ? '' : group.s) + '">' +
+            '<button type="button" class="rs_plain_action rs_ty_asset_upload">上传</button><input type="file" class="rs_ty_asset_file" accept="image/*" hidden></div>').join('');
+        return '<details class="rs_ty_asset_block" data-block="' + index + '"><summary>' + escapeHtml(name) + ' · ' +
+            [colors.length ? colors.length + ' 色' : '', images.length ? images.length + ' 图' : ''].filter(Boolean).join(' · ') +
+            '</summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + '</details>';
+    }).join('');
+    box.querySelector('.rs_ty_asset_list').innerHTML = groups || '<div class="rs_empty">这份 CSS 里没有找到可编辑的颜色或图片</div>';
+}
+
+function tyCssTarget(element, kind) {
+    const row = element.closest('.rs_ty_asset_block');
+    const block = bz.blocks[Number(row?.dataset.block)];
+    if (!block) return null;
+    const original = block.text;
+    const hits = tyCssHits(block)[kind];
+    const group = kind === 'color'
+        ? rtGroup(hits).find(item => item.s === element.dataset.value)
+        : rtGroup(hits)[Number(element.closest('.rs_ty_asset_image')?.dataset.i)];
+    return group && { block, original, hits, group, box: row.closest('.rs_ty_assets'), row };
+}
+
+function tyCssAssetApply(target, value, checkpoint = true) {
+    if (!target || !bz.blocks.includes(target.block)) return false;
+    const text = rtSwap(target.original, target.hits, target.group.ords, value);
+    if (text === target.block.text) return false;
+    if (checkpoint) bzPush();
+    target.block.text = text;
+    bzChanged();
+    return true;
+}
+
+function tyCssAssetRefresh(target) {
+    const index = target.row.dataset.block;
+    tyCssAssetsRender(target.box);
+    const block = target.box.querySelector('[data-block="' + index + '"]');
+    if (block) block.open = true;
+}
+
+function tyCssAssetColor(button) {
+    const target = tyCssTarget(button, 'color');
+    if (!target) return;
+    let checkpoint = true;
+    cpOpen(target.group.s, {
+        onInput: color => {
+            if (!button.isConnected) return;
+            const value = rtFormat('rgb', color);
+            if (tyCssAssetApply(target, value, checkpoint)) checkpoint = false;
+            button.style.setProperty('--c', value);
+        },
+        onDone: () => { if (!checkpoint && button.isConnected) tyCssAssetRefresh(target); },
+    });
+}
+
+async function tyCssAssetUpload(input) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const target = tyCssTarget(input, 'image');
+    if (!target) return;
+    try {
+        const url = await imageToDataUrl(file, 1200, 'image/webp');
+        if (input.isConnected && target.block.text === target.original && tyCssAssetApply(target, url)) tyCssAssetRefresh(target);
+    } catch {
+        if (input.isConnected) toastr.error('图片读取失败');
+    }
+}
+
 function tyRender() {
     const st = tyState();
     const $m = $('#rs_panel .rs_bz_main');
@@ -6980,12 +7087,16 @@ function tyRender() {
         return `<label class="rs_ty_sl" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : min}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
     };
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
+    const assetsOpen = $m.find('.rs_ty_assets').prop('open');
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample mes_text">${TY_SAMPLE}</div>
+  <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色和图片</summary><div class="rs_ty_asset_list"></div></details>
   ${tyAppearanceHtml(st)}
   ${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}
   <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b><span class="rs_ty_hint">拖动时聊天里马上能看到</span></div>${TY_SLIDERS.map(slider).join('')}</div>
 </div>`);
+    const assets = $m.find('.rs_ty_assets')[0];
+    if (assets.open) tyCssAssetsRender(assets);
     $m.find('.rs_ty_body').scrollTop(scroll);
     tyWrap($m.find('.rsty-sample')[0]);
 }
@@ -10119,6 +10230,11 @@ function toggleEditorSize(field, button) {
 
 function bindPanelEvents() {
     document.addEventListener('toggle', event => {
+        if (event.target.matches?.('#rs_panel .rs_ty_assets') && !event.target.querySelector('.rs_ty_asset_list')?.childElementCount) {
+            tyCssAssetsRender(event.target);
+        }
+    }, true);
+    document.addEventListener('toggle', event => {
         if (event.target.matches?.('#rs_panel .rs_pz_full_compare')) pzFullCompare(event.target);
     }, true);
     $(document)
@@ -10407,8 +10523,8 @@ function bindPanelEvents() {
             rtFindAct(e.shiftKey ? 'prev' : 'next');
         })
         .on('click', '#rs_panel .rs_rx_fx', function () { rtFindAct(this.dataset.x); })
-        .on('change', '#rs_panel .rs_rx_iu', function () { rtImgSet(this.closest('.rs_rx_irow'), this.value); })
-        .on('keydown', '#rs_panel .rs_rx_iu', function (e) {
+        .on('change', '#rs_panel .rs_rx_irow:not(.rs_ty_asset_image) .rs_rx_iu', function () { rtImgSet(this.closest('.rs_rx_irow'), this.value); })
+        .on('keydown', '#rs_panel .rs_rx_irow:not(.rs_ty_asset_image) .rs_rx_iu', function (e) {
             if (e.key === 'Enter') this.blur();
         })
         .on('click', '#rs_panel .rs_rx_iupload', function () {
@@ -10538,6 +10654,18 @@ function bindPanelEvents() {
             tySet(this.dataset.k, '');
             tyRender();
         })
+        .on('click', '#rs_panel .rs_ty_asset_color', function () { tyCssAssetColor(this); })
+        .on('change', '#rs_panel .rs_ty_asset_image .rs_rx_iu', function () {
+            if (!this.value.trim()) return;
+            const url = tyImageUrl(this.value);
+            if (!url || /[()']/.test(url)) return toastr.warning('请输入有效图片链接，链接括号和引号须转义');
+            const target = tyCssTarget(this, 'image');
+            if (tyCssAssetApply(target, url)) tyCssAssetRefresh(target);
+        })
+        .on('click', '#rs_panel .rs_ty_asset_upload', function () {
+            this.closest('.rs_ty_asset_image').querySelector('.rs_ty_asset_file').click();
+        })
+        .on('change', '#rs_panel .rs_ty_asset_file', function () { tyCssAssetUpload(this); })
         .on('click', '#rs_panel .rs_ty_image_apply', function () {
             const url = tyImageUrl($(this).siblings('.rs_ty_image_url').val());
             if (!url) return toastr.warning('请输入 HTTP(S) 图片链接或站内图片路径');
