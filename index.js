@@ -8293,65 +8293,100 @@ function genWiTag(e) {
     const tags = [];
     tags.push(e.constant ? '常驻' : e.vec ? '向量' : '关键词');
     const pos = GEN_WI_POS[e.pos];
-    if (pos) tags.push(e.pos === 4 && e.depth != null ? `深度 ${e.depth}` : pos);
-    return tags.map(t => `<span class="rs_pz_cat_tag">${t}</span>`).join('');
+    tags.push(pos || '插入位置未记录');
+    if (Number(e.pos) === 4 && e.depth != null) tags.push(`深度 ${e.depth}`);
+    return tags.map(t => `<span class="rs_pz_cat_tag">${escapeHtml(t)}</span>`).join('');
 }
 
 const GEN_SOURCE_ORDER = ['世界书', '预设', '插件注入', '聊天记录', '人设', '角色卡', '酒馆内置', '来源不明'];
 
-function genMatchedWorldEntries(parts) {
-    return new Set(parts.filter(part => genSource(part.src) === '世界书' &&
-        part.id?.startsWith('wi:') && part.msgs.some(message => message.text?.trim()))
-        .map(part => part.id));
+function genWorldEntryMatches(record) {
+    const normalize = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
+    const bodies = record.wi.map(entry => normalize(entry.content));
+    const counts = new Map();
+    for (const body of bodies) counts.set(body, (counts.get(body) || 0) + 1);
+    const raw = (record.rawMsgs || []).map(message => normalize(message.text));
+    const partById = new Map();
+    record.parts.forEach((part, index) => {
+        if (genSource(part.src) !== '世界书' || !part.id?.startsWith('wi:')) return;
+        const messages = part.msgs.filter(message => typeof message.text === 'string' && message.text.trim());
+        if (!messages.length) return;
+        if (!partById.has(part.id)) partById.set(part.id, []);
+        partById.get(part.id).push({ index, text: messages.map(message => message.text).join('\n\n') });
+    });
+    return record.wi.map((entry, index) => {
+        const parts = entry.uid != null && partById.get(`wi:${entry.world}:${entry.uid}`);
+        if (parts) return { parts, matchingText: false };
+        const body = bodies[index];
+        if (body.length < 24 || counts.get(body) !== 1) return { parts: [], matchingText: false };
+        let hits = 0;
+        for (const message of raw) {
+            const at = message.indexOf(body);
+            if (at < 0) continue;
+            hits += message.indexOf(body, at + 1) < 0 ? 1 : 2;
+            if (hits > 1) break;
+        }
+        return { parts: [], matchingText: hits === 1 };
+    });
 }
 
 function genGroupHtml(r) {
     const groups = new Map(GEN_SOURCE_ORDER.map(src => [src, []]));
     const query = gen.keyword.trim().toLowerCase();
+    const match = value => typeof value === 'string' && value.toLowerCase().includes(query);
+    const matches = genWorldEntryMatches(r);
+    const assigned = new Set(matches.flatMap(match => match.parts.map(part => part.index)));
+    const books = new Map();
+    r.wi.forEach((entry, index) => {
+        const name = entry.world || '未识别世界书';
+        const found = matches[index];
+        const fields = [name, '世界书', entry.name, entry.content, ...(entry.keys || []), ...found.parts.map(part => part.text)];
+        if (query && !fields.some(match)) return;
+        if (!books.has(name)) books.set(name, []);
+        books.get(name).push([entry, index, found]);
+    });
     r.parts.forEach((p, i) => {
         const src = genSource(p.src);
-        if (src === '世界书' && r.wi.length && !p.msgs.some(m => typeof m.text === 'string')) return;
-        const match = value => typeof value === 'string' && value.toLowerCase().includes(query);
+        if (src === '世界书' && (assigned.has(i) || (r.wi.length && !p.msgs.some(m => typeof m.text === 'string')))) return;
         if (query && !match(src) && !match(p.name) && !p.msgs.some(m => match(m.text)) && !match((src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined))) return;
         if (!groups.has(src)) groups.set(src, []);
         groups.get(src).push([i, p]);
     });
-    const books = new Map();
-    const matchedLore = genMatchedWorldEntries(r.parts);
-    r.wi.forEach((entry, index) => {
-        if (entry.uid != null && matchedLore.has(`wi:${entry.world}:${entry.uid}`)) return;
-        const name = entry.world || '未识别世界书';
-        const fields = [name, '世界书', entry.name, entry.content, ...entry.keys];
-        if (query && !fields.some(field => String(field ?? '').toLowerCase().includes(query))) return;
-        if (!books.has(name)) books.set(name, []);
-        books.get(name).push([entry, index]);
-    });
     const sections = [];
-    for (const [name, entries] of books) {
-        const key = 'book:' + name;
-        const open = query ? !gen.searchClosed.has(key) : gen.groups.has(key);
-        const rows = open ? entries.map(([entry, index]) => {
-            const id = `${r.id}:w${index}`;
-            return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || '条目 ' + entry.uid)} ${genWiTag(entry)}</div>${expanded(id, gen.exp.has(id) ? `<div class="rs_fav_note">条目正文 · 未匹配到发送原文</div><pre class="rs_fav_raw">${escapeHtml(entry.content)}</pre>` : '')}</div></div>`;
-        }).join('') : '';
-        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(key)}">${open ? '▾' : '▸'} 世界书 · ${escapeHtml(name)} · 触发但未匹配 ${entries.length} 条</button>${rows}</section>`);
-    }
     for (const [src, parts] of groups) {
-        if (!parts.length) continue;
+        const isWorld = src === '世界书';
+        if (!parts.length && (!isWorld || !books.size)) continue;
         const open = query ? !gen.searchClosed.has(src) : gen.groups.has(src);
-        const name = escapeHtml(src === '世界书' ? '世界书 · 已识别的发送片段' : src);
-        const rows = open ? parts.map(([i, p]) => {
-            const k = `${r.id}:p${i}`;
-            const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
-            const preview = (src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined);
-            const inner = !gen.exp.has(k) ? '' : !p.msgs.some(m => typeof m.text === 'string') ? (typeof preview === 'string'
-                ? `<div class="rs_fav_note">当前预设对照</div><pre class="rs_fav_raw">${escapeHtml(preview)}</pre>`
-                : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.filter(m => typeof m.text === 'string').map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
-            return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
-        }).join('') : '';
-        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${name}</strong> · ${parts.length} 段</button>${rows}</section>`);
+        let rows = '';
+        if (open && isWorld) {
+            for (const [book, entries] of books) {
+                rows += `<div class="rs_fav_note">${escapeHtml(book)}</div>`;
+                rows += entries.map(([entry, index, found]) => {
+                    const id = `${r.id}:w${index}`;
+                    const text = found.parts.length ? found.parts.map(part => part.text).join('\n\n') : entry.content;
+                    const status = found.parts.length ? '已对应发送原文' : found.matchingText ? '发送中找到相同正文' : '未定位发送原文';
+                    const inner = gen.exp.has(id) ? `<pre class="rs_fav_raw">${escapeHtml(text)}</pre>` : '';
+                    return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || ('条目 ' + (entry.uid ?? index + 1)))} ${genWiTag(entry)}</div><div class="rs_pz_pv">${status}</div>${expanded(id, inner)}</div></div>`;
+                }).join('');
+            }
+            if (parts.length && books.size) rows += '<div class="rs_fav_note">未对应到具体条目的发送片段</div>';
+        }
+        if (open) rows += parts.map(([i, p]) => renderPart(src, i, p)).join('');
+        const total = [...books.values()].reduce((sum, entries) => sum + entries.length, 0);
+        const count = isWorld && total ? `${total} 条` : `${parts.length} 段`;
+        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${escapeHtml(src)}</strong> · ${count}</button>${rows}</section>`);
     }
     return sections.join('') || '<div class="rs_empty">没有匹配的提示词</div>';
+
+    function renderPart(src, i, p) {
+        const k = `${r.id}:p${i}`;
+        const roles = [...new Set(p.msgs.map(m => m.role).filter(Boolean))].join('/');
+        const preview = (src === '预设' ? gen.presetPreview?.get(p.id)?.content : undefined);
+        const inner = !gen.exp.has(k) ? '' : !p.msgs.some(m => typeof m.text === 'string') ? (typeof preview === 'string'
+            ? `<div class="rs_fav_note">当前预设对照</div><pre class="rs_fav_raw">${escapeHtml(preview)}</pre>`
+            : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.filter(m => typeof m.text === 'string').map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
+        return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
+    }
 
     function expanded(k, html) {
         return gen.exp.has(k) ? `<div class="rs_gen_body">${html}</div>` : '';
@@ -10658,8 +10693,7 @@ function bindPanelEvents() {
                     gen.groups.add(genSource(p.src));
                     gen.exp.add(`${r.id}:p${i}`);
                 });
-                r.wi.forEach((entry, idx) => {
-                    gen.groups.add('book:' + (entry.world || '未识别世界书'));
+                r.wi.forEach((_, idx) => {
                     gen.exp.add(`${r.id}:w${idx}`);
                 });
             }
