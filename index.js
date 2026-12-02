@@ -40,6 +40,7 @@ const DEFAULTS = {
     editBodyOnly: true,
     branchChip: true,
     branchNotes: {},
+    branchRenames: {},
     jumpBar: true,
     holdScroll: true,
 
@@ -315,18 +316,15 @@ const getSnaps = key => idbGet(key);
 const getLib = () => idbGet('library');
 const putLib = arr => idbPut('library', arr);
 const getVers = key => idbGet('ver:' + key);
-const putVers = (key, arr) => idbPut('ver:' + key, arr);
-
 async function addSnaps(key, before, after) {
-    let arr = await getSnaps(key);
-    const push = text => {
-        if (!arr.length || arr[arr.length - 1].text !== text) arr.push({ time: Date.now(), text });
-    };
-    push(before);
-    push(after);
     const max = Math.max(2, parseInt(settings().snapKeep) || DEFAULTS.snapKeep);
-    if (arr.length > max) arr = arr.slice(-max);
-    await idbPut(key, arr);
+    const saved = await idbUpdate(key, list => {
+        for (const text of [before, after]) {
+            if (list.at(-1)?.text !== text) list.push({ time: Date.now(), text });
+        }
+        return list.slice(-max);
+    });
+    if (!saved) toastr.warning('正文已保存，编辑存档写入失败');
 }
 
 async function buildRefs(key, initial) {
@@ -522,13 +520,18 @@ function branchFileName(value) {
     return typeof value === 'string' ? value.replace(/\.jsonl$/i, '') : '';
 }
 
-function branchMessageLinks(messages) {
+function branchResolveFile(avatar, value) {
+    const file = branchFileName(value);
+    return settings().branchRenames?.[JSON.stringify([avatar, file])] || file;
+}
+
+function branchMessageLinks(messages, avatar) {
     const links = new Map();
     for (const [floor, message] of messages.entries()) {
         const extra = message?.extra;
         const names = Array.isArray(extra?.branches) ? extra.branches : [];
         for (const value of [...names, extra?.bookmark_link]) {
-            const file = branchFileName(value);
+            const file = branchResolveFile(avatar, value);
             if (file) links.set(file, floor);
         }
     }
@@ -542,8 +545,8 @@ async function branchChatMeta(ch, file) {
         const data = await postJson('/api/chats/get', { ch_name: ch.name, file_name: file, avatar_url: ch.avatar });
         if (!Array.isArray(data) || !data[0]) return undefined;
         const meta = {
-            parent: branchParentName(file, data[0].chat_metadata?.main_chat),
-            links: [...branchMessageLinks(data.slice(1))],
+            parent: branchParentName(file, data[0].chat_metadata?.main_chat, ch.avatar),
+            links: [...branchMessageLinks(data.slice(1), ch.avatar)],
         };
         branchMainCache.set(key, meta);
         return meta;
@@ -556,8 +559,8 @@ function branchNumberedName(file) {
     return file.match(/^(.*?) - (Branch|Checkpoint) #(\d+)$/i);
 }
 
-function branchParentName(file, value) {
-    const parent = branchFileName(value);
+function branchParentName(file, value, avatar) {
+    const parent = branchResolveFile(avatar, value);
     return parent === file ? '' : parent;
 }
 
@@ -629,7 +632,7 @@ async function loadBranches() {
     }
     const cur = c.getCurrentChatId?.() ?? ch.chat;
     const chats = await branchChats(ch);
-    const parent = branchFileName(c.chatMetadata?.main_chat);
+    const parent = branchParentName(cur, c.chatMetadata?.main_chat, ch.avatar);
     const curAt = branchAt(cur);
     const groups = new Map();
     const push = (k, x) => {
@@ -646,7 +649,7 @@ async function loadBranches() {
     if (parent && curAt !== null) {
         push(curAt, { ...(chats.find(x => x.file === parent) || { file: parent, last: '', date: '' }), rel: '主线' });
     }
-    for (const [file, floor] of branchMessageLinks(c.chat || [])) {
+    for (const [file, floor] of branchMessageLinks(c.chat || [], ch.avatar)) {
         const x = file !== cur && chats.find(y => y.file === file);
         if (x) push(floor, { ...x, rel: '分支 / 存档点' });
     }
@@ -961,9 +964,9 @@ async function branchTreeLoad(target) {
             panel.html('<div class="rs_empty">聊天已切换，请重新打开分支管理</div>');
             return;
         }
-        const liveParent = branchParentName(target.cur, ctx().chatMetadata?.main_chat);
+        const liveParent = branchParentName(target.cur, ctx().chatMetadata?.main_chat, target.avatar);
         if (liveParent) parents.set(target.cur, liveParent);
-        const liveLinks = branchMessageLinks(ctx().chat || []);
+        const liveLinks = branchMessageLinks(ctx().chat || [], target.avatar);
         const savedLinks = new Map(sources.get(target.cur));
         for (const [file, floor] of liveLinks) savedLinks.set(file, floor);
         sources.set(target.cur, savedLinks);
@@ -2595,7 +2598,7 @@ const isDirty = () => {
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'tree') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -2991,11 +2994,11 @@ async function saveAsVersion() {
     }
     const name = await askInput('给这个版本起个名字', '');
     if (name === null) return;
-    const arr = await getVers(t.key);
-    const id = Date.now().toString(36);
-    arr.push({ id, name: name.trim() || fmtTime(Date.now()), time: Date.now(), text });
-    await putVers(t.key, arr);
-    await refreshRefs(id);
+    const id = pzUid();
+    const time = Date.now();
+    const saved = await idbUpdate('ver:' + t.key, list => [...list, { id, name: name.trim() || fmtTime(time), time, text }]);
+    if (!saved) return toastr.error('版本未能保存');
+    if (state.target === t) await refreshRefs(id);
     toastr.success('已存为版本，在参考下拉框里能找到');
 }
 
@@ -6622,16 +6625,21 @@ function bzToggleHalf() {
     bzBar();
 }
 
-function bzDeclsIn(b, text, base, at, out, all = false) {
+function bzDeclsIn(b, text, base, at, out, all = false, parent = '') {
     bzItems(text).forEach(it => {
         if (it.t !== 'r' || it.open < 0) return;
         const body0 = it.s + it.open + 1;
         const body = text.slice(body0, it.e - 1);
         if (it.head.startsWith('@')) {
-            if (/^@(?:media|supports|container|layer|document|scope)\b/i.test(it.head)) bzDeclsIn(b, body, base + body0, it.head.replace(/\s+/g, ' '), out, all);
-            return;
+            if (/^@(?:media|supports|container|layer|document|scope)\b/i.test(it.head)) {
+                const context = [at, it.head.replace(/\s+/g, ' ')].filter(Boolean).join(' · ');
+                bzDeclsIn(b, body, base + body0, context, out, all, parent);
+                return;
+            }
+            if (!all || !/^@font-face\b/i.test(it.head)) return;
         }
-        const sel = it.head.replace(/\s+/g, ' ');
+        const head = it.head.replace(/\s+/g, ' ');
+        const sel = parent ? `${parent} → ${head}` : head;
         let q = '';
         let paren = 0;
         let depth = 0;
@@ -6661,11 +6669,15 @@ function bzDeclsIn(b, text, base, at, out, all = false) {
                 i = (e < 0 ? body.length : e + 2) - 1;
             } else if (ch === '(') paren++;
             else if (ch === ')') paren = Math.max(0, paren - 1);
+            else if (paren) continue;
             else if (ch === '{') depth++;
             else if (ch === '}') {
                 depth = Math.max(0, depth - 1);
-                if (!depth) st = i + 1;
-            } else if (ch === ';' && !paren && !depth) flush(i);
+                if (!depth) {
+                    if (all) bzDeclsIn(b, body.slice(st, i + 1), base + body0 + st, at, out, all, sel);
+                    st = i + 1;
+                }
+            } else if (ch === ';' && !depth) flush(i);
         }
         if (!depth && body.slice(st).trim()) flush(body.length);
     });
@@ -6792,7 +6804,10 @@ const TF_OWN = new Set([TF_BLOCK, TFF_BLOCK]);
 const TY_ROLES = [['say', '对话', '“引号”里的话'], ['think', '心理', '括号里的心理描写'], ['act', '动作', '*星号*包着的斜体']];
 const TY_THINK_MARKS = ['（）', '()', '【】', '[]', '〈〉', '《》'];
 const TY_SAY_MARKS = ['「」', '『』'];
-const TY_SLIDERS = [['size', '字号', 12, 28, 1, 'px'], ['lh', '行高', 1, 3, 0.05, ''], ['gap', '段间距', 0, 3, 0.1, 'em'], ['indent', '首行缩进', 0, 4, 0.5, 'em'], ['ls', '字间距', 0, 0.3, 0.01, 'em']];
+const TY_SLIDERS = [['size', '字号', 8, 36, 1, 'px', 16], ['lh', '行高', 0.8, 3, 0.05, '', 1.5], ['gap', '段间距', 0, 3, 0.05, 'em', 0.5], ['indent', '首行缩进', -2, 4, 0.25, 'em', 0], ['ls', '字间距', -0.15, 0.3, 0.01, 'em', 0]];
+const TY_PARAGRAPH = { 'font-size': '字号', 'line-height': '行高', margin: '段间距', 'margin-block': '段间距', 'margin-top': '上段距', 'margin-bottom': '下段距', 'margin-block-start': '上段距', 'margin-block-end': '下段距', 'text-indent': '首行缩进', 'letter-spacing': '字间距', 'word-spacing': '词间距', 'text-align': '对齐' };
+const TY_INLINE_TEXT = { 'font-weight': '字重', 'font-style': '字形', 'text-decoration': '装饰线', 'text-decoration-line': '装饰线', 'text-transform': '文字变换' };
+const TF_PROPERTIES = { font: '字体简写', 'font-size': '字号', 'line-height': '行高', 'font-family': '字体', 'font-weight': '字重', 'font-style': '字形', 'font-stretch': '字宽', 'font-variant': '变体', 'font-feature-settings': 'OpenType 特性', 'font-variation-settings': '可变字体轴', 'font-size-adjust': '字号比例', 'font-optical-sizing': '光学尺寸' };
 const TY_SKIP = 'q, code, pre, script, style, textarea, .rsty-think, .rsty-say, .rs_inline_box';
 const TY_FONT_EXT = /\.(?:ttf|otf|woff2?)(?:[?#]|$)/i;
 const TY_SAMPLE = '<p>他推开门，屋里没开灯。</p><p>“你怎么才来？”她问。（他身上有雨的味道。）</p><p><em>她伸手把灯打开了。</em></p><h4>小标题</h4>';
@@ -6928,7 +6943,8 @@ function tyRoleHtml(st, [r, label, hint]) {
 function tyAppearanceHtml(st) {
     const colors = [['body-color', '正文'], ['title-color', '标题'], ['paper-color', '底色']];
     const image = tyOf(st, 'paper-image');
-    const url = image.match(/^url\("(https?:\/\/[^"]+|\/(?!\/)[^"]+)"\)$/i)?.[1] || '';
+    const source = image.match(/^url\("([^"]+)"\)$/i)?.[1] || '';
+    const url = source.startsWith('data:') ? '' : source;
     return `<div class="rs_ty_role">
       <div class="rs_ty_rh"><b>颜色</b></div>
       <div class="rs_ty_look">${colors.map(([key, label]) => {
@@ -6938,8 +6954,8 @@ function tyAppearanceHtml(st) {
       <div class="rs_ty_rh"><b>正文底图</b></div>
       <div class="rs_ty_image">
         <input type="text" inputmode="url" class="text_pole rs_ty_image_url" aria-label="正文底图链接" placeholder="${image && !url ? '已上传图片' : '图片链接'}" value="${escapeHtml(url)}">
-        <button type="button" class="rs_plain_action rs_ty_image_apply">应用</button>
-        <button type="button" class="rs_plain_action rs_ty_image_upload">上传</button>
+        <button type="button" class="rs_plain_action rs_ty_image_apply">换链接</button>
+        <button type="button" class="rs_plain_action rs_ty_image_upload">传图片</button>
         ${image ? '<button type="button" class="rs_plain_action rs_ty_clr" data-k="paper-image">移除</button>' : ''}
         <input type="file" class="rs_ty_image_file" accept="image/*" hidden>
       </div>
@@ -6948,11 +6964,11 @@ function tyAppearanceHtml(st) {
 
 function tyImageUrl(input) {
     const text = String(input ?? '').trim();
-    if (!/^(?:https?:\/\/|\/(?!\/|\\))/i.test(text) || /[\u0000-\u0020"\\]/.test(text)) return null;
+    if (!text || /[\u0000-\u0020\"\\]/.test(text)) return null;
     try {
-        const url = new URL(text, location.origin);
+        const url = new URL(text, document.baseURI);
         if (!['http:', 'https:'].includes(url.protocol)) return null;
-        return text.startsWith('/') ? url.pathname + url.search + url.hash : url.href;
+        return text.replace(/[()']/g, char => '%' + char.charCodeAt(0).toString(16));
     } catch { return null; }
 }
 
@@ -6976,13 +6992,15 @@ async function tyUploadImage(file, input) {
 function tyCssHits(block) {
     const color = [];
     const image = [];
-    for (const { name, value, vs } of bzDeclsIn(block, block.text, 0, '', [], true)) {
+    for (const decl of bzDeclsIn(block, block.text, 0, '', [], true)) {
+        const { name, value, vs, sel } = decl;
+        if (sel === '@font-face') continue;
         const urls = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))\s*\)/gi;
         for (const match of value.matchAll(urls)) {
             const url = match[1] || match[2] || match[3];
             if (!/^--|background|image|mask|list-style|border|content|cursor/i.test(name)) continue;
             if (/\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)/i.test(url)) continue;
-            if (!/^(?:https?:\/\/|\/(?!\/)|\.\.?\/|data:image\/(?:jpeg|png|gif|webp|avif);base64,)/i.test(url)) continue;
+            if (!/^data:image\/[a-z0-9.+-]+[;,]/i.test(url) && !tyImageUrl(url)) continue;
             image.push({ s: url, i: vs + match.index + match[0].indexOf(url, 4) });
         }
         const paint = value.replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi, item => ' '.repeat(item.length));
@@ -6998,26 +7016,31 @@ function tyCssHits(block) {
 
 function tyCssAssetsRender(box) {
     if (!box.open || !box.isConnected) return;
+    const open = new Set([...box.querySelectorAll('.rs_ty_asset_block[open]')].map(row => row.dataset.block));
     const groups = bz.blocks.map((block, index) => {
+        if (block.name === TY_BLOCK || TF_OWN.has(block.name)) return '';
         const hits = tyCssHits(block);
         const colors = rtGroup(hits.color)
             .map(group => ({ ...group, color: rtParse(group.s) })).filter(group => group.color);
         const images = rtGroup(hits.image);
-        if (!colors.length && !images.length) return '';
+        const rules = tyCssRuleRows(block, index, TY_INLINE_TEXT);
+        if (!colors.length && !images.length && !rules) return '';
         const name = block.name + (block.off ? '（关闭）' : '');
         const swatches = colors.map(group => '<button type="button" class="rs_rx_sw rs_ty_asset_color" data-value="' +
             escapeHtml(group.s) + '" style="--c:' + escapeHtml(rtFormat('rgb', group.color)) + '" title="' + escapeHtml(group.s) +
             '" aria-label="调整颜色 ' + escapeHtml(group.s) + '"></button>').join('');
         const thumbnails = images.map((group, i) => '<div class="rs_rx_irow rs_ty_asset_image" data-i="' + i + '">' +
             '<img class="rs_rx_ithumb" loading="lazy" referrerpolicy="no-referrer" alt="CSS 图片预览" src="' + escapeHtml(group.s) + '">' +
-            '<input type="text" inputmode="url" aria-label="替换 CSS 图片链接" class="rs_rx_iu" placeholder="图片链接" value="' +
+            '<input type="text" inputmode="url" aria-label="替换 CSS 图片链接" class="rs_rx_iu" placeholder="粘贴新图片链接" value="' +
             escapeHtml(group.s.startsWith('data:') ? '' : group.s) + '">' +
-            '<button type="button" class="rs_plain_action rs_ty_asset_upload">上传</button><input type="file" class="rs_ty_asset_file" accept="image/*" hidden></div>').join('');
-        return '<details class="rs_ty_asset_block" data-block="' + index + '"><summary>' + escapeHtml(name) + ' · ' +
-            [colors.length ? colors.length + ' 色' : '', images.length ? images.length + ' 图' : ''].filter(Boolean).join(' · ') +
-            '</summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + '</details>';
+            '<button type="button" class="rs_plain_action rs_ty_asset_link">换链接</button>' +
+            '<button type="button" class="rs_plain_action rs_ty_asset_upload">传图片</button><input type="file" class="rs_ty_asset_file" accept="image/*" hidden></div>').join('');
+        return '<details class="rs_ty_asset_block" data-block="' + index + '"' + (open.has(String(index)) ? ' open' : '') + '><summary>' + escapeHtml(name) + ' · ' +
+            [colors.length ? colors.length + ' 色' : '', images.length ? images.length + ' 图' : '', rules ? '文字样式' : ''].filter(Boolean).join(' · ') +
+            '</summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + rules + '</details>';
     }).join('');
-    box.querySelector('.rs_ty_asset_list').innerHTML = groups || '<div class="rs_empty">这份 CSS 里没有找到可编辑的颜色或图片</div>';
+    box.querySelector('.rs_ty_asset_list').innerHTML = groups || '<div class="rs_empty">这份 CSS 里没有找到这些样式</div>';
+    tyCssRulePreviews(box);
 }
 
 function tyCssTarget(element, kind) {
@@ -7045,7 +7068,7 @@ function tyCssAssetApply(target, value, checkpoint = true) {
 function tyCssAssetRefresh(target) {
     const index = target.row.dataset.block;
     tyCssAssetsRender(target.box);
-    const block = target.box.querySelector('[data-block="' + index + '"]');
+    const block = target.box.querySelector('.rs_ty_asset_block[data-block="' + index + '"]');
     if (block) block.open = true;
 }
 
@@ -7078,25 +7101,91 @@ async function tyCssAssetUpload(input) {
     }
 }
 
+function tyCssRuleRows(block, index, properties, matches = () => true) {
+    const declarations = bzDeclsIn(block, block.text, 0, '', [], true);
+    return declarations.map((d, order) => {
+        const property = d.name.toLowerCase();
+        const label = Object.hasOwn(properties, property) ? properties[property] : '';
+        if (!label || !matches(d)) return '';
+        const location = [d.at, d.sel].filter(Boolean).join(' · ');
+        return `<div class="rs_ty_rule" data-block="${index}" data-order="${order}" data-property="${property}">
+  <div class="rs_ty_rule_title"><b>${label}</b><code title="${escapeHtml(location)}">${escapeHtml(location)}</code></div>
+  <div class="rs_ty_rule_edit"><input type="text" class="rs_ty_rule_value" aria-label="${label}" value="${escapeHtml(d.value)}"><button type="button" class="rs_plain_action rs_ty_rule_apply">应用</button></div>
+  <div class="rs_ty_rule_preview">雨停了，街灯亮了。 Aa 123</div>
+</div>`;
+    }).join('');
+}
+
+function tyCssRulePreview(row) {
+    const preview = row.querySelector('.rs_ty_rule_preview');
+    const value = row.querySelector('.rs_ty_rule_value').value.trim();
+    const property = row.dataset.property;
+    preview.style.removeProperty(property);
+    if (CSS.supports(property, value)) preview.style.setProperty(property, value);
+}
+
+function tyCssRulePreviews(root) {
+    root.querySelectorAll('.rs_ty_rule').forEach(tyCssRulePreview);
+}
+
+function tyCssRuleApply(row) {
+    const block = bz.blocks[Number(row.dataset.block)];
+    if (!block) return;
+    const d = bzDeclsIn(block, block.text, 0, '', [], true)[Number(row.dataset.order)];
+    const value = row.querySelector('.rs_ty_rule_value').value.trim();
+    if (d?.name.toLowerCase() !== row.dataset.property) return;
+    if (/[;{}]/.test(value) || !CSS.supports(row.dataset.property, value)) return toastr.warning('请输入有效的 CSS 值');
+    if (value === d.value) return;
+    bzPush();
+    block.text = block.text.slice(0, d.vs) + value + block.text.slice(d.ve);
+    bzChanged();
+    tyCssRulePreview(row);
+}
+
+function tyCssRuleGroups(properties, matches) {
+    return bz.blocks.map((block, index) => {
+        if (block.name === TY_BLOCK || TF_OWN.has(block.name)) return '';
+        const rows = tyCssRuleRows(block, index, properties, matches);
+        if (!rows) return '';
+        return `<details class="rs_ty_asset_block"><summary>${escapeHtml(block.name)}${block.off ? '（关闭）' : ''}</summary>${rows}</details>`;
+    }).join('');
+}
+
+const tyIsParagraph = d => /(?:\.mes(?:_text)?\b|#chat\b|(?:^|[\s>+~,(])p(?:$|[\s>+~.#:[,)])|^(?:body|html|:root)$)/i.test(d.sel);
+
 function tyRender() {
     const st = tyState();
     const $m = $('#rs_panel .rs_bz_main');
-    const slider = ([k, label, min, max, step, unit]) => {
+    const slider = ([k, label, min, max, step, unit, start]) => {
         const cur = tyOf(st, k);
         const n = cur ? parseFloat(cur) : NaN;
-        return `<label class="rs_ty_sl" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : min}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
+        return `<label class="rs_ty_sl" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
     };
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
-    const assetsOpen = $m.find('.rs_ty_assets').prop('open');
+    const assetsOpen = $m.find('.rs_ty_assets').prop('open') ?? true;
+    const blockStates = [...$m.find('.rs_ty_asset_list > details[open]')].map(row => row.dataset.block);
+    const layoutOpen = $m.find('.rs_ty_extra').prop('open');
+    const paraOpen = $m.find('.rs_ty_para_rules').prop('open');
+    const paragraph = tyCssRuleGroups(TY_PARAGRAPH, tyIsParagraph);
     $m.html(`<div class="rs_ty_body">
-  <div class="rs_ty_sample rsty-sample mes_text">${TY_SAMPLE}</div>
-  <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色和图片</summary><div class="rs_ty_asset_list"></div></details>
-  ${tyAppearanceHtml(st)}
-  ${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b><span class="rs_ty_hint">拖动时聊天里马上能看到</span></div>${TY_SLIDERS.map(slider).join('')}</div>
+  <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
+  <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色、图片和文字样式</summary><div class="rs_ty_asset_list"></div>
+    <details class="rs_ty_extra"${layoutOpen ? ' open' : ''}><summary>聊天样式覆盖</summary>${tyAppearanceHtml(st)}${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}</details>
+  </details>
+  <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b></div>
+    ${paragraph ? `<details class="rs_ty_para_rules"${paraOpen ? ' open' : ''}><summary>CSS 段落样式</summary>${paragraph}</details>` : ''}
+    <div class="rs_ty_hint">聊天段落覆盖</div>${TY_SLIDERS.map(slider).join('')}
+  </div>
 </div>`);
     const assets = $m.find('.rs_ty_assets')[0];
-    if (assets.open) tyCssAssetsRender(assets);
+    if (assets.open) {
+        tyCssAssetsRender(assets);
+        for (const index of blockStates) {
+            const row = assets.querySelector(`.rs_ty_asset_list > details[data-block="${index}"]`);
+            if (row) row.open = true;
+        }
+    }
+    tyCssRulePreviews($m[0]);
     $m.find('.rs_ty_body').scrollTop(scroll);
     tyWrap($m.find('.rsty-sample')[0]);
 }
@@ -7175,20 +7264,24 @@ function tfFonts() {
 function tfRender() {
     const st = tyState();
     const fonts = tfFonts();
+    const rules = tyCssRuleGroups(TF_PROPERTIES, d => !/^@font-face/i.test(d.sel) &&
+        (!['font-size', 'line-height'].includes(d.name.toLowerCase()) || !tyIsParagraph(d)));
     const $m = $('#rs_panel .rs_bz_main');
     const sel = (k, label) => {
         const cur = tyOf(st, k).replace(/^["']|["'].*$/g, '');
         return `<label class="rs_ty_fsel"><span>${label}</span><select class="text_pole rs_tf_use" data-k="${k}"><option value="">跟随主题</option>${fonts.map(f => `<option value="${escapeHtml(f.name)}"${f.name === cur ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}${cur && !fonts.some(f => f.name === cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}</select></label>`;
     };
     $m.html(`<div class="rs_ty_body">
-  <div class="rs_ty_sample rsty-sample mes_text">${TY_SAMPLE}</div>
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>用在哪</b></div>${sel('font-body', '正文')}${sel('say-font', '对话')}${sel('font-title', '标题')}</div>
+  <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
+  <div class="rs_ty_role"><div class="rs_ty_rh"><b>CSS 字体样式</b></div>${rules || '<div class="rs_ty_hint">没有找到字体样式声明</div>'}</div>
+  <details class="rs_ty_role rs_tf_assign"><summary>聊天字体覆盖</summary>${sel('font-body', '正文')}${sel('say-font', '对话')}${sel('think-font', '心理')}${sel('act-font', '动作')}${sel('font-title', '标题')}</details>
   <div class="rs_ty_role"><div class="rs_ty_rh"><b>字体</b><span class="rs_ty_hint">${fonts.length ? `${fonts.length} 种` : '还没有，下面加一个'}</span></div>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
     <div class="rs_bz_foot rs_tf_add"><span class="rs_pz_card_btn rs_tf_up">上传字体文件</span><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span><input type="file" class="rs_tf_file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
   </div>
 </div>`);
+    tyCssRulePreviews($m[0]);
     tyWrap($m.find('.rsty-sample')[0]);
 }
 
@@ -7658,15 +7751,13 @@ async function binRestore(x) {
         return true;
     }
     if (x.type === 'ver') {
-        const v = await getVers(d.key);
-        if (!v.some(y => y.id === d.item.id)) await putVers(d.key, [...v, d.item]);
-        return true;
+        return !!await idbUpdate('ver:' + d.key, list => list.some(v => v.id === d.item.id) ? list : [...list, d.item]);
     }
     if (x.type === 'snap') {
-        const a = await getSnaps(d.key);
-        const have = new Set(a.map(y => `${y.time}|${y.text}`));
-        await idbPut(d.key, [...a, ...d.items.filter(y => !have.has(`${y.time}|${y.text}`))].sort((p, q) => p.time - q.time));
-        return true;
+        return !!await idbUpdate(d.key, list => {
+            const have = new Set(list.map(item => JSON.stringify([item.time, item.text])));
+            return [...list, ...d.items.filter(item => !have.has(JSON.stringify([item.time, item.text])))].sort((a, b) => a.time - b.time);
+        });
     }
     if (x.type === 'swipe') {
         const m = c.chat?.[d.mes];
@@ -7842,6 +7933,8 @@ const FAV_PREVIEW = 60;
 const fav = { q: '', open: null, timer: 0, qt: 0 };
 
 const favChatId = () => String(ctx().getCurrentChatId?.() || '');
+const chatOwnerKey = (avatar, group) => group ? 'g:' + group : avatar ? 'c:' + avatar : '';
+const currentChatOwner = () => chatOwnerKey(currentChar()?.avatar, ctx().groupId);
 const favDate = m => String(m?.send_date ?? '');
 
 async function favAll() {
@@ -7851,7 +7944,7 @@ async function favAll() {
 
 function favChatLabel() {
     const c = ctx();
-    const who = c.groupId ? c.groups?.find(g => g.id === c.groupId)?.name : c.characters?.[c.characterId]?.name;
+    const who = c.groupId ? c.groups?.find(g => String(g.id) === String(c.groupId))?.name : c.characters?.[c.characterId]?.name;
     return [who || c.name2, favChatId()].filter(Boolean).join(' · ');
 }
 
@@ -7890,7 +7983,7 @@ async function favToggle(id) {
         if (await favRemove(hit)) toastr.info('取消收藏了，回收站里能找回');
         return;
     }
-    const item = { id: pzUid(), chat: favChatId(), chatLabel: favChatLabel(), mesid: id, date: favDate(m), name: m.name || '', user: !!m.is_user, mes: String(m.mes ?? ''), at: Date.now() };
+    const item = { id: pzUid(), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), mesid: id, date: favDate(m), name: m.name || '', user: !!m.is_user, mes: String(m.mes ?? ''), at: Date.now() };
     if (!(await idbPut(FAV_KEY, [item, ...(await favAll())]))) return toastr.error('没能收藏');
     toastr.success(`收藏了第 ${id} 楼，在插件的「收藏」里看`);
     favMarksSoon();
@@ -8069,7 +8162,7 @@ function genSnapExt(cur) {
 
 function genStart(type, _opts, dryRun) {
     if (dryRun || type === 'quiet') return;
-    gen.cur = { id: pzUid(), at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
+    gen.cur = { id: pzUid(), at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
     genSnapExt(gen.cur);
     const last = ctx().chat?.at(-1);
     if (last) genLastBefore.set(gen.cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
@@ -8390,7 +8483,7 @@ function bindGenRequestCapture() {
             if (prompt) {
                 let cur = gen.cur;
                 if (!cur || genWrites.has(cur) || cur.chat !== favChatId()) {
-                    cur = { id: pzUid(), at: Date.now(), type: 'normal', chat: favChatId(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
+                    cur = { id: pzUid(), at: Date.now(), type: 'normal', chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
                     genSnapExt(cur);
                     const last = ctx().chat?.at(-1);
                     if (last) genLastBefore.set(cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
@@ -10655,13 +10748,22 @@ function bindPanelEvents() {
             tyRender();
         })
         .on('click', '#rs_panel .rs_ty_asset_color', function () { tyCssAssetColor(this); })
-        .on('change', '#rs_panel .rs_ty_asset_image .rs_rx_iu', function () {
-            if (!this.value.trim()) return;
-            const url = tyImageUrl(this.value);
-            if (!url || /[()']/.test(url)) return toastr.warning('请输入有效图片链接，链接括号和引号须转义');
-            const target = tyCssTarget(this, 'image');
+        .on('click', '#rs_panel .rs_ty_asset_link', function () {
+            const input = this.closest('.rs_ty_asset_image').querySelector('.rs_rx_iu');
+            const url = tyImageUrl(input.value);
+            if (!url) {
+                input.focus();
+                return toastr.warning('请先填入新图片链接');
+            }
+            const target = tyCssTarget(input, 'image');
             if (tyCssAssetApply(target, url)) tyCssAssetRefresh(target);
         })
+        .on('keydown', '#rs_panel .rs_ty_asset_image .rs_rx_iu, #rs_panel .rs_ty_rule_value', function (e) {
+            if (e.key !== 'Enter' || e.originalEvent?.isComposing) return;
+            e.preventDefault();
+            this.parentElement.querySelector('.rs_ty_asset_link, .rs_ty_rule_apply')?.click();
+        })
+        .on('click', '#rs_panel .rs_ty_rule_apply', function () { tyCssRuleApply(this.closest('.rs_ty_rule')); })
         .on('click', '#rs_panel .rs_ty_asset_upload', function () {
             this.closest('.rs_ty_asset_image').querySelector('.rs_ty_asset_file').click();
         })
@@ -11541,7 +11643,62 @@ function applyLook() {
 }
 
 const CC_PREVIEW = 40;
-const cc = { list: [], sel: new Set(), badOnly: false, open: new Set(), renaming: false };
+const cc = { list: [], sel: new Set(), badOnly: false, open: new Set(), renaming: false, deleting: false };
+
+function ccIsCurrent(x) {
+    return favChatId() === x.file_id && currentChatOwner() === chatOwnerKey(x.avatar, x.group);
+}
+
+async function ccMoveChatReferences(avatar, group, oldFile, newFile) {
+    if (!oldFile || !newFile || oldFile === newFile) return;
+    const c = ctx();
+    const owner = group
+        ? c.groups?.find(g => String(g.id) === String(group))?.name
+        : c.characters?.find(ch => ch.avatar === avatar)?.name;
+    const key = chatOwnerKey(avatar, group);
+    if (!key) return;
+    const label = [owner, oldFile].filter(Boolean).join(' · ');
+    const legacyOwnerKnown = owner && [...(c.characters || []), ...(c.groups || [])].filter(item => item.name === owner).length === 1;
+    const migrate = record => record?.chat === oldFile &&
+        (record.chatOwner ? record.chatOwner === key : legacyOwnerKnown && record.chatLabel === label)
+        ? { ...record, chat: newFile, chatOwner: key, chatLabel: [owner, newFile].filter(Boolean).join(' · ') }
+        : record;
+    if (avatar && !group) {
+        const prefs = settings();
+        const renames = { ...prefs.branchRenames };
+        const previous = JSON.stringify([avatar, oldFile]);
+        const next = JSON.stringify([avatar, newFile]);
+        for (const [encoded, value] of Object.entries(renames)) {
+            if (JSON.parse(encoded)[0] === avatar && value === oldFile) renames[encoded] = newFile;
+        }
+        delete renames[next];
+        renames[previous] = newFile;
+        prefs.branchRenames = renames;
+        const notes = prefs.branchNotes;
+        if (notes[previous]) {
+            notes[next] = notes[previous];
+            delete notes[previous];
+        }
+        for (const [encoded, note] of Object.entries(notes)) {
+            if (JSON.parse(encoded)[0] === avatar && note.parent === oldFile) notes[encoded] = { ...note, parent: newFile };
+        }
+        for (const encoded of branchMainCache.keys()) {
+            if (JSON.parse(encoded)[0] === avatar) branchMainCache.delete(encoded);
+        }
+        saveBranchCache();
+        branchInfo = null;
+        c.saveSettingsDebounced();
+    }
+    gen.list = gen.list.map(migrate);
+    if (gen.cur) Object.assign(gen.cur, migrate(gen.cur));
+    const [saved, favorites] = await Promise.all([
+        idbUpdate(GEN_KEY, list => list.map(migrate)),
+        idbUpdate(FAV_KEY, list => list.map(migrate)),
+    ]);
+    if (saved) gen.saved = saved;
+    if (!saved || !favorites) toastr.warning('文件已改名，部分插件记录未能更新');
+    favMarksSoon();
+}
 
 async function renameChatFile(x, files) {
     const current = x.file_id;
@@ -11559,9 +11716,7 @@ async function renameChatFile(x, files) {
         return false;
     }
     const c = ctx();
-    const isOpen = c.getCurrentChatId?.() === current &&
-        (x.group ? String(c.groupId) === String(x.group) : !c.groupId && currentChar()?.avatar === x.avatar);
-    if (isOpen && $('#mes_stop').is(':visible')) {
+    if (ccIsCurrent(x) && $('#mes_stop').is(':visible')) {
         toastr.warning('请等当前聊天生成结束再改名');
         return false;
     }
@@ -11585,19 +11740,24 @@ async function renameChatFile(x, files) {
         return false;
     }
     const next = data.sanitizedFileName || name;
+    const wasOpen = ccIsCurrent(x);
+    let linked = true;
     if (character.chat === current) {
+        // Keep any subsequent chat saves pointed at the file the server just renamed.
         character.chat = next;
-        await postCharUpdate({ avatar: x.avatar, chat: next });
-        if (character === currentChar()) $('#selected_chat_pole').val(next);
+        if (wasOpen) $('#selected_chat_pole').val(next);
+        linked = await postCharUpdate({ avatar: x.avatar, chat: next });
     }
-    if (isOpen && character === currentChar()) await c.reloadCurrentChat?.();
-    toastr.success('聊天已改名');
+    await ccMoveChatReferences(x.avatar, null, current, next);
+    if (!linked) toastr.warning(`文件已改名为「${next}」，但角色卡的聊天入口写回失败`);
+    else toastr.success('聊天已改名');
+    if (wasOpen && currentChatOwner() === chatOwnerKey(x.avatar, null) && favChatId() === next) await c.reloadCurrentChat?.();
     return true;
 }
 
 async function ccRename(key) {
     const x = cc.list.find(file => file.key === key);
-    if (!x || cc.renaming) return;
+    if (!x || cc.renaming || cc.deleting) return;
     cc.renaming = true;
     try {
         if (await renameChatFile(x, cc.list)) await ccLoad();
@@ -11712,34 +11872,44 @@ async function chatGet(x) {
 }
 
 async function ccRemove(x) {
+    if (ccIsCurrent(x)) return false;
     const body = await chatGet(x);
     if (!Array.isArray(body) || !body.length) {
         toastr.error(`「${x.file_id}」读不到有效内容，已保留文件`);
         return false;
     }
-    if (!await binAdd({ type: 'chat', label: x.file_id, sub: `${x.owner} · ${body.length - 1} 条`, data: { group: x.group || null, avatar: x.avatar || null, owner: x.owner, file_id: x.file_id, chat: body } })) {
+    if (ccIsCurrent(x)) return false;
+    const id = pzUid();
+    if (!await binAdd({ id, type: 'chat', label: x.file_id, sub: `${x.owner} · ${body.length - 1} 条`, data: { group: x.group || null, avatar: x.avatar || null, owner: x.owner, file_id: x.file_id, chat: body } })) {
         toastr.error(`「${x.file_id}」没能备份进回收站，为了安全没有删`);
+        return false;
+    }
+    if (ccIsCurrent(x)) {
+        await binDrop([id]);
         return false;
     }
     return !!(await chatApi('delete', x))?.ok;
 }
 
 async function ccDelete() {
-    const c = ctx();
-    const cur = c.getCurrentChatId?.();
-    const picks = cc.list.filter(x => cc.sel.has(x.key));
-    const skip = picks.filter(x => x.file_id === cur);
-    const go = picks.filter(x => x.file_id !== cur);
-    if (skip.length) toastr.warning('正在打开的聊天不会删，先切到别的聊天');
-    if (!go.length || !(await askConfirm(`删掉选中的 ${go.length} 个聊天文件？可以在回收站找回`))) return;
-    let ok = 0;
-    for (const x of go) {
-        if (await ccRemove(x)) ok++;
-    }
-    toastr[ok === go.length ? 'success' : 'warning'](`删掉了 ${ok} 个${ok < go.length ? `，${go.length - ok} 个没删成` : ''}`);
-    await ccLoad();
-    if (!c.getCurrentChatId?.()) {
-        try { await (await import('/scripts/welcome-screen.js')).openWelcomeScreen?.({ force: true }); } catch { }
+    if (cc.renaming || cc.deleting) return;
+    cc.deleting = true;
+    try {
+        const picks = cc.list.filter(x => cc.sel.has(x.key));
+        const go = picks.filter(x => !ccIsCurrent(x));
+        if (go.length !== picks.length) toastr.warning('正在打开的聊天不会删，先切到别的聊天');
+        if (!go.length || !(await askConfirm(`删掉选中的 ${go.length} 个聊天文件？可以在回收站找回`))) return;
+        let ok = 0;
+        for (const x of go) {
+            if (await ccRemove(x)) ok++;
+        }
+        toastr[ok === go.length ? 'success' : 'warning'](`删掉了 ${ok} 个${ok < go.length ? `，${go.length - ok} 个没删成` : ''}`);
+        await ccLoad();
+        if (!ctx().getCurrentChatId?.()) {
+            try { await (await import('/scripts/welcome-screen.js')).openWelcomeScreen?.({ force: true }); } catch { }
+        }
+    } finally {
+        cc.deleting = false;
     }
 }
 
@@ -11992,6 +12162,11 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_STARTED, genStart);
     c.eventSource.on(ev.GENERATION_STARTED, rtyStart);
     c.eventSource.on(ev.GENERATION_STOPPED, rtyStop);
+    if (ev.CHAT_RENAMED) c.eventSource.on(ev.CHAT_RENAMED, async ({ avatarId, groupId, oldFileName, newFileName } = {}) => {
+        const oldFile = branchFileName(oldFileName);
+        const newFile = branchFileName(newFileName);
+        await ccMoveChatReferences(avatarId, groupId, oldFile, newFile);
+    });
     if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, rtyStop);
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);

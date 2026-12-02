@@ -3928,3 +3928,66 @@ body > #rs_cp {
 #rs_panel .rs_ty_asset_block:first-child { margin-top: 8px; }
 #rs_panel .rs_ty_asset_swatches { display: flex; flex-wrap: wrap; gap: 8px; padding: 7px 0; }
 #rs_panel .rs_ty_asset_image { margin-top: 6px; }
+
+#rs_panel :is(.rs_ty_extra, .rs_ty_para_rules, .rs_tf_assign) > summary {
+    cursor: pointer;
+}
+
+#rs_panel .rs_ty_extra {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--rs-line);
+}
+
+#rs_panel .rs_ty_extra > .rs_ty_role {
+    padding: 8px 0;
+    border-radius: 0;
+    background: none;
+}
+
+#rs_panel .rs_ty_asset_image {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px;
+}
+
+#rs_panel .rs_ty_rule {
+    display: grid;
+    gap: 5px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rs-line);
+}
+
+#rs_panel .rs_ty_rule:last-child { border-bottom: 0; }
+
+#rs_panel :is(.rs_ty_rule_title, .rs_ty_rule_edit) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+#rs_panel .rs_ty_rule_title code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--rs-muted, inherit);
+}
+
+#rs_panel .rs_ty_rule_edit input { flex: 1; }
+#rs_panel .rs_ty_rule_preview { overflow-wrap: anywhere; }
+
+#rs_panel .rs_ty_body :is(.rs_rx_iu, .rs_ty_rule_value, .rs_ty_image_url, .rs_tf_use, .rs_tf_url) {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--rs-line) !important;
+    border-radius: 6px;
+    background: var(--rs-bg, var(--SmartThemeBlurTintColor)) !important;
+    box-shadow: none !important;
+    color: inherit !important;
+}
