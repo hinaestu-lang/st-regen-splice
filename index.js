@@ -1213,6 +1213,79 @@ function endInlineEdit(restore) {
     tap = null;
 }
 
+const HOLD_TIMES = [60, 160, 320, 600, 1000];
+const HOLD_PROBE = 14;
+
+function inlinePlace(probeText) {
+    const chat = document.getElementById('chat');
+    const box = tap?.box;
+    const mes = box?.closest('.mes');
+    if (!chat || !mes) return null;
+    const ct = chat.getBoundingClientRect().top;
+    const bt = box.getBoundingClientRect().top;
+    const mt = mes.getBoundingClientRect().top;
+    return { id: tap.id, box: bt - ct, mes: mt - ct, rel: bt - mt, probe: String(probeText || '').replace(/[\s*_~`#>|\[\]()<>]/g, '').slice(0, HOLD_PROBE) };
+}
+
+function textTopIn(el, probe, rel, mesTop) {
+    if (!el || !probe) return null;
+    const nodes = [];
+    let flat = '';
+    const map = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const v = n.nodeValue;
+        for (let i = 0; i < v.length; i++) {
+            if (/[\s*_~`#>|\[\]()<>]/.test(v[i])) continue;
+            flat += v[i];
+            map.push([nodes.length, i]);
+        }
+        nodes.push(n);
+    }
+    let best = null;
+    for (let i = flat.indexOf(probe); i >= 0; i = flat.indexOf(probe, i + 1)) {
+        const [ni, off] = map[i];
+        const r = document.createRange();
+        r.setStart(nodes[ni], off);
+        r.setEnd(nodes[ni], off + 1);
+        const top = r.getBoundingClientRect().top;
+        if (best === null || Math.abs(top - mesTop - rel) < Math.abs(best - mesTop - rel)) best = top;
+    }
+    return best;
+}
+
+function holdPlace(place) {
+    const chat = document.getElementById('chat');
+    if (!place || !chat) return;
+    let stop = false;
+    const quit = () => { stop = true; };
+    chat.addEventListener('touchstart', quit, { once: true, passive: true });
+    chat.addEventListener('wheel', quit, { once: true, passive: true });
+    const fix = () => {
+        if (stop) return;
+        const mes = chat.querySelector(`.mes[mesid="${place.id}"]`);
+        if (!mes) return;
+        const ct = chat.getBoundingClientRect().top;
+        const mt = mes.getBoundingClientRect().top;
+        const top = textTopIn(mes.querySelector('.mes_text'), place.probe, place.rel, mt);
+        const d = top === null ? mt - ct - place.mes : top - ct - place.box;
+        if (Math.abs(d) > 1) chat.scrollTop += d;
+    };
+    fix();
+    requestAnimationFrame(fix);
+    HOLD_TIMES.forEach(ms => setTimeout(fix, ms));
+    setTimeout(() => {
+        chat.removeEventListener('touchstart', quit);
+        chat.removeEventListener('wheel', quit);
+    }, HOLD_TIMES.at(-1) + 50);
+}
+
+function inlineCancel() {
+    const place = inlinePlace(tap?.original);
+    endInlineEdit(true);
+    holdPlace(place);
+}
+
 function inlineSnap() {
     clearTimeout(tap.timer);
     const ta = tap.ta;
@@ -1368,11 +1441,14 @@ async function confirmInlineEdit() {
         toastr.warning('这一楼已经变了，没有保存');
         return;
     }
+    const place = inlinePlace(piece.trim() ? piece : m.mes.slice(t.b));
     endInlineEdit(piece === t.original);
-    if (piece === t.original) return;
+    if (piece === t.original) return holdPlace(place);
     let text = m.mes.slice(0, t.a) + piece + m.mes.slice(t.b);
     if (!piece.trim()) text = text.replace(/\n[ \t]*\n[ \t]*\n/g, '\n\n');
-    if (!await writeInlineFloor(t.id, m, t.raw, text)) return;
+    const saved = writeInlineFloor(t.id, m, t.raw, text);
+    holdPlace(place);
+    if (!await saved) return;
     toastr.success('已保存，点这里撤回', '', {
         onclick: async () => {
             const mm = ctx().chat[t.id];
@@ -10883,7 +10959,7 @@ function bindPanelEvents() {
             if (!tap) return;
             const act = this.dataset.act;
             if (act === 'ok') confirmInlineEdit();
-            else if (act === 'cancel') endInlineEdit(true);
+            else if (act === 'cancel') inlineCancel();
             else if (act === 'undo') inlineUndo();
             else if (act === 'redo') inlineRedo();
             else if (act === 'all') {
@@ -10903,7 +10979,7 @@ function bindPanelEvents() {
             updateInlineButtons();
         })
         .on('keydown', '.rs_inline_ta', e => {
-            if (e.key === 'Escape') endInlineEdit(true);
+            if (e.key === 'Escape') inlineCancel();
         })
         .on('click', '#chat .rs_vchip_arrow', function (e) {
             e.stopPropagation();
