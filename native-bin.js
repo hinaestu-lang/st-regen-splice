@@ -72,7 +72,6 @@ export function bindNativeBin(c, ev, { binAdd, pzLoadPreset, pzWorldList, wiName
         if (button.matches('.delete_entry_button')) {
             const name = $('#world_editor_select option:selected').text();
             const uid = $(button).data('uid');
-            // Start reading before the native confirmation dialog opens.
             const candidate = prepare(async () => {
                 const data = await c.loadWorldInfo(name);
                 const list = pzWorldList(data);

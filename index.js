@@ -590,7 +590,6 @@ function branchApplyRecordedLinks(parents, sources) {
     for (const [file, recorded] of parents) {
         if (parents.has(recorded)) continue;
         const parent = branchNumberedName(file)?.[1];
-        // An exact standard filename is a fallback. It does not encode the source floor.
         if (parent && parents.has(parent) && !candidates.has(file) && branchLinkValid(parents, file, parent)) {
             parents.set(file, parent);
         }
@@ -799,7 +798,6 @@ function branchSharedFloor(parent, child) {
         if (!a.mes || a.mes !== b.mes || !!a.is_user !== !!b.is_user || (a.name && b.name && a.name !== b.name)) break;
     }
     if (!common || (common === parent.length && common === child.length)) return null;
-    // A shared greeting alone is weak evidence unless both files kept its timestamp.
     if (common === 1 && (!parent[0].send_date || parent[0].send_date !== child[0].send_date)) return null;
     return common - 1;
 }
@@ -4329,7 +4327,7 @@ function pzCopyQuote(field, event) {
         event.clipboardData.setData('text/plain', text);
         event.preventDefault();
         event.clipboardData.setData(PZ_QUOTE_MIME, JSON.stringify(pz.clip));
-    } catch { /* Browser may limit clipboard types. */ }
+    } catch { }
 }
 
 function pzPasteQuote(field, event) {
@@ -8320,7 +8318,6 @@ async function genParts(msgs, cur) {
         candidates.push({ role: role || '', text, trimmed, info, tokens: Number(tok) || 0, priority });
     };
 
-    // 1. All extension / plugin injections (Author's Note, Summary, Memory, /inject, custom plugins, etc.)
     for (const ext of cur?.ext || []) {
         const info = { id: ext.id, name: ext.name, src: ext.src };
         remember(byId, ext.id.replace(/\W/g, '_'), info);
@@ -8331,7 +8328,6 @@ async function genParts(msgs, cur) {
         if (ext.raw !== ext.value) addCandidate(ext.role, ext.raw, info, 0, 3);
     }
 
-    // 2. All activated World Info entries (individual entry granularity)
     for (const entry of cur?.wi || []) {
         if (!entry.content?.trim()) continue;
         const label = [entry.world, entry.name || `条目 ${entry.uid ?? ''}`].filter(Boolean).join(' · ');
@@ -8343,7 +8339,6 @@ async function genParts(msgs, cur) {
         if (subbed !== entry.content) addCandidate('system', entry.content, info, 0, 3);
     }
 
-    // 3. All preset prompts (including @D depth injections & macro-expanded prompts)
     for (const p of pm?.serviceSettings?.prompts || []) {
         if (p?.marker || typeof p?.content !== 'string' || !p.content.trim()) continue;
         const info = { id: p.identifier, name: p.name || p.identifier, src: '预设' };
@@ -8362,7 +8357,6 @@ async function genParts(msgs, cur) {
         if (presets.has(id)) return { id, name: presets.get(id) || id, src: '预设' };
     }
 
-    // 4. PromptManager assembled message tree (exact runtime tokens + order)
     const assembled = new Map();
     const tokens = new Map();
     function visit(x, parent) {
@@ -8379,14 +8373,12 @@ async function genParts(msgs, cur) {
             const origin = info?.id === 'chatHistory' ? (matched || history) : (info || matched);
             const resolved = origin || unknown;
             remember(assembled, k, resolved);
-            // Skip container-level worldInfoBefore/After if we have individual WI entries to split them cleanly.
             const isWiBlob = (resolved.id === 'worldInfoBefore' || resolved.id === 'worldInfoAfter') && (cur?.wi?.length > 0);
             if (!isWiBlob) addCandidate(x.role, text, resolved, tok, 4);
         }
     }
     (pm?.messages?.collection || []).forEach(x => visit(x, null));
 
-    // 5. Dynamic injections added directly to event.chat in CHAT_COMPLETION_PROMPT_READY
     const preMerged = cur ? genPreMerged.get(cur) : null;
     if (Array.isArray(preMerged)) {
         for (const m of preMerged) {
@@ -8404,7 +8396,6 @@ async function genParts(msgs, cur) {
         }
     }
 
-    // 5.5 Character card & user persona fields as direct fallback candidates
     const ch = currentChar();
     if (ch) {
         const chFields = [
@@ -8435,7 +8426,6 @@ async function genParts(msgs, cur) {
         if (subbed !== personaText) addCandidate('system', personaText, info, 0, 2);
     }
 
-    // 6. Chat history messages as decomposition candidates (in case user/assistant messages were merged)
     for (const m of c.chat || []) {
         if (typeof m?.mes === 'string' && m.mes.trim()) {
             addCandidate(m.is_user ? 'user' : 'assistant', m.mes, history, 0, 1);
@@ -8461,7 +8451,6 @@ async function genParts(msgs, cur) {
             pushPart(exact, role, text, tokens.get(k) || 0);
             continue;
         }
-        // Decompose merged / squashed messages by finding earliest non-overlapping matches across all sources.
         let pos = 0;
         let matchedAny = false;
         while (pos < text.length) {
@@ -8576,7 +8565,7 @@ function bindGenRequestCapture() {
                 });
                 genWrites.set(cur, write);
             }
-        } catch { /* Recording must never block generation. */ }
+        } catch { }
         return Reflect.apply(fetch, this, arguments);
     };
 }
@@ -8605,7 +8594,6 @@ async function genRecordPrompt(cur, prompt) {
 async function genEnd() {
     const cur = gen.cur;
     if (!cur) return;
-    // If a background quiet generation fired GENERATION_ENDED before our real request was even captured, don't discard cur.
     if (!cur.parts && !genWrites.has(cur) && !genReady.has(cur) && !genDrafts.has(cur) && $('#mes_stop').is(':visible')) return;
     gen.cur = null;
     await genWrites.get(cur);
@@ -11825,7 +11813,6 @@ async function renameChatFile(x, files) {
     const wasOpen = ccIsCurrent(x);
     let linked = true;
     if (character.chat === current) {
-        // Keep any subsequent chat saves pointed at the file the server just renamed.
         character.chat = next;
         if (wasOpen) $('#selected_chat_pole').val(next);
         linked = await postCharUpdate({ avatar: x.avatar, chat: next });
@@ -12252,7 +12239,7 @@ jQuery(() => {
     if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, rtyStop);
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
-    try { bindGenRequestCapture(); } catch { /* Event capture remains available. */ }
+    try { bindGenRequestCapture(); } catch { }
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
     if (ev.CHAT_COMPLETION_PROMPT_READY) c.eventSource.on(ev.CHAT_COMPLETION_PROMPT_READY, genPromptReady);
     if (ev.CHAT_COMPLETION_SETTINGS_READY) {
