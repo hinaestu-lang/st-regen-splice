@@ -217,13 +217,23 @@ function splitSentences(line) {
 
 
 let dbPromise = null;
+let idbLastError = null;
 function db() {
     if (!dbPromise) {
         dbPromise = new Promise((res, rej) => {
             const r = indexedDB.open('regenSplice', 1);
             r.onupgradeneeded = () => r.result.createObjectStore('snaps');
-            r.onsuccess = () => res(r.result);
+            r.onsuccess = () => {
+                const d = r.result;
+                d.onclose = () => { dbPromise = null; };
+                d.onversionchange = () => {
+                    d.close();
+                    dbPromise = null;
+                };
+                res(d);
+            };
             r.onerror = () => rej(r.error);
+            r.onblocked = () => rej(new Error('blocked'));
         }).catch(error => {
             dbPromise = null;
             throw error;
@@ -232,60 +242,87 @@ function db() {
     return dbPromise;
 }
 
+async function dbRun(job) {
+    let last;
+    for (let i = 0; i < 2; i++) {
+        try {
+            return await job(await db());
+        } catch (error) {
+            last = error;
+            if (error?.rsKeep) break;
+            try { (await dbPromise)?.close(); } catch { }
+            dbPromise = null;
+        }
+    }
+    throw last;
+}
+
 async function idbGet(key) {
     try {
-        const d = await db();
-        return await new Promise(res => {
+        return await dbRun(d => new Promise((res, rej) => {
             const q = d.transaction('snaps').objectStore('snaps').get(key);
             q.onsuccess = () => res(q.result || []);
-            q.onerror = () => res([]);
-        });
-    } catch {
+            q.onerror = () => rej(q.error);
+        }));
+    } catch (e) {
+        console.warn('[重生成拼接] 读取存储失败', e);
         return [];
     }
 }
 
 async function idbPut(key, value) {
     try {
-        const d = await db();
-        return await new Promise(res => {
+        return await dbRun(d => new Promise((res, rej) => {
             const tx = d.transaction('snaps', 'readwrite');
             tx.objectStore('snaps').put(value, key);
             tx.oncomplete = () => res(true);
-            tx.onerror = () => res(false);
-            tx.onabort = () => res(false);
-        });
+            tx.onerror = () => rej(tx.error);
+            tx.onabort = () => rej(tx.error || new Error('abort'));
+        }));
     } catch (e) {
         console.warn('[重生成拼接] 存储失败', e);
+        idbLastError = e;
         return false;
     }
 }
 
 async function idbUpdate(key, transform) {
     try {
-        const database = await db();
-        return await new Promise(resolve => {
+        return await dbRun(database => new Promise((resolve, reject) => {
             const tx = database.transaction('snaps', 'readwrite');
             const store = tx.objectStore('snaps');
             const read = store.get(key);
             let next;
+            let mine = null;
             read.onsuccess = () => {
                 try {
                     next = transform(read.result || []);
                     store.put(next, key);
                 } catch (error) {
-                    console.warn('[重生成拼接] 更新存储失败', error);
+                    mine = error;
                     tx.abort();
                 }
             };
             tx.oncomplete = () => resolve(next);
-            tx.onabort = () => resolve(null);
-        });
+            tx.onabort = () => {
+                if (mine) {
+                    const e = mine instanceof Error ? mine : new Error(String(mine));
+                    e.rsKeep = true;
+                    reject(e);
+                } else reject(tx.error || new Error('abort'));
+            };
+        }));
     } catch (error) {
         console.warn('[重生成拼接] 更新存储失败', error);
+        idbLastError = error;
         return null;
     }
 }
+
+const idbWhy = () => {
+    const n = idbLastError?.name || '';
+    return n === 'QuotaExceededError' ? '浏览器存储空间满了' : n ? `浏览器存储出错：${n}` : '浏览器存储出错';
+};
 
 const unHtml = h => $('<div>').html(String(h ?? '')).text();
 const BIN_KEY = 'bin';
@@ -1213,6 +1250,8 @@ function endInlineEdit(restore) {
 
 const HOLD_TIMES = [60, 160, 320, 600, 1000];
 const HOLD_PROBE = 14;
+const HOLD_SKIP = /[\s*_~`#>|\[\]()<>]/;
+const HOLD_SKIP_ALL = new RegExp(HOLD_SKIP.source, 'g');
 
 function inlinePlace(probeText) {
     const chat = document.getElementById('chat');
@@ -1222,7 +1261,7 @@ function inlinePlace(probeText) {
     const ct = chat.getBoundingClientRect().top;
     const bt = box.getBoundingClientRect().top;
     const mt = mes.getBoundingClientRect().top;
-    return { id: tap.id, box: bt - ct, mes: mt - ct, rel: bt - mt, probe: String(probeText || '').replace(/[\s*_~`#>|\[\]()<>]/g, '').slice(0, HOLD_PROBE) };
+    return { id: tap.id, box: bt - ct, mes: mt - ct, rel: bt - mt, probe: String(probeText || '').replace(HOLD_SKIP_ALL, '').slice(0, HOLD_PROBE) };
 }
 
 function textTopIn(el, probe, rel, mesTop) {
@@ -1234,7 +1273,7 @@ function textTopIn(el, probe, rel, mesTop) {
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         const v = n.nodeValue;
         for (let i = 0; i < v.length; i++) {
-            if (/[\s*_~`#>|\[\]()<>]/.test(v[i])) continue;
+            if (HOLD_SKIP.test(v[i])) continue;
             flat += v[i];
             map.push([nodes.length, i]);
         }
@@ -1246,7 +1285,9 @@ function textTopIn(el, probe, rel, mesTop) {
         const r = document.createRange();
         r.setStart(nodes[ni], off);
         r.setEnd(nodes[ni], off + 1);
-        const top = r.getBoundingClientRect().top;
+        const box = r.getBoundingClientRect();
+        if (!box.height) continue;
+        const top = box.top;
         if (best === null || Math.abs(top - mesTop - rel) < Math.abs(best - mesTop - rel)) best = top;
     }
     return best;
@@ -8064,7 +8105,7 @@ async function favToggle(id) {
         return;
     }
     const item = { id: pzUid(), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), mesid: id, date: favDate(m), name: m.name || '', user: !!m.is_user, mes: String(m.mes ?? ''), at: Date.now() };
-    if (!(await idbPut(FAV_KEY, [item, ...(await favAll())]))) return toastr.error('没能收藏');
+    if (!(await idbPut(FAV_KEY, [item, ...(await favAll())]))) return toastr.error(`没能收藏（${idbWhy()}）`);
     toastr.success(`收藏了第 ${id} 楼，在插件的「收藏」里看`);
     favMarksSoon();
 }
@@ -11508,7 +11549,54 @@ const HOLD_JUMP_PX = 120;
 const HOLD_FLING_PX = 400;
 const HOLD_FLING_MS = 800;
 const HOLD_AFTER_END_MS = 1500;
-const scr = { gen: false, held: false, touch: false, userAt: 0, liftAt: 0, top: 0, raf: 0, endTimer: 0 };
+const LOCK_PROBE = 16;
+const LOCK_PROBE_MIN = 4;
+const LOCK_AT_PX = 60;
+const scr = { gen: false, held: false, touch: false, userAt: 0, liftAt: 0, top: 0, raf: 0, endTimer: 0, anchor: null, fixRaf: 0, fixing: false };
+
+function scrAnchorTake() {
+    const el = chatEl();
+    scr.anchor = null;
+    if (!el || !document.caretRangeFromPoint) return;
+    const r = el.getBoundingClientRect();
+    const cr = document.caretRangeFromPoint(r.left + r.width / 2, r.top + Math.min(LOCK_AT_PX, r.height / 3));
+    const node = cr?.startContainer;
+    if (node?.nodeType !== 3 || !el.contains(node)) return;
+    const mes = node.parentElement?.closest('.mes');
+    const text = node.nodeValue;
+    const at = text.search(/\S/);
+    if (!mes || at < 0) return;
+    const probe = text.replace(HOLD_SKIP_ALL, '').slice(0, LOCK_PROBE);
+    if (probe.length < LOCK_PROBE_MIN) return;
+    const rg = document.createRange();
+    rg.setStart(node, at);
+    rg.setEnd(node, at + 1);
+    const box = rg.getBoundingClientRect();
+    if (!box.height) return;
+    const mt = mes.getBoundingClientRect().top;
+    scr.anchor = { id: mes.getAttribute('mesid'), probe, rel: box.top - mt, top: box.top - r.top };
+}
+
+function scrAnchorFix() {
+    scr.fixRaf = 0;
+    const a = scr.anchor;
+    const el = chatEl();
+    if (!a || !el || !scr.held || scr.touch) return;
+    const mes = el.querySelector(`.mes[mesid="${a.id}"]`);
+    if (!mes) return;
+    const top = textTopIn(mes, a.probe, a.rel, mes.getBoundingClientRect().top);
+    if (top === null) return;
+    const d = top - el.getBoundingClientRect().top - a.top;
+    if (Math.abs(d) < 2) return;
+    const was = el.scrollTop;
+    el.scrollTop = was + d;
+    if (el.scrollTop !== was) scr.fixing = true;
+    scr.top = el.scrollTop;
+}
+
+function scrAnchorSoon() {
+    if (scr.held && scr.anchor && !scr.fixRaf) scr.fixRaf = requestAnimationFrame(scrAnchorFix);
+}
 
 const chatEl = () => document.getElementById('chat');
 const distBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop;
@@ -11525,9 +11613,18 @@ function scrUser(e) {
 function onChatScroll() {
     const el = chatEl();
     if (!el) return;
+    if (scr.fixing) {
+        scr.fixing = false;
+        scr.top = el.scrollTop;
+        return;
+    }
     const now = Date.now();
     const d = distBottom(el);
     const byUser = scr.touch || now - scr.userAt < HOLD_FLING_MS;
+    if (scr.held && !byUser && scr.anchor) {
+        scrAnchorSoon();
+        return jumpSoon();
+    }
     if (scr.held) {
         const limit = scr.touch ? Infinity : now - scr.liftAt < HOLD_FLING_MS ? HOLD_FLING_PX : HOLD_JUMP_PX;
         if (d < 2 && el.scrollTop - scr.top > limit) {
@@ -11536,6 +11633,8 @@ function onChatScroll() {
         }
         if (d < 30 && byUser) scr.held = false;
     } else if (scr.gen && settings().holdScroll && d > HOLD_START_PX && byUser) scr.held = true;
+    if (scr.held && byUser) scrAnchorTake();
+    if (!scr.held) scr.anchor = null;
     scr.top = el.scrollTop;
     jumpSoon();
 }
@@ -11545,6 +11644,7 @@ function scrGenStart(dryRun) {
     clearTimeout(scr.endTimer);
     scr.gen = true;
     scr.held = false;
+    scr.anchor = null;
 }
 
 function scrGenEnd() {
@@ -11552,6 +11652,7 @@ function scrGenEnd() {
     clearTimeout(scr.endTimer);
     scr.endTimer = setTimeout(() => {
         scr.held = false;
+        scr.anchor = null;
         jumpRender();
     }, HOLD_AFTER_END_MS);
 }
@@ -12213,6 +12314,7 @@ jQuery(() => {
         chatBox.addEventListener('scroll', onChatScroll, { passive: true });
         ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'pointerdown', 'keydown']
             .forEach(t => chatBox.addEventListener(t, scrUser, { passive: true }));
+        new MutationObserver(scrAnchorSoon).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
     }
     $(document).on('click', '#rs_jump [data-j]', function () { jumpAct(this.dataset.j); });
     window.visualViewport?.addEventListener('resize', jumpSoon);
