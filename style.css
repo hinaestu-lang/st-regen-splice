@@ -3987,3 +3987,24 @@ body > #rs_cp {
     box-shadow: none !important;
     color: inherit !important;
 }
+
+#rs_panel .rs_fav_list details[data-fav-group] > summary.rs_pz_row {
+    display: list-item;
+    list-style-position: inside;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    background: var(--rs-soft);
+}
+
+#rs_panel .rs_fav_memo {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 10px;
+    min-height: 2.6em;
+    resize: vertical;
+}
+
+#rs_panel .rs_fav_memo_pv {
+    opacity: 0.85;
+}

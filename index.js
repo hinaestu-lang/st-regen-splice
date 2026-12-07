@@ -8051,7 +8051,8 @@ async function binAct(id, a) {
 
 const FAV_KEY = 'favs';
 const FAV_PREVIEW = 60;
-const fav = { q: '', open: null, timer: 0, qt: 0 };
+const FAV_NOTE_MS = 500;
+const fav = { q: '', open: null, timer: 0, qt: 0, nt: 0, groups: new Map() };
 
 const favChatId = () => String(ctx().getCurrentChatId?.() || '');
 const chatOwnerKey = (avatar, group) => group ? 'g:' + group : avatar ? 'c:' + avatar : '';
@@ -8169,7 +8170,7 @@ async function favRender() {
   <span class="rs_icon rs_fav_act fa-solid fa-star" data-a="del" title="取消收藏"></span>
 </div>
 ${note ? `<div class="rs_fav_note">${escapeHtml(note)}</div>` : ''}
-<div class="rs_fav_read"><pre class="rs_fav_raw">${escapeHtml(favPlain(f.mes))}</pre></div>`);
+<div class="rs_fav_read"><textarea class="text_pole rs_fav_memo" rows="2" placeholder="备注：为什么收藏、想以后怎么用……">${escapeHtml(f.note || '')}</textarea><pre class="rs_fav_raw">${escapeHtml(favPlain(f.mes))}</pre></div>`);
         return;
     }
     if (!$box.find('.rs_fav_q').length) {
@@ -8178,14 +8179,32 @@ ${note ? `<div class="rs_fav_note">${escapeHtml(note)}</div>` : ''}
     }
     const q = fav.q.toLowerCase();
     const chat = favChatId();
-    const shown = list.filter(f => !q || `${f.name} ${f.chatLabel} ${favPlain(f.mes)}`.toLowerCase().includes(q));
-    shown.sort((a, b) => (b.chat === chat) - (a.chat === chat) || (a.chat === b.chat && a.chat === chat ? a.mesid - b.mesid : b.at - a.at));
+    const shown = list.filter(f => !q || `${f.name} ${f.chatLabel} ${f.note || ''} ${favPlain(f.mes)}`.toLowerCase().includes(q));
+    const groups = new Map();
+    for (const f of shown) {
+        const key = f.chat || '';
+        if (!groups.has(key)) groups.set(key, { key, title: f.chatLabel || f.chat || '未记录聊天', current: f.chat === chat, items: [] });
+        groups.get(key).items.push(f);
+    }
+    const sorted = [...groups.values()].sort((a, b) => Number(b.current) - Number(a.current) || Math.max(...b.items.map(f => f.at)) - Math.max(...a.items.map(f => f.at)));
     const row = f => {
         const live = favLive(f);
-        const tag = f.chat !== chat ? '别的聊天' : !live ? '原楼已删' : live.m.is_system ? '已隐藏' : '';
-        return `<div class="rs_pz_row rs_fav_row" data-id="${f.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(f.name || '（无名）')} · 第 ${live ? live.i : f.mesid} 楼</span>${tag ? `<span class="rs_pz_cat_tag">${tag}</span>` : ''}</div><div class="rs_pz_pv">${escapeHtml(previewText(favPlain(live ? live.m.mes : f.mes), FAV_PREVIEW))}</div>${f.chat !== chat ? `<div class="rs_pz_pv">${escapeHtml(f.chatLabel || f.chat)}</div>` : ''}</div></div>`;
+        const tag = f.chat !== chat ? '' : !live ? '原楼已删' : live.m.is_system ? '已隐藏' : '';
+        return `<div class="rs_pz_row rs_fav_row" data-id="${f.id}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(f.name || '（无名）')} · 第 ${live ? live.i : f.mesid} 楼</span>${tag ? `<span class="rs_pz_cat_tag">${tag}</span>` : ''}</div>${f.note ? `<div class="rs_pz_pv rs_fav_memo_pv">备注：${escapeHtml(previewText(f.note, FAV_PREVIEW))}</div>` : ''}<div class="rs_pz_pv">${escapeHtml(previewText(favPlain(live ? live.m.mes : f.mes), FAV_PREVIEW))}</div></div></div>`;
     };
-    $box.find('.rs_fav_list').html(shown.map(row).join('') || `<div class="rs_empty">${list.length ? '没找到' : '还没有收藏。点楼层的「…」菜单里的星星图标就能收藏，隐藏或删掉原楼以后这里照样能看。'}</div>`);
+    const html = sorted.map(g => {
+        g.items.sort((a, b) => (favLive(a)?.i ?? a.mesid) - (favLive(b)?.i ?? b.mesid));
+        const open = q || (fav.groups.get(g.key) ?? g.current);
+        return `<details data-fav-group="${escapeHtml(g.key)}"${open ? ' open' : ''}><summary class="rs_pz_row">${escapeHtml(g.title)} · ${g.items.length} 条${g.current ? ' · 当前' : ''}</summary>${g.items.map(row).join('')}</details>`;
+    }).join('');
+    $box.find('.rs_fav_list').html(html || `<div class="rs_empty">${list.length ? '没找到' : '还没有收藏。点楼层的「…」菜单里的星星图标就能收藏，隐藏或删掉原楼以后这里照样能看。'}</div>`);
+}
+
+async function favSaveNote(id, note) {
+    if (!id) return;
+    const text = String(note ?? '').trim();
+    const saved = await idbUpdate(FAV_KEY, list => list.map(f => f.id === id ? { ...f, note: text } : f));
+    if (!saved) toastr.error(`备注没存上（${idbWhy()}）`);
 }
 
 async function favAct(a) {
@@ -11052,11 +11071,32 @@ function bindPanelEvents() {
             fav.open = this.dataset.id;
             favRender();
         })
-        .on('click', '#rs_panel .rs_fav_back', () => {
+        .on('click', '#rs_panel .rs_fav_back', async () => {
+            const memo = $('#rs_panel .rs_fav_memo');
+            if (memo.length) {
+                clearTimeout(fav.nt);
+                await favSaveNote(fav.open, memo.val());
+            }
             fav.open = null;
             favRender();
         })
         .on('click', '#rs_panel .rs_fav_act', function () { favAct(this.dataset.a); })
+        .on('click', '#rs_panel .rs_fav_list details[data-fav-group] > summary', function (e) {
+            e.preventDefault();
+            const group = this.parentElement;
+            group.open = !group.open;
+            if (!fav.q) fav.groups.set(group.dataset.favGroup, group.open);
+        })
+        .on('input', '#rs_panel .rs_fav_memo', function () {
+            const id = fav.open;
+            const note = this.value;
+            clearTimeout(fav.nt);
+            fav.nt = setTimeout(() => favSaveNote(id, note), FAV_NOTE_MS);
+        })
+        .on('blur', '#rs_panel .rs_fav_memo', function () {
+            clearTimeout(fav.nt);
+            favSaveNote(fav.open, this.value);
+        })
         .on('click', '#rs_panel .rs_gen_list_pane details[data-chat-group] > summary', function (e) {
             e.preventDefault();
             const group = this.parentElement;
