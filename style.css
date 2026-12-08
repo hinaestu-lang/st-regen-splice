@@ -4008,3 +4008,30 @@ body > #rs_cp {
 #rs_panel .rs_fav_memo_pv {
     opacity: 0.85;
 }
+
+#rs_panel .rs_lo_row {
+    align-items: flex-start;
+    gap: 6px;
+}
+
+#rs_panel .rs_lo_row .rs_pz_name {
+    flex-wrap: wrap;
+}
+
+#rs_panel .rs_lo_row .rs_pz_nm {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#rs_panel .rs_lo_pv {
+    max-height: 200px;
+    overflow-y: auto;
+    font-size: 12px;
+}
+
+#rs_panel .rs_lo_grp > summary.rs_pz_row {
+    display: list-item;
+    list-style-position: inside;
+    cursor: pointer;
+    background: var(--rs-soft);
+}

@@ -337,7 +337,7 @@ const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
 const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
-const BIN_TYPES = { api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
+const BIN_TYPES = { extset: '插件设置', ls: '本地存储', api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
 const activeBinItems = list => list.filter(item => item.time >= Date.now() - BIN_DAYS * 864e5);
 
@@ -7860,6 +7860,27 @@ async function binRestore(x) {
     const d = x.data;
     const c = ctx();
     if (x.type === 'theme') return thRestore(d);
+    if (x.type === 'extset') {
+        if (Object.hasOwn(c.extensionSettings, d.key)) {
+            toastr.warning(`「${d.key}」现在已经有了，没覆盖`);
+            return false;
+        }
+        c.extensionSettings[d.key] = d.value;
+        c.saveSettingsDebounced();
+        return true;
+    }
+    if (x.type === 'ls') {
+        try {
+            if (localStorage.getItem(d.key) !== null) {
+                toastr.warning(`「${d.key}」现在已经有了，没覆盖`);
+                return false;
+            }
+            localStorage.setItem(d.key, d.value);
+            return true;
+        } catch {
+            return false;
+        }
+    }
     if (x.type === 'api') {
         const list = apiList();
         if (!list.some(y => y.id === d.id)) list.push({ ...d, keyDirty: true });
@@ -12131,6 +12152,187 @@ async function ccDelete() {
     }
 }
 
+const LO_CORE_KEYS = new Set(['apiUrl', 'apiKey', 'autoConnect', 'notifyUpdates', 'disabledExtensions', 'expressionOverrides', 'character_allowed_regex', 'preset_allowed_regex', 'regex', 'regex_presets', 'variables', 'attachments', 'character_attachments', 'disabled_attachments', 'memory', 'note', 'caption', 'expressions', 'connectionManager', 'dice', 'tts', 'sd', 'chromadb', 'translate', 'objective', 'quickReply', 'quickReplyV2', 'randomizer', 'speech_recognition', 'rvc', 'hypebot', 'vectors', 'gallery', 'cfg', 'summarize', 'tokenCounter', 'assets', 'idle', 'webllm', 'audio', 'cache']);
+const LO_CORE_LS = /^(?:SillyTavern|sillytavern|st[_.-]|ST_|tavern|Tavern|localforage|loglevel|debug|toastr|i18n|language|lang|theme|kobold|ooba|NovelAI|LastCharacter|selectedCharacter|power_user|user_|persona|swipe|chat_|char_|world|WI|extensions?_)/;
+const LO_CORE_DB = /^(?:regenSplice|localforage|keyval-store|SillyTavern|sillytavern|st-|ST_)/i;
+const LO_PREVIEW = 600;
+const LO_MAX_FILES = 40;
+const LO_CORE_FILES = ['/script.js', '/scripts/power-user.js', '/scripts/RossAscends-mods.js', '/scripts/world-info.js', '/scripts/openai.js', '/scripts/extensions.js', '/scripts/utils.js', '/scripts/util/AccountStorage.js', '/scripts/tags.js', '/scripts/bookmarks.js', '/scripts/chats.js', '/scripts/i18n.js', '/scripts/BulkEditOverlay.js', '/scripts/popup.js', '/scripts/slash-commands.js', '/scripts/textgen-settings.js', '/scripts/kai-settings.js', '/scripts/nai-settings.js', '/scripts/horde.js', '/scripts/personas.js', '/scripts/secrets.js', '/scripts/templates.js', '/scripts/welcome-screen.js', '/scripts/group-chats.js', '/scripts/instruct-mode.js', '/scripts/sysprompt.js', '/scripts/reasoning.js'];
+const lo = { scan: null, busy: false, open: new Set() };
+const loNorm = v => String(v || '').toLowerCase().replace(/^(?:sillytavern|st)[-_]?/, '').replace(/[^a-z0-9一-鿿]/g, '');
+const loSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const loJson = v => {
+    try { return JSON.stringify(v) ?? ''; } catch { return ''; }
+};
+
+async function loText(url) {
+    try {
+        const r = await fetch(url, { cache: 'no-store' });
+        return r.ok ? await r.text() : '';
+    } catch {
+        return '';
+    }
+}
+
+async function loModule(entry) {
+    const seen = new Set();
+    const out = [];
+    const queue = [entry];
+    while (queue.length && seen.size < LO_MAX_FILES) {
+        const url = queue.shift();
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const text = await loText(url);
+        out.push(text);
+        for (const m of text.matchAll(/(?:from\s*|import\s*\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+            try {
+                const next = new URL(m[1], new URL(url, location.href)).pathname;
+                if (next.startsWith('/scripts/extensions/') && !seen.has(next)) queue.push(next);
+            } catch { }
+        }
+    }
+    return out.join('\n');
+}
+
+async function loCorpus() {
+    const c = ctx();
+    const parts = [];
+    const core = [];
+    const names = [];
+    let list = [];
+    try {
+        const r = await fetch('/api/extensions/discover', { headers: c.getRequestHeaders() });
+        if (r.ok) list = await r.json();
+    } catch { }
+    for (const x of Array.isArray(list) ? list : []) {
+        const name = String(x?.name ?? x ?? '');
+        if (!name) continue;
+        const third = name.startsWith('third-party/');
+        if (third) names.push(name.split('/').pop());
+        const text = await loText(`/scripts/extensions/${name}/manifest.json`);
+        if (!text) continue;
+        let js = '';
+        try { js = JSON.parse(text)?.js || ''; } catch { }
+        const code = js ? await loModule(`/scripts/extensions/${name}/${js}`) : '';
+        (third ? parts : core).push(text, code);
+        if (!third) core.push(name);
+    }
+    for (const f of LO_CORE_FILES) core.push(await loText(f));
+    parts.push(loJson(c.extensionSettings?.TavernHelper), loJson(c.extensionSettings?.tavern_helper));
+    for (const ch of c.characters || []) parts.push(loJson(ch?.data?.extensions));
+    try { parts.push(loJson((await pzPM())?.getPresetList?.()?.presets)); } catch { }
+    return { text: parts.join('\n'), core: { text: core.join('\n'), names: [] }, names: names.map(loNorm).filter(n => n.length >= 3), ok: list.length > 0 };
+}
+
+function loUsed(key, corpus) {
+    if (corpus.text.includes(`'${key}'`) || corpus.text.includes(`"${key}"`) || corpus.text.includes(`\`${key}\``)) return true;
+    if (key.length >= 4 && new RegExp(`[.\\[]${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(corpus.text)) return true;
+    const k = loNorm(key);
+    return k.length >= 3 && corpus.names.some(n => n.includes(k) || k.includes(n));
+}
+
+async function loScan() {
+    if (lo.busy) return;
+    lo.busy = true;
+    loRender();
+    try {
+        const c = ctx();
+        const corpus = await loCorpus();
+        const rows = [];
+        for (const [key, value] of Object.entries(c.extensionSettings || {})) {
+            const kind = key === MODULE ? 'ours' : LO_CORE_KEYS.has(key) || loUsed(key, corpus.core) ? 'core' : loUsed(key, corpus) ? 'used' : 'orphan';
+            rows.push({ src: 'set', key, size: loJson(value).length, kind });
+        }
+        let store = null;
+        try { store = window.localStorage; } catch { }
+        for (let i = 0; store && i < store.length; i++) {
+            const key = store.key(i);
+            if (key === null) continue;
+            const kind = LO_CORE_LS.test(key) || loUsed(key, corpus.core) ? 'core' : loUsed(key, corpus) ? 'used' : 'orphan';
+            rows.push({ src: 'ls', key, size: (store.getItem(key) || '').length * 2, kind });
+        }
+        let dbs = [];
+        try { dbs = (await indexedDB.databases?.()) || []; } catch { }
+        for (const d of dbs) {
+            if (!d?.name) continue;
+            const kind = d.name === 'regenSplice' ? 'ours' : LO_CORE_DB.test(d.name) || loUsed(d.name, corpus.core) ? 'core' : loUsed(d.name, corpus) ? 'used' : 'orphan';
+            rows.push({ src: 'db', key: d.name, size: -1, kind });
+        }
+        lo.scan = { rows, ok: corpus.ok, at: Date.now() };
+    } finally {
+        lo.busy = false;
+        loRender();
+    }
+}
+
+function loRender() {
+    const $box = $('#rs_panel .rs_lo');
+    if (!$box.length) return;
+    if (lo.busy) return $box.html('<div class="rs_fav_note">正在扫描已装的插件和脚本…</div>');
+    if (!lo.scan) return $box.html('');
+    const SRC = { set: '酒馆插件设置', ls: '浏览器本地存储', db: '浏览器数据库' };
+    const KIND = { orphan: '没找到谁在用', used: '有插件或脚本在用', core: '酒馆自带', ours: '本插件' };
+    const preview = r => {
+        if (r.src === 'db') return '浏览器数据库看不了内容';
+        let v = '';
+        if (r.src === 'set') v = loJson(ctx().extensionSettings?.[r.key]);
+        else try { v = localStorage.getItem(r.key) || ''; } catch { }
+        return v.length > LO_PREVIEW ? `${v.slice(0, LO_PREVIEW)}…` : v;
+    };
+    const row = r => {
+        const k = `${r.src}:${r.key}`;
+        return `<div class="rs_pz_row rs_lo_row" data-src="${r.src}" data-key="${escapeHtml(r.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.key)}</span><span class="rs_pz_cat_tag">${SRC[r.src]}</span>${r.size >= 0 ? `<span class="rs_pz_cat_tag">${loSize(r.size)}</span>` : ''}</div>${lo.open.has(k) ? `<pre class="rs_fav_raw rs_lo_pv">${escapeHtml(preview(r))}</pre>` : ''}</div><button type="button" class="rs_pz_card_btn rs_lo_act" data-a="look">${lo.open.has(k) ? '收起' : '看看'}</button>${r.kind === 'core' || r.kind === 'ours' ? '' : '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_lo_act" data-a="del">删除</button>'}</div>`;
+    };
+    const rows = lo.scan.rows;
+    const orphan = rows.filter(r => r.kind === 'orphan').sort((a, b) => b.size - a.size);
+    const rest = rows.filter(r => r.kind !== 'orphan');
+    const restHtml = ['used', 'core', 'ours'].map(kind => {
+        const list = rest.filter(r => r.kind === kind);
+        return list.length ? `<details class="rs_lo_grp"><summary class="rs_pz_row">${KIND[kind]} · ${list.length} 个</summary>${list.map(row).join('')}</details>` : '';
+    }).join('');
+    $box.html(`${lo.scan.ok ? '' : '<div class="rs_fav_note">没拿到已装插件的列表，判断可能不准，删之前先「看看」内容。</div>'}
+<div class="rs_fav_note">${orphan.length ? `找到 ${orphan.length} 个没有插件或脚本在用的，可能是删掉的插件留下的。插件设置和本地存储删了会先进回收站；浏览器数据库删了找不回来。` : '没找到残留。'}</div>
+${orphan.map(row).join('')}${restHtml}`);
+}
+
+async function loAct(a, src, key) {
+    const k = `${src}:${key}`;
+    if (a === 'look') {
+        if (lo.open.has(k)) lo.open.delete(k);
+        else lo.open.add(k);
+        return loRender();
+    }
+    const r = lo.scan?.rows.find(x => x.src === src && x.key === key);
+    if (!r || r.kind === 'core' || r.kind === 'ours') return;
+    const c = ctx();
+    const warn = r.kind === 'used' ? '\n\n注意：有已装的插件或脚本好像在用它，删了可能让那个插件出问题。' : '';
+    if (src === 'db') {
+        if (!(await askConfirm(`删除浏览器数据库「${key}」？这个不进回收站，删了就找不回来。${warn}`))) return;
+        const ok = await new Promise(res => {
+            const q = indexedDB.deleteDatabase(key);
+            q.onsuccess = () => res(true);
+            q.onerror = () => res(false);
+            q.onblocked = () => res('blocked');
+        });
+        if (ok === 'blocked') toastr.info('还有页面在用它，刷新酒馆以后会删掉');
+        else if (!ok) return toastr.error('没删掉');
+    } else {
+        if (!(await askConfirm(`删除「${key}」？会先放进回收站，${BIN_DAYS} 天内能恢复。${warn}`))) return;
+        let value;
+        if (src === 'set') value = structuredClone(c.extensionSettings[key]);
+        else value = localStorage.getItem(key);
+        if (!(await binAdd({ type: src === 'set' ? 'extset' : 'ls', label: key, sub: `${src === 'set' ? '酒馆插件设置' : '浏览器本地存储'} · ${loSize(r.size)}`, data: { key, value } }))) return toastr.error(`没放进回收站，没删（${idbWhy()}）`);
+        if (src === 'set') {
+            delete c.extensionSettings[key];
+            c.saveSettingsDebounced();
+        } else localStorage.removeItem(key);
+    }
+    lo.scan.rows = lo.scan.rows.filter(x => x !== r);
+    lo.open.delete(k);
+    loRender();
+    toastr.success(src === 'db' ? '删了' : '删了，回收站里能找回');
+}
+
 function renderSettings() {
     const s = settings();
     const color = (k, label) => `<div class="rs_set_color"><span>${label}</span><span class="rs_rx_sw rs_set_sw" data-look="${k}" style="--c:${/^#[0-9a-f]{6}$/i.test(s[k]) ? s[k] : 'transparent'}"></span><span class="rs_set_reset${s[k] ? '' : ' rs_on'}" data-reset="${k}">跟随主题</span></div>`;
@@ -12183,6 +12385,10 @@ function renderSettings() {
       
       <div class="menu_button rs_cc_load">聊天文件管理</div>
       <div class="rs_cc"></div>
+      <div class="rs_set_h">已删插件的残留</div>
+      <div class="rs_set_note">找出酒馆设置和浏览器存储里，没有已装插件或酒馆助手脚本在用的数据。</div>
+      <div class="menu_button rs_lo_scan">扫描</div>
+      <div class="rs_lo"></div>
 </div>`);
 
     $('#rs_panel .rs_set input[data-look]').on('input', function () {
@@ -12319,6 +12525,12 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
     });
     $('#rs_panel .rs_cc_load').on('click', ccLoad);
+    $('#rs_panel .rs_lo_scan').on('click', loScan);
+    $('#rs_panel .rs_lo').on('click', '.rs_lo_act', function () {
+        const row = $(this).closest('.rs_lo_row')[0];
+        loAct(this.dataset.a, row.dataset.src, row.dataset.key);
+    });
+    loRender();
     $('#rs_panel .rs_cc').on('click', '.rs_cc_row', function (e) {
         const k = this.dataset.k;
         if ($(e.target).closest('.rs_cc_rename').length) return ccRename(k);
