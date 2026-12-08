@@ -12231,13 +12231,176 @@ function loUsed(key, corpus) {
     return k.length >= 3 && corpus.names.some(n => n.includes(k) || k.includes(n));
 }
 
+const USE_KEY = 'useLog';
+const USE_GRAIN_MS = 10 * 60 * 1000;
+const USE_FLUSH_MS = 60 * 1000;
+const USE_RECENT_DAYS = 7;
+const USE_TRUST_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const use = { log: { since: 0, set: {}, ls: {}, db: {} }, dirty: false, quiet: 0, ready: false, wrapped: new Set(), frames: new WeakSet() };
+
+function useWho() {
+    const all = String(new Error().stack || '').split('\n').filter(l => /\S/.test(l) && !/^Error\b/.test(l.trim()));
+    const lines = all.slice(3);
+    const caller = lines[0] || '';
+    if (/\bstringify\b|structuredClone|st-regen-splice/.test(caller)) return null;
+    for (const l of lines) {
+        const m = l.match(/\/scripts\/extensions\/(third-party\/)?([^/]+)\//);
+        if (m) return m[1] ? m[2] : `酒馆自带·${m[2]}`;
+        if (/blob:|about:srcdoc|<anonymous>|eval/.test(l)) return '酒馆助手脚本';
+    }
+    return lines.some(l => /\/script\.js|\/scripts\//.test(l)) ? '酒馆' : '';
+}
+
+function useMark(src, key) {
+    if (use.quiet || key == null) return;
+    const book = use.log[src];
+    const old = book[key];
+    const now = Date.now();
+    if (old && now - old.t < USE_GRAIN_MS) return;
+    const who = useWho();
+    if (who === null) return;
+    book[key] = { t: now, by: who || old?.by || '' };
+    use.dirty = true;
+}
+
+function useQuiet(fn) {
+    use.quiet++;
+    try { return fn(); } finally { use.quiet--; }
+}
+
+function useWrapSettings() {
+    const es = ctx().extensionSettings;
+    if (!es) return;
+    for (const key of Object.keys(es)) {
+        if (key === MODULE || LO_CORE_KEYS.has(key) || use.wrapped.has(key)) continue;
+        const d = Object.getOwnPropertyDescriptor(es, key);
+        if (!d || !d.configurable || d.get || d.set) continue;
+        let value = d.value;
+        try {
+            Object.defineProperty(es, key, {
+                configurable: true,
+                enumerable: d.enumerable,
+                get() {
+                    useMark('set', key);
+                    return value;
+                },
+                set(v) {
+                    useMark('set', key);
+                    value = v;
+                },
+            });
+            use.wrapped.add(key);
+        } catch { }
+    }
+    for (const key of use.wrapped) if (!Object.hasOwn(es, key)) use.wrapped.delete(key);
+}
+
+function useHookRealm(win) {
+    try {
+        if (!win || use.frames.has(win)) return;
+        use.frames.add(win);
+        const SP = win.Storage?.prototype;
+        if (SP && !SP.__rsUse) {
+            const { getItem, setItem, removeItem } = SP;
+            const local = st => {
+                try { return st === win.localStorage; } catch { return false; }
+            };
+            SP.getItem = function (k) {
+                if (local(this)) useMark('ls', String(k));
+                return getItem.call(this, k);
+            };
+            SP.setItem = function (k, v) {
+                if (local(this)) useMark('ls', String(k));
+                return setItem.call(this, k, v);
+            };
+            SP.removeItem = function (k) {
+                if (local(this)) useMark('ls', String(k));
+                return removeItem.call(this, k);
+            };
+            Object.defineProperty(SP, '__rsUse', { value: true });
+        }
+        const FP = win.IDBFactory?.prototype;
+        if (FP && !FP.__rsUse) {
+            const open = FP.open;
+            FP.open = function (name, ...rest) {
+                useMark('db', String(name));
+                return open.call(this, name, ...rest);
+            };
+            Object.defineProperty(FP, '__rsUse', { value: true });
+        }
+    } catch { }
+}
+
+function useHookFrames(root) {
+    const hook = f => {
+        const run = () => {
+            try { useHookRealm(f.contentWindow); } catch { }
+        };
+        run();
+        f.addEventListener('load', run);
+    };
+    root.querySelectorAll?.('iframe').forEach(hook);
+    return hook;
+}
+
+async function useFlush() {
+    useWrapSettings();
+    if (!use.ready || !use.dirty) return;
+    use.dirty = false;
+    const mine = use.log;
+    const merged = await idbUpdate(USE_KEY, old => {
+        const base = old && !Array.isArray(old) ? old : {};
+        const out = { since: Math.min(base.since || mine.since, mine.since), set: { ...base.set }, ls: { ...base.ls }, db: { ...base.db } };
+        for (const src of ['set', 'ls', 'db']) {
+            for (const [k, v] of Object.entries(mine[src])) if (!out[src][k] || out[src][k].t < v.t) out[src][k] = v;
+        }
+        return out;
+    });
+    if (merged) use.log = merged;
+    else use.dirty = true;
+}
+
+async function useStart() {
+    useHookRealm(window);
+    const hook = useHookFrames(document);
+    new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) {
+            if (n.nodeType !== 1) continue;
+            if (n.tagName === 'IFRAME') hook(n);
+            else if (n.querySelector?.('iframe')) n.querySelectorAll('iframe').forEach(hook);
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+    useWrapSettings();
+    const saved = await idbGet(USE_KEY);
+    const base = saved && !Array.isArray(saved) ? saved : {};
+    const now = Date.now();
+    use.log = { since: base.since || now, set: { ...base.set, ...use.log.set }, ls: { ...base.ls, ...use.log.ls }, db: { ...base.db, ...use.log.db } };
+    use.ready = true;
+    use.dirty = true;
+    setInterval(useFlush, USE_FLUSH_MS);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) useFlush(); });
+    window.addEventListener('pagehide', useFlush);
+}
+
+function useLast(src, key) {
+    return use.log[src]?.[key] || null;
+}
+
+const useAgo = t => {
+    const d = Math.floor((Date.now() - t) / DAY_MS);
+    return d <= 0 ? '今天' : `${d} 天前`;
+};
+
 async function loScan() {
     if (lo.busy) return;
     lo.busy = true;
     loRender();
     try {
         const c = ctx();
+        use.quiet++;
         const corpus = await loCorpus();
+        await useFlush();
         const rows = [];
         for (const [key, value] of Object.entries(c.extensionSettings || {})) {
             const kind = key === MODULE ? 'ours' : LO_CORE_KEYS.has(key) || loUsed(key, corpus.core) ? 'core' : loUsed(key, corpus) ? 'used' : 'orphan';
@@ -12258,8 +12421,18 @@ async function loScan() {
             const kind = d.name === 'regenSplice' ? 'ours' : LO_CORE_DB.test(d.name) || loUsed(d.name, corpus.core) ? 'core' : loUsed(d.name, corpus) ? 'used' : 'orphan';
             rows.push({ src: 'db', key: d.name, size: -1, kind });
         }
-        lo.scan = { rows, ok: corpus.ok, at: Date.now() };
+        use.quiet--;
+        const days = (Date.now() - (use.log.since || Date.now())) / DAY_MS;
+        for (const r of rows) {
+            r.last = useLast(r.src, r.key);
+            if (r.kind !== 'orphan' && r.kind !== 'used') continue;
+            const recent = r.last && Date.now() - r.last.t < USE_RECENT_DAYS * DAY_MS;
+            if (r.kind === 'orphan' && recent) r.kind = 'used';
+            else if (r.kind === 'orphan' && !r.last && days >= USE_TRUST_DAYS) r.kind = 'likely';
+        }
+        lo.scan = { rows, ok: corpus.ok, at: Date.now(), days };
     } finally {
+        if (use.quiet) use.quiet = 0;
         lo.busy = false;
         loRender();
     }
@@ -12271,28 +12444,33 @@ function loRender() {
     if (lo.busy) return $box.html('<div class="rs_fav_note">正在扫描已装的插件和脚本…</div>');
     if (!lo.scan) return $box.html('');
     const SRC = { set: '酒馆插件设置', ls: '浏览器本地存储', db: '浏览器数据库' };
-    const KIND = { orphan: '没找到谁在用', used: '有插件或脚本在用', core: '酒馆自带', ours: '本插件' };
+    const KIND = { likely: '很可能是残留', orphan: '没找到谁在用', used: '有插件或脚本在用', core: '酒馆自带', ours: '本插件' };
+    const days = Math.floor(lo.scan.days || 0);
+    const seen = r => r.last ? `${useAgo(r.last.t)}有${r.last.by ? `「${r.last.by}」` : ''}用过` : days >= 1 ? `记录 ${days} 天来没人碰过` : '刚开始记录，还看不出来';
     const preview = r => {
         if (r.src === 'db') return '浏览器数据库看不了内容';
         let v = '';
-        if (r.src === 'set') v = loJson(ctx().extensionSettings?.[r.key]);
-        else try { v = localStorage.getItem(r.key) || ''; } catch { }
+        if (r.src === 'set') v = useQuiet(() => loJson(ctx().extensionSettings?.[r.key]));
+        else try { v = useQuiet(() => localStorage.getItem(r.key)) || ''; } catch { }
         return v.length > LO_PREVIEW ? `${v.slice(0, LO_PREVIEW)}…` : v;
     };
     const row = r => {
         const k = `${r.src}:${r.key}`;
-        return `<div class="rs_pz_row rs_lo_row" data-src="${r.src}" data-key="${escapeHtml(r.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.key)}</span><span class="rs_pz_cat_tag">${SRC[r.src]}</span>${r.size >= 0 ? `<span class="rs_pz_cat_tag">${loSize(r.size)}</span>` : ''}</div>${lo.open.has(k) ? `<pre class="rs_fav_raw rs_lo_pv">${escapeHtml(preview(r))}</pre>` : ''}</div><button type="button" class="rs_pz_card_btn rs_lo_act" data-a="look">${lo.open.has(k) ? '收起' : '看看'}</button>${r.kind === 'core' || r.kind === 'ours' ? '' : '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_lo_act" data-a="del">删除</button>'}</div>`;
+        return `<div class="rs_pz_row rs_lo_row" data-src="${r.src}" data-key="${escapeHtml(r.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.key)}</span><span class="rs_pz_cat_tag">${SRC[r.src]}</span>${r.size >= 0 ? `<span class="rs_pz_cat_tag">${loSize(r.size)}</span>` : ''}</div>${r.kind === 'core' || r.kind === 'ours' ? '' : `<div class="rs_pz_pv">${escapeHtml(seen(r))}</div>`}${lo.open.has(k) ? `<pre class="rs_fav_raw rs_lo_pv">${escapeHtml(preview(r))}</pre>` : ''}</div><button type="button" class="rs_pz_card_btn rs_lo_act" data-a="look">${lo.open.has(k) ? '收起' : '看看'}</button>${r.kind === 'core' || r.kind === 'ours' ? '' : '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_lo_act" data-a="del">删除</button>'}</div>`;
     };
     const rows = lo.scan.rows;
+    const likely = rows.filter(r => r.kind === 'likely').sort((a, b) => b.size - a.size);
     const orphan = rows.filter(r => r.kind === 'orphan').sort((a, b) => b.size - a.size);
-    const rest = rows.filter(r => r.kind !== 'orphan');
+    const rest = rows.filter(r => r.kind !== 'orphan' && r.kind !== 'likely');
     const restHtml = ['used', 'core', 'ours'].map(kind => {
         const list = rest.filter(r => r.kind === kind);
         return list.length ? `<details class="rs_lo_grp"><summary class="rs_pz_row">${KIND[kind]} · ${list.length} 个</summary>${list.map(row).join('')}</details>` : '';
     }).join('');
     $box.html(`${lo.scan.ok ? '' : '<div class="rs_fav_note">没拿到已装插件的列表，判断可能不准，删之前先「看看」内容。</div>'}
-<div class="rs_fav_note">${orphan.length ? `找到 ${orphan.length} 个没有插件或脚本在用的，可能是删掉的插件留下的。插件设置和本地存储删了会先进回收站；浏览器数据库删了找不回来。` : '没找到残留。'}</div>
-${orphan.map(row).join('')}${restHtml}`);
+<div class="rs_fav_note">${days < USE_TRUST_DAYS ? `使用记录才开始 ${days} 天，先正常用几天酒馆再扫，判断会准很多。` : `已经记录了 ${days} 天谁在用哪些数据。`}插件设置和本地存储删了会先进回收站；浏览器数据库删了找不回来。</div>
+${likely.length ? `<div class="rs_lo_h">很可能是残留 · ${likely.length} 个（名字搜不到，这些天也没人碰过）</div>${likely.map(row).join('')}` : ''}
+${orphan.length ? `<div class="rs_lo_h">没找到谁在用 · ${orphan.length} 个</div>${orphan.map(row).join('')}` : ''}
+${likely.length || orphan.length ? '' : '<div class="rs_fav_note">没找到残留。</div>'}${restHtml}`);
 }
 
 async function loAct(a, src, key) {
@@ -12319,8 +12497,8 @@ async function loAct(a, src, key) {
     } else {
         if (!(await askConfirm(`删除「${key}」？会先放进回收站，${BIN_DAYS} 天内能恢复。${warn}`))) return;
         let value;
-        if (src === 'set') value = structuredClone(c.extensionSettings[key]);
-        else value = localStorage.getItem(key);
+        if (src === 'set') value = useQuiet(() => structuredClone(c.extensionSettings[key]));
+        else value = useQuiet(() => localStorage.getItem(key));
         if (!(await binAdd({ type: src === 'set' ? 'extset' : 'ls', label: key, sub: `${src === 'set' ? '酒馆插件设置' : '浏览器本地存储'} · ${loSize(r.size)}`, data: { key, value } }))) return toastr.error(`没放进回收站，没删（${idbWhy()}）`);
         if (src === 'set') {
             delete c.extensionSettings[key];
@@ -12561,6 +12739,7 @@ jQuery(() => {
     const ev = c.eventTypes || c.event_types;
 
     pruneSettings();
+    useStart();
     injectButtons();
     bindPanelEvents();
     renderBall();
