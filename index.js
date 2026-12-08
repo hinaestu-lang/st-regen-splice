@@ -12157,6 +12157,7 @@ const LO_CORE_LS = /^(?:SillyTavern|sillytavern|st[_.-]|ST_|tavern|Tavern|localf
 const LO_CORE_DB = /^(?:regenSplice|localforage|keyval-store|SillyTavern|sillytavern|st-|ST_)/i;
 const LO_PREVIEW = 600;
 const LO_MAX_FILES = 40;
+const LO_PEEK = 90;
 const LO_CORE_FILES = ['/script.js', '/scripts/power-user.js', '/scripts/RossAscends-mods.js', '/scripts/world-info.js', '/scripts/openai.js', '/scripts/extensions.js', '/scripts/utils.js', '/scripts/util/AccountStorage.js', '/scripts/tags.js', '/scripts/bookmarks.js', '/scripts/chats.js', '/scripts/i18n.js', '/scripts/BulkEditOverlay.js', '/scripts/popup.js', '/scripts/slash-commands.js', '/scripts/textgen-settings.js', '/scripts/kai-settings.js', '/scripts/nai-settings.js', '/scripts/horde.js', '/scripts/personas.js', '/scripts/secrets.js', '/scripts/templates.js', '/scripts/welcome-screen.js', '/scripts/group-chats.js', '/scripts/instruct-mode.js', '/scripts/sysprompt.js', '/scripts/reasoning.js'];
 const lo = { scan: null, busy: false, open: new Set() };
 const loNorm = v => String(v || '').toLowerCase().replace(/^(?:sillytavern|st)[-_]?/, '').replace(/[^a-z0-9一-鿿]/g, '');
@@ -12199,6 +12200,7 @@ async function loCorpus() {
     const parts = [];
     const core = [];
     const names = [];
+    const installed = [];
     let list = [];
     try {
         const r = await fetch('/api/extensions/discover', { headers: c.getRequestHeaders() });
@@ -12212,16 +12214,28 @@ async function loCorpus() {
         const text = await loText(`/scripts/extensions/${name}/manifest.json`);
         if (!text) continue;
         let js = '';
-        try { js = JSON.parse(text)?.js || ''; } catch { }
+        let man = null;
+        try { man = JSON.parse(text); } catch { }
+        js = man?.js || '';
+        if (third) installed.push({ folder: name.split('/').pop(), title: String(man?.display_name || name.split('/').pop()) });
         const code = js ? await loModule(`/scripts/extensions/${name}/${js}`) : '';
         (third ? parts : core).push(text, code);
         if (!third) core.push(name);
     }
     for (const f of LO_CORE_FILES) core.push(await loText(f));
-    parts.push(loJson(c.extensionSettings?.TavernHelper), loJson(c.extensionSettings?.tavern_helper));
+    use.quiet++;
+    try {
+        for (const [k, v] of Object.entries(c.extensionSettings || {})) if (/tavern|helper|script|slash|jsr/i.test(k)) parts.push(loJson(v));
+    } finally { use.quiet--; }
     for (const ch of c.characters || []) parts.push(loJson(ch?.data?.extensions));
     try { parts.push(loJson((await pzPM())?.getPresetList?.()?.presets)); } catch { }
-    return { text: parts.join('\n'), core: { text: core.join('\n'), names: [] }, names: names.map(loNorm).filter(n => n.length >= 3), ok: list.length > 0 };
+    return { text: parts.join('\n'), core: { text: core.join('\n'), names: [] }, names: names.map(loNorm).filter(n => n.length >= 3), installed, ok: list.length > 0 };
+}
+
+function loOwner(key, corpus) {
+    const k = loNorm(key);
+    if (k.length < 3) return null;
+    return corpus.installed?.find(x => [x.folder, x.title].map(loNorm).some(n => n.length >= 3 && (n.includes(k) || k.includes(n)))) || null;
 }
 
 function loUsed(key, corpus) {
@@ -12404,7 +12418,8 @@ async function loScan() {
         const rows = [];
         for (const [key, value] of Object.entries(c.extensionSettings || {})) {
             const kind = key === MODULE ? 'ours' : LO_CORE_KEYS.has(key) || loUsed(key, corpus.core) ? 'core' : loUsed(key, corpus) ? 'used' : 'orphan';
-            rows.push({ src: 'set', key, size: loJson(value).length, kind });
+            const text = loJson(value);
+            rows.push({ src: 'set', key, size: text.length, kind, owner: loOwner(key, corpus)?.title || '', peek: text.slice(0, LO_PEEK) });
         }
         let store = null;
         try { store = window.localStorage; } catch { }
@@ -12412,14 +12427,15 @@ async function loScan() {
             const key = store.key(i);
             if (key === null) continue;
             const kind = LO_CORE_LS.test(key) || loUsed(key, corpus.core) ? 'core' : loUsed(key, corpus) ? 'used' : 'orphan';
-            rows.push({ src: 'ls', key, size: (store.getItem(key) || '').length * 2, kind });
+            const text = store.getItem(key) || '';
+            rows.push({ src: 'ls', key, size: text.length * 2, kind, owner: loOwner(key, corpus)?.title || '', peek: text.slice(0, LO_PEEK) });
         }
         let dbs = [];
         try { dbs = (await indexedDB.databases?.()) || []; } catch { }
         for (const d of dbs) {
             if (!d?.name) continue;
             const kind = d.name === 'regenSplice' ? 'ours' : LO_CORE_DB.test(d.name) || loUsed(d.name, corpus.core) ? 'core' : loUsed(d.name, corpus) ? 'used' : 'orphan';
-            rows.push({ src: 'db', key: d.name, size: -1, kind });
+            rows.push({ src: 'db', key: d.name, size: -1, kind, owner: loOwner(d.name, corpus)?.title || '', peek: '' });
         }
         use.quiet--;
         const days = (Date.now() - (use.log.since || Date.now())) / DAY_MS;
@@ -12430,7 +12446,7 @@ async function loScan() {
             if (r.kind === 'orphan' && recent) r.kind = 'used';
             else if (r.kind === 'orphan' && !r.last && days >= USE_TRUST_DAYS) r.kind = 'likely';
         }
-        lo.scan = { rows, ok: corpus.ok, at: Date.now(), days };
+        lo.scan = { rows, ok: corpus.ok, at: Date.now(), days, installed: corpus.installed };
     } finally {
         if (use.quiet) use.quiet = 0;
         lo.busy = false;
@@ -12446,7 +12462,17 @@ function loRender() {
     const SRC = { set: '酒馆插件设置', ls: '浏览器本地存储', db: '浏览器数据库' };
     const KIND = { likely: '很可能是残留', orphan: '没找到谁在用', used: '有插件或脚本在用', core: '酒馆自带', ours: '本插件' };
     const days = Math.floor(lo.scan.days || 0);
-    const seen = r => r.last ? `${useAgo(r.last.t)}有${r.last.by ? `「${r.last.by}」` : ''}用过` : days >= 1 ? `记录 ${days} 天来没人碰过` : '刚开始记录，还看不出来';
+    const seen = r => r.last ? `${useAgo(r.last.t)}有${r.last.by ? `「${r.last.by}」` : ''}用过` : days >= 1 ? `记录了 ${days} 天，没人碰过` : '';
+    const who = r => {
+        if (r.kind === 'ours') return '重生成拼接自己的数据';
+        if (r.kind === 'core') return '酒馆本身要用的';
+        if (r.owner) return `名字对得上已装插件「${r.owner}」`;
+        if (r.last?.by) return `「${r.last.by}」在用`;
+        if (r.kind === 'used') return '已装插件或酒馆助手脚本的代码里提到了它';
+        if (r.src === 'set') return '已装插件里没有对得上的，像是删掉的插件留下的设置';
+        if (r.src === 'ls') return '已装插件和脚本里都搜不到，可能是删掉的酒馆助手脚本、美化或插件存的';
+        return '已装插件和脚本里都搜不到';
+    };
     const preview = r => {
         if (r.src === 'db') return '浏览器数据库看不了内容';
         let v = '';
@@ -12456,7 +12482,7 @@ function loRender() {
     };
     const row = r => {
         const k = `${r.src}:${r.key}`;
-        return `<div class="rs_pz_row rs_lo_row" data-src="${r.src}" data-key="${escapeHtml(r.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.key)}</span><span class="rs_pz_cat_tag">${SRC[r.src]}</span>${r.size >= 0 ? `<span class="rs_pz_cat_tag">${loSize(r.size)}</span>` : ''}</div>${r.kind === 'core' || r.kind === 'ours' ? '' : `<div class="rs_pz_pv">${escapeHtml(seen(r))}</div>`}${lo.open.has(k) ? `<pre class="rs_fav_raw rs_lo_pv">${escapeHtml(preview(r))}</pre>` : ''}</div><button type="button" class="rs_pz_card_btn rs_lo_act" data-a="look">${lo.open.has(k) ? '收起' : '看看'}</button>${r.kind === 'core' || r.kind === 'ours' ? '' : '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_lo_act" data-a="del">删除</button>'}</div>`;
+        return `<div class="rs_pz_row rs_lo_row" data-src="${r.src}" data-key="${escapeHtml(r.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.key)}</span><span class="rs_pz_cat_tag">${SRC[r.src]}</span>${r.size >= 0 ? `<span class="rs_pz_cat_tag">${loSize(r.size)}</span>` : ''}</div><div class="rs_pz_pv">${escapeHtml([who(r), r.kind === 'core' || r.kind === 'ours' ? '' : seen(r)].filter(Boolean).join(' · '))}</div>${r.peek && !lo.open.has(k) ? `<div class="rs_pz_pv rs_lo_peek">里面存的：${escapeHtml(r.peek.replace(/\s+/g, ' '))}${r.size > LO_PEEK ? '…' : ''}</div>` : ''}${lo.open.has(k) ? `<pre class="rs_fav_raw rs_lo_pv">${escapeHtml(preview(r))}</pre>` : ''}</div><button type="button" class="rs_pz_card_btn rs_lo_act" data-a="look">${lo.open.has(k) ? '收起' : '看看'}</button>${r.kind === 'core' || r.kind === 'ours' ? '' : '<button type="button" class="rs_pz_card_btn rs_pz_card_del rs_lo_act" data-a="del">删除</button>'}</div>`;
     };
     const rows = lo.scan.rows;
     const likely = rows.filter(r => r.kind === 'likely').sort((a, b) => b.size - a.size);
@@ -12467,7 +12493,8 @@ function loRender() {
         return list.length ? `<details class="rs_lo_grp"><summary class="rs_pz_row">${KIND[kind]} · ${list.length} 个</summary>${list.map(row).join('')}</details>` : '';
     }).join('');
     $box.html(`${lo.scan.ok ? '' : '<div class="rs_fav_note">没拿到已装插件的列表，判断可能不准，删之前先「看看」内容。</div>'}
-<div class="rs_fav_note">${days < USE_TRUST_DAYS ? `使用记录才开始 ${days} 天，先正常用几天酒馆再扫，判断会准很多。` : `已经记录了 ${days} 天谁在用哪些数据。`}插件设置和本地存储删了会先进回收站；浏览器数据库删了找不回来。</div>
+<div class="rs_fav_note">每条都写了「看起来是谁的」和「里面存的」。认得出是已经删掉的插件、脚本或美化留下的，再删。${days < USE_TRUST_DAYS ? `使用记录才开始 ${days} 天，正常用几天酒馆再扫，会多出「很可能是残留」一组，更准。` : `已经记录了 ${days} 天谁在用哪些数据。`}插件设置和本地存储删了会先进回收站；浏览器数据库删了找不回来。</div>
+${lo.scan.installed?.length ? `<details class="rs_lo_grp"><summary class="rs_pz_row">你现在装着的插件 · ${lo.scan.installed.length} 个（拿来对照）</summary><div class="rs_lo_inst">${lo.scan.installed.map(x => `<div>${escapeHtml(x.title)}${x.title !== x.folder ? `<small>（${escapeHtml(x.folder)}）</small>` : ''}</div>`).join('')}</div></details>` : ''}
 ${likely.length ? `<div class="rs_lo_h">很可能是残留 · ${likely.length} 个（名字搜不到，这些天也没人碰过）</div>${likely.map(row).join('')}` : ''}
 ${orphan.length ? `<div class="rs_lo_h">没找到谁在用 · ${orphan.length} 个</div>${orphan.map(row).join('')}` : ''}
 ${likely.length || orphan.length ? '' : '<div class="rs_fav_note">没找到残留。</div>'}${restHtml}`);

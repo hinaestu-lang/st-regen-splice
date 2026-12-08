@@ -4042,3 +4042,38 @@ body > #rs_cp {
     font-weight: 600;
     opacity: 0.75;
 }
+
+#rs_panel button.rs_pz_card_btn {
+    background: var(--rs-soft);
+    color: inherit;
+    font-family: inherit;
+    line-height: 1.4;
+}
+
+#rs_panel button.rs_pz_card_btn.rs_pz_card_del {
+    color: #d9534f;
+}
+
+#rs_panel .rs_lo_peek {
+    font-size: 12px;
+    opacity: 0.65;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#rs_panel .rs_lo_inst {
+    padding: 6px 14px 10px;
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+#rs_panel .rs_lo_inst small {
+    opacity: 0.6;
+}
+
+#rs_panel .rs_lo_row .rs_pz_pv {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
