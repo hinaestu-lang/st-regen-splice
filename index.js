@@ -43,6 +43,7 @@ const DEFAULTS = {
     branchRenames: {},
     jumpBar: true,
     holdScroll: true,
+    wiByDepth: false,
 
     pzDividers: '',
     apiList: [],
@@ -62,6 +63,14 @@ function settings() {
         if (!(k in s)) s[k] = DEFAULTS[k];
     }
     return s;
+}
+
+function pruneSettings() {
+    const s = settings();
+    const old = Object.keys(s).filter(k => !Object.hasOwn(DEFAULTS, k));
+    if (!old.length) return;
+    for (const k of old) delete s[k];
+    ctx().saveSettingsDebounced();
 }
 
 let pending = null;
@@ -174,7 +183,6 @@ const CHAR_FIELDS = [
 function injectButtons() {
     $('#message_template .mes_buttons .extraMesButtons, #chat .mes .extraMesButtons').each(function () {
         const menu = $(this);
-        menu.find('.regen_splice_btn, .rs_gen_btn').remove();
         if (!menu.find('.rs_fav_btn').length) menu.prepend(BTN_HTML);
     });
 }
@@ -12340,6 +12348,7 @@ jQuery(() => {
     const c = ctx();
     const ev = c.eventTypes || c.event_types;
 
+    pruneSettings();
     injectButtons();
     bindPanelEvents();
     renderBall();
