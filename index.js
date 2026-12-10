@@ -4683,8 +4683,10 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         const fromLibrary = side === 'tgt' && pz.src?.v === 'l:' && !e.marker
             ? '<button type="button" class="rs_pz_library_insert rs_plain_action" title="在光标处插入选中的句子">插句</button>' : '';
         const tools = e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'], '插入');
-        const actions = side === 'tgt' ? radio + targetActions : '';
-        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${actions}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button></div>`;
+        const toggle = side === 'tgt' ? `<span class="rs_pz_onoff"><span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>${e.enabled ? '启用' : '关闭'}</span>` : '';
+        const here = side === 'tgt' && e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : '';
+        const collect = collectEntry.replace('>收录<', '>收进句子库<');
+        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称">${toggle}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button><div class="rs_pz_edit_tools"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collect}</div></div>`;
     }
     const remove = e.libId ? '<button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
     return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${collectEntry}${remove}</div>`;
@@ -4925,9 +4927,10 @@ function pzTapItem(item, target) {
         pzToggleSel(key);
         return pzRenderAct();
     }
-    if (side === 'tgt' && $t.closest('.rs_pz_toggle').length) return pzToggleEnabled(key);
+    if (side === 'tgt' && $t.closest('.rs_pz_toggle, .rs_pz_onoff').length) return pzToggleEnabled(key);
     if (side === 'tgt' && $t.closest('.rs_pz_radio').length) return pzToggleRadio(pzEntryOf(side, key)?.cat);
     if (side === 'tgt' && $t.closest('.rs_pz_here').length) return pzInsert(pz.tl.find(x => x.key === key)?.id);
+    if ($t.closest('.rs_pz_edit_tools').length) return;
     const e = pzEntryOf(side, key);
     if (!e) return;
     if (e.div && !pzQuery(side) && !$t.closest('.rs_pz_divedit').length) {
@@ -11580,7 +11583,7 @@ function toggleEditorSize(field, button) {
 
     const path = [];
     for (let node = field; node && node !== panel; node = node.parentElement) path.push(node);
-    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_pz_edit_head, .rs_editor_tools')];
+    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_pz_edit_head'), button.closest('.rs_pz_edit_tools'), button.closest('.rs_editor_tools')];
     if (field.matches('.rs_body_text')) {
         keep.push(panel.querySelector('.rs_save')?.closest('.rs_bar'), field.parentElement.querySelector('.rs_body_back'));
     }

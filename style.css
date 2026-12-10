@@ -3557,7 +3557,7 @@ body > #rs_cp {
     min-height: 38px;
     padding: 2px 6px;
     gap: 4px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
 }
 #rs_panel .rs_pz_edit_head > .rs_cb_hit { margin: 0; padding: 0; }
 #rs_panel .rs_pz_edit_head > .rs_pz_cf {
@@ -3566,24 +3566,48 @@ body > #rs_cp {
     padding: 2px 5px;
 }
 #rs_panel .rs_pz_edit_head > input {
-    flex: 0 1 10em;
+    flex: 1 1 0;
     width: 0;
-    min-width: 2em;
-    max-width: 42%;
+    min-width: 4em;
+    min-height: 32px;
+    margin: 0;
+    padding: 2px 5px;
     text-overflow: ellipsis;
 }
-#rs_panel .rs_pz_edit_head > select {
+#rs_panel .rs_pz_edit_head .rs_pz_onoff {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+#rs_panel .rs_pz_edit_tools {
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 2px;
+}
+#rs_panel .rs_pz_edit_tools > .rs_pz_cf {
+    min-height: 32px;
+    margin: 0;
+}
+#rs_panel .rs_pz_edit_tools > select {
     -webkit-appearance: none;
     appearance: none;
     flex: none;
     box-sizing: border-box;
-    width: calc(2em + 14px);
-    min-width: calc(2em + 14px);
-    padding-inline: 5px;
+    width: auto;
+    min-width: 0;
+    padding-inline: 8px;
     text-align: center;
     text-align-last: center;
 }
-#rs_panel .rs_pz_edit_head > .rs_editor_tools {
+#rs_panel .rs_pz_edit_tools > .rs_editor_tools {
     flex: none;
     align-items: center;
     gap: 2px;
@@ -3605,7 +3629,9 @@ body > #rs_cp {
 #rs_panel .rs_pz_edit_head .rs_pz_collapse { padding: 2px 4px; min-height: 32px; }
 #rs_panel .rs_pz_open > .rs_pz_card { padding-top: 4px; }
 #rs_panel .rs_pz_edit_head .rs_pz_here { padding-inline: 3px; }
-#rs_panel.rs_editor_zoom .rs_pz_edit_head > :not(.rs_editor_tools) { display: none; }
+#rs_panel.rs_editor_zoom .rs_pz_edit_head > :not(.rs_pz_edit_tools),
+#rs_panel.rs_editor_zoom .rs_pz_edit_tools > :not(.rs_editor_tools) { display: none !important; }
+#rs_panel.rs_editor_zoom .rs_pz_edit_tools { display: flex !important; flex: none !important; flex-direction: row !important; }
 
 #rs_panel .rs_pz_sentence:not([hidden]) {
     display: flex;
