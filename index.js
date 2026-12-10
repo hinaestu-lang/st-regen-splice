@@ -3451,7 +3451,7 @@ function ensureShell() {
       </select>
       <div class="rs_bar_title rs_title"></div>
       <div class="rs_ball_toggle" title="显示或隐藏悬浮球"><span>悬浮球</span><i></i></div>
-      <button type="button" class="rs_pz_card_btn rs_editor_full rs_active_full" hidden aria-pressed="false">放大</button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
+      <button type="button" class="rs_icon rs_editor_full rs_active_full fa-solid fa-expand" hidden aria-pressed="false" title="放大" aria-label="放大"></button><button type="button" class="rs_icon rs_close fa-solid fa-xmark" aria-label="关闭" title="关闭"></button>
     </div>
     <div class="rs_pickers"></div>
     <div class="rs_bar rs_ref_controls">
@@ -4683,10 +4683,9 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         const fromLibrary = side === 'tgt' && pz.src?.v === 'l:' && !e.marker
             ? '<button type="button" class="rs_pz_library_insert rs_plain_action" title="在光标处插入选中的句子">插句</button>' : '';
         const tools = e.marker ? '' : quickInsert('.rs_pz_ct', [...QUICK_FORMATS, ...QUICK_MACROS, '「」', '【】', '——'], '插入');
-        const toggle = side === 'tgt' ? `<span class="rs_pz_onoff"><span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>${e.enabled ? '启用' : '关闭'}</span>` : '';
+        const toggle = side === 'tgt' ? `<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>` : '';
         const here = side === 'tgt' && e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : '';
-        const collect = collectEntry.replace('>收录<', '>收进句子库<');
-        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称">${toggle}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button><div class="rs_pz_edit_tools"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collect}</div></div>`;
+        return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button>${toggle}</div>`;
     }
     const remove = e.libId ? '<button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
     return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${collectEntry}${remove}</div>`;
@@ -4927,10 +4926,10 @@ function pzTapItem(item, target) {
         pzToggleSel(key);
         return pzRenderAct();
     }
-    if (side === 'tgt' && $t.closest('.rs_pz_toggle, .rs_pz_onoff').length) return pzToggleEnabled(key);
+    if (side === 'tgt' && $t.closest('.rs_pz_toggle').length) return pzToggleEnabled(key);
     if (side === 'tgt' && $t.closest('.rs_pz_radio').length) return pzToggleRadio(pzEntryOf(side, key)?.cat);
     if (side === 'tgt' && $t.closest('.rs_pz_here').length) return pzInsert(pz.tl.find(x => x.key === key)?.id);
-    if ($t.closest('.rs_pz_edit_tools').length) return;
+    if ($t.closest('.rs_pz_edit_head').length) return;
     const e = pzEntryOf(side, key);
     if (!e) return;
     if (e.div && !pzQuery(side) && !$t.closest('.rs_pz_divedit').length) {
@@ -5856,14 +5855,55 @@ function noteShow(el) {
     const old = el.dataset.o || '';
     const now = el.matches('.rs_delpt') ? '' : [...box.querySelectorAll(`mark[data-h="${el.dataset.h}"]`)].map(m => m.textContent).join('');
     const kind = !now ? '删掉了' : old.trim() ? '改动' : '新加的';
-    const row = (label, t, cls) => `<div class="rs_note_row"><span class="rs_note_lb">${label}</span><div class="rs_note_tx ${cls}">${escapeHtml(t)}</div></div>`;
-    const body = !now ? row('原来', old, 'rs_note_old') : old.trim() ? row('原来', old, 'rs_note_old') + row('改成', now, 'rs_note_new') : row('新加', now, 'rs_note_new');
     const field = box.parentElement.querySelector('.rs_body_text, .rs_pz_ct');
+    const body = noteSentences(field, box, Number(el.dataset.a), Number(el.dataset.b), el.dataset.h);
     const canUndo = field && !field.readOnly;
     const src = field?.matches('.rs_pz_ct') ? pzNoteSources(field, Number(el.dataset.a), Number(el.dataset.b), now) : '';
     const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>${kind}${src.title ? ` · ${escapeHtml(src.title)}` : ''}</span>${canUndo ? '<button type="button" class="rs_note_back">改回原样</button>' : ''}</div>${body}${src.html || ''}</div>`).appendTo(panel);
     $n.find('.rs_note_back').on('click', () => noteRevert(field, Number(el.dataset.a), Number(el.dataset.b), old));
     notePlace(el, panel, $n);
+}
+
+function noteSentences(field, box, a, b, hid) {
+    const text = field?.value ?? '';
+    const stop = /[。！？!?…\n]/;
+    const own = box.querySelector(`[data-h="${hid}"]`)?.dataset.o || '';
+    const wholeLine = a === b && own.endsWith('\n') && (a === 0 || text[a - 1] === '\n');
+    let s0 = a;
+    while (!wholeLine && s0 > 0 && !stop.test(text[s0 - 1]) && a - s0 < 80) s0--;
+    let s1 = b;
+    while (!wholeLine && s1 < text.length && text[s1] !== '\n' && b - s1 > -80) {
+        s1++;
+        if (stop.test(text[s1 - 1])) {
+            while (s1 < text.length && /[”’」』"')）]/.test(text[s1])) s1++;
+            break;
+        }
+    }
+    const lead = s0 > 0 && !stop.test(text[s0 - 1]) ? '…' : '';
+    const tail = s1 < text.length && !stop.test(text[s1 - 1]) && text[s1] !== '\n' ? '…' : '';
+    const hunks = new Map();
+    for (const m of box.querySelectorAll('[data-h][data-a]')) {
+        const ha = Number(m.dataset.a);
+        const hb = Number(m.dataset.b);
+        const prevLine = ha === s0 && hb === s0 && /\n$/.test(m.dataset.o || '') && m.dataset.h !== hid;
+        if (!hunks.has(m.dataset.h) && !prevLine && ha >= s0 && hb <= s1) hunks.set(m.dataset.h, { a: ha, b: hb, o: m.dataset.o || '' });
+    }
+    const list = [...hunks.values()].sort((x, y) => x.a - y.a);
+    let oldHtml = '';
+    let newHtml = '';
+    let pos = s0;
+    for (const h of list) {
+        if (h.a < pos) continue;
+        const same = escapeHtml(text.slice(pos, h.a));
+        oldHtml += same + (h.o ? `<del>${escapeHtml(h.o)}</del>` : '');
+        newHtml += same + (h.b > h.a ? `<ins>${escapeHtml(text.slice(h.a, h.b))}</ins>` : '');
+        pos = h.b;
+    }
+    const rest = escapeHtml(text.slice(pos, s1));
+    oldHtml = (lead + oldHtml + rest + tail).replace(/\n(<\/del>)?$/, '$1');
+    newHtml = lead + newHtml + rest + tail;
+    const row = (label, html) => `<div class="rs_note_row"><span class="rs_note_lb">${label}</span><div class="rs_note_tx">${html}</div></div>`;
+    return row('原句', oldHtml) + row('现在', newHtml.replace(/^(…)?\s*$/, '（整句删掉了）'));
 }
 
 function noteEntryHtml(el, box) {
@@ -11521,7 +11561,7 @@ function quickInsert(selector, values, summary = '快捷插入') {
         groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
     }
     const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
-    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>${summary}</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_pz_card_btn rs_editor_full" aria-pressed="false">放大</button></div>`;
+    return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>${summary}</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_icon rs_editor_full fa-solid fa-expand" aria-pressed="false" title="放大" aria-label="放大"></button></div>`;
 }
 
 function quickField(control) {
@@ -11561,6 +11601,14 @@ function insertSnippet(field, encoded) {
 let focusedEditor = null;
 let expandedEditor = null;
 
+function fullBtn(button, on) {
+    button.classList.toggle('fa-expand', !on);
+    button.classList.toggle('fa-compress', on);
+    button.title = on ? '还原' : '放大';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(on));
+}
+
 function shrinkEditor() {
     if (!expandedEditor) return;
     const { panel, field, button, path, keep, observer } = expandedEditor;
@@ -11570,8 +11618,7 @@ function shrinkEditor() {
     for (const node of path) node.classList.remove('rs_editor_branch');
     for (const node of keep) node?.classList.remove('rs_editor_keep');
     field.classList.remove('rs_editor_large');
-    button.textContent = '放大';
-    button.setAttribute('aria-pressed', 'false');
+    fullBtn(button, false);
 }
 
 function toggleEditorSize(field, button) {
@@ -11583,7 +11630,7 @@ function toggleEditorSize(field, button) {
 
     const path = [];
     for (let node = field; node && node !== panel; node = node.parentElement) path.push(node);
-    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_pz_edit_head'), button.closest('.rs_pz_edit_tools'), button.closest('.rs_editor_tools')];
+    const keep = [panel.querySelector('.rs_top'), button.closest('.rs_pz_edit_head'), button.closest('.rs_editor_tools')];
     if (field.matches('.rs_body_text')) {
         keep.push(panel.querySelector('.rs_save')?.closest('.rs_bar'), field.parentElement.querySelector('.rs_body_back'));
     }
@@ -11593,8 +11640,7 @@ function toggleEditorSize(field, button) {
     for (const node of keep) node?.classList.add('rs_editor_keep');
     field.classList.add('rs_editor_large');
     panel.classList.add('rs_editor_zoom');
-    button.textContent = '还原';
-    button.setAttribute('aria-pressed', 'true');
+    fullBtn(button, true);
     const observer = new MutationObserver(() => {
         if (!panel.contains(field) || !panel.contains(button)) shrinkEditor();
     });
