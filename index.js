@@ -1737,7 +1737,7 @@ async function charTarget(field = 'description', avatar = null) {
         avatar: ch.avatar,
         subtitle: escapeHtml(ch.name),
         pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="char" title="角色书架"></span><select class="rs_pick text_pole" data-pick="charwho">${nameOpts(charList(), ch.avatar, cur?.avatar)}</select>
-<select class="rs_pick text_pole" data-pick="char">${opts}</select><span class="rs_icon rs_io_more fa-solid fa-ellipsis" data-kind="char" title="导入、导出、删除"></span>`,
+<select class="rs_pick text_pole" data-pick="char">${opts}</select>`,
         saveLabel: field === 'alt:new' ? '新建' : '保存',
         save: async function (text) {
             if (isAlt) {
@@ -1844,6 +1844,68 @@ function ioMore(kind) {
     ]);
 }
 
+async function ioSaveMany(files) {
+    if (files.length === 1) return ioSave(files[0].name, files[0]);
+    const touch = navigator.maxTouchPoints > 1 || /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
+    if (touch && navigator.canShare?.({ files })) {
+        try {
+            await navigator.share({ files });
+            return true;
+        } catch (e) {
+            if (e?.name === 'AbortError') return false;
+        }
+    }
+    for (const f of files) {
+        await ioSave(f.name, f);
+        await wait(300);
+    }
+    return true;
+}
+
+async function ioFileOf(kind, id, fmt) {
+    if (kind === 'char') {
+        const ch = ctx().characters.find(x => x.avatar === id);
+        if (!ch) return null;
+        if (fmt === 'txt') return new File([await cardTxt(ch)], `${ioName(ch.name)}.txt`, { type: 'text/plain' });
+        const res = await apiPost('/api/characters/export', { format: fmt, avatar_url: id });
+        if (!res?.ok) return null;
+        return new File([await res.blob()], `${ioName(ch.name)}.${fmt}`, { type: fmt === 'png' ? 'image/png' : 'application/json' });
+    }
+    const out = await personaPack(id, fmt);
+    return out && new File([out.data], `${ioName(out.name)}.${fmt}`, { type: fmt === 'txt' ? 'text/plain' : 'application/json' });
+}
+
+async function ioExportMany(kind, ids, fmt) {
+    const files = [];
+    for (const id of ids) {
+        const f = await ioFileOf(kind, id, fmt);
+        if (f) files.push(f);
+    }
+    if (!files.length) return toastr.error('导出失败');
+    if (await ioSaveMany(files)) toastr.success(`导出了 ${files.length} 个`);
+    if (shelf.kind === kind) {
+        shelf.selMode = false;
+        shelf.sel.clear();
+        shelfRender();
+    }
+}
+
+function shelfIo() {
+    const kind = shelf.kind;
+    const ch = kind === 'char';
+    const ids = [...shelf.sel];
+    const n = ids.length;
+    const what = ch ? '角色卡' : '人设';
+    const exp = fmt => () => ioExportMany(kind, ids, fmt);
+    rsMenu(`${what} · 导入导出`, [
+        { t: ch ? '导入角色卡（png / json / txt，可多选）' : '导入人设（json / txt，可多选）', fn: () => (ch ? cardImport(ioPick('.png,.json,.txt,image/png,application/json,text/plain', true)) : personaImport(ioPick('.json,.txt,application/json,text/plain', true))).then(() => shelfRender()) },
+        n && ch && { t: `导出选中的 ${n} 个（PNG 卡）`, fn: exp('png') },
+        n && { t: `导出选中的 ${n} 个（JSON）`, fn: exp('json') },
+        n && { t: `导出选中的 ${n} 个（TXT）`, fn: exp('txt') },
+        !n && { t: '要导出的话，先点右上「选择」选好再来', fn: () => { } },
+    ]);
+}
+
 async function ioDelete(kind, id) {
     if (isDirty()) return toastr.warning('还有没保存的改动，先保存或撤回');
     const keep = shelf.kind;
@@ -1898,14 +1960,18 @@ async function cardImport(picking) {
 }
 
 async function personaExport(id, fmt) {
+    const out = await personaPack(id, fmt);
+    if (!out) return toastr.error('读不到这个人设');
+    if (await ioSave(`${out.name}.${fmt}`, out.data, fmt === 'txt' ? 'text/plain' : 'application/json')) toastr.success(`导出了「${out.name}」`);
+}
+
+async function personaPack(id, fmt) {
     const { pu } = await personaInfo();
+    if (!Object.hasOwn(pu.personas || {}, id)) return null;
     const name = String(pu.personas?.[id] ?? id);
     const d = pu.persona_descriptions?.[id] || {};
     const desc = d.description ?? '';
-    if (fmt === 'txt') {
-        if (await ioSave(`${name}.txt`, txtWrite([['名字', name], ['描述', desc]]), 'text/plain')) toastr.success(`导出了「${name}」`);
-        return;
-    }
+    if (fmt === 'txt') return { name, data: txtWrite([['名字', name], ['描述', desc]]) };
     let avatar = '';
     try {
         const blob = await (await fetch(`/User Avatars/${encodeURIComponent(id)}`)).blob();
@@ -1917,7 +1983,7 @@ async function personaExport(id, fmt) {
         });
     } catch { }
     const out = { type: 'sillytavern_persona', name, description: desc, position: d.position ?? 0, depth: d.depth ?? 2, role: d.role ?? 0, lorebook: d.lorebook ?? '', avatar };
-    if (await ioSave(`${name}.json`, JSON.stringify(out, null, 4))) toastr.success(`导出了「${name}」`);
+    return { name, data: JSON.stringify(out, null, 4) };
 }
 
 async function personaImport(picking) {
@@ -1994,7 +2060,7 @@ async function personaTarget(avatar = null) {
         kind: 'persona',
         avatar: id,
         subtitle: escapeHtml(name),
-        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}<span class="rs_icon rs_io_more fa-solid fa-ellipsis" data-kind="persona" title="导入、导出、删除"></span>`,
+        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}`,
         save: async function (text) {
             if (!text.trim() && this.initial.trim() && !await askConfirm(`清空「${name}」的人设正文？`)) return false;
             const live = await personaInfo();
@@ -2517,15 +2583,27 @@ function wiToggleGlobal(book) {
 function wiGlobalSheet() {
     const names = worldNames();
     $('#rs_menu').remove();
-    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>全局世界书</b><div class="rs_pz_pv">点一下开或关，打勾的是全局启用的</div></div></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>全局世界书</b><div class="rs_pz_pv">点一下开或关，打勾的是全局启用的</div></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜世界书名字"><span class="rs_chip rs_wi_gonly">只看开着的</span></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    let q = '';
+    let only = false;
     const draw = () => {
         const on = new Set(wiGlobalNames());
-        $m.find('.rs_wi_glist').html(names.map(n => {
+        const shown = names.filter(n => (!q || n.toLowerCase().includes(q)) && (!only || on.has(n)));
+        $m.find('.rs_wi_gonly').toggleClass('rs_on', only).text(`只看开着的（${on.size}）`);
+        $m.find('.rs_wi_glist').html(shown.map(n => {
             const tag = [bindTagText('chat', 'book', n), bindTagText('char', 'book', n)].filter(Boolean).join('；');
             return `<div class="rs_pz_row rs_wi_grow${on.has(n) ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck fa-solid ${on.has(n) ? 'fa-square-check' : 'fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(n)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
-        }).join('') || '<div class="rs_empty">还没有世界书</div>');
+        }).join('') || `<div class="rs_empty">${names.length ? '没找到' : '还没有世界书'}</div>`);
     };
     draw();
+    $m.on('input', '.rs_wi_gq', function () {
+        q = this.value.trim().toLowerCase();
+        draw();
+    });
+    $m.on('click', '.rs_wi_gonly', () => {
+        only = !only;
+        draw();
+    });
     $m.on('click', '.rs_wi_grow', function () {
         const n = this.dataset.n;
         const cur = wiGlobalNames();
@@ -2748,15 +2826,17 @@ function renderBack() {
     const find = boxOpen('find') ? findRanges(text) : null;
     if (find) updateFindInfo(find.length);
 
+    const kind = state.target?.kind;
+    $('#rs_panel .rs_io_more').toggle(kind === 'char' || kind === 'persona');
     const original = state.target?.original ?? state.target?.initial ?? text;
     const changed = original !== text;
     $('#rs_panel .rs_body_changes').toggle(changed).attr('aria-pressed', String(state.showChanges && changed))
         .text(state.showChanges ? '隐藏改动' : '显示改动');
     const changes = state.showChanges ? editedRanges(original, text) : [];
     const $removed = $('#rs_panel .rs_body_removed');
-    const showRemoved = changed && state.showChanges && !changes.length;
-    $removed.prop('hidden', !showRemoved);
-    if (showRemoved) $removed.html(pzDiffHtml(original, text, '原版'));
+    const removedHtml = changed && state.showChanges ? pzDiffHtml(original, text, '原版') : '';
+    $removed.prop('hidden', !removedHtml);
+    if (removedHtml) $removed.html(removedHtml);
     const ranges = find?.length ? find : changes;
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
@@ -3265,7 +3345,7 @@ function ensureShell() {
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <button type="button" class="rs_pz_card_btn rs_io_more" style="display:none">导入导出</button><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-star" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤销"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="恢复"></div>
@@ -3352,7 +3432,7 @@ function ensureShell() {
     </div>
     <div class="rs_set"></div>
     <div class="rs_shelf">
-      <div class="rs_bar"><span class="rs_icon rs_shelf_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title rs_shelf_title"></div><div class="rs_bar_spacer"></div><span class="rs_icon rs_shelf_view fa-solid fa-list" title="切换网格/列表"></span><span class="rs_pz_card_btn rs_shelf_selbtn">选择</span></div>
+      <div class="rs_bar"><span class="rs_icon rs_shelf_back fa-solid fa-chevron-left" title="返回"></span><div class="rs_bar_title rs_shelf_title"></div><div class="rs_bar_spacer"></div><span class="rs_icon rs_shelf_io fa-solid fa-file-export" title="导入导出"></span><span class="rs_icon rs_shelf_view fa-solid fa-list" title="切换网格/列表"></span><span class="rs_pz_card_btn rs_shelf_selbtn">选择</span></div>
       <div class="rs_shelf_tabs rs_rx_tabs"></div>
       <div class="rs_pz_filter"><input type="text" class="rs_shelf_q" placeholder="搜索名字"></div>
       <div class="rs_shelf_head"></div>
@@ -10483,6 +10563,7 @@ async function shelfMoveTo(target) {
     }
     shelfCloseSheet();
     shelf.sel.clear();
+    shelf.selMode = false;
     await shelfAfterTags();
     shelfUndoToast(`移好了 ${items.length} 个`, snap);
 }
@@ -10832,10 +10913,17 @@ async function shelfAct(a) {
     const done = () => {
         if (!shelf.selMode) shelf.sel.clear();
     };
+    const finish = () => {
+        shelf.selMode = false;
+        shelf.sel.clear();
+    };
     if (a === 'avatar') return $('#rs_panel .rs_shelf_file').val('').trigger('click');
     if (a === 'close' || !id) {
+        const tagging = $('#rs_panel .rs_shelf_tagchips').length > 0;
         shelfCloseSheet();
-        done();
+        shelf.tagFor = [];
+        if (tagging) finish();
+        else done();
         return shelfRender();
     }
     if (a === 'edit') return shelfEdit(id);
@@ -10870,7 +10958,7 @@ async function shelfAct(a) {
         shelf.sel.clear();
     }
     if (a === 'del') await shelfDelete(ids);
-    done();
+    finish();
     await shelfRender();
 }async function shelfBulk(a) {
     if (a === 'all') {
@@ -11238,7 +11326,8 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_all', pzSelectAll)
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
-        .on('click', '#rs_panel .rs_io_more', function () { ioMore(this.dataset.kind); })
+        .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
+        .on('click', '#rs_panel .rs_shelf_io', shelfIo)
         .on('click', '#rs_panel .rs_shelf_back', shelfClose)
         .on('click', '#rs_panel .rs_shelf_tabs span', function () {
             shelf.tab = this.dataset.t;
