@@ -51,7 +51,8 @@ const DEFAULTS = {
 
     pzDividers: '',
     apiList: [],
-    retryOn: true,
+    retryOn: false,
+    retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
     retryNextApi: false,
@@ -71,8 +72,12 @@ function settings() {
 
 function pruneSettings() {
     const s = settings();
+    if (!s.retryMig) {
+        s.retryMig = true;
+        s.retryOn = false;
+    }
     const old = Object.keys(s).filter(k => !Object.hasOwn(DEFAULTS, k));
-    if (!old.length) return;
+    if (!old.length) return ctx().saveSettingsDebounced();
     for (const k of old) delete s[k];
     ctx().saveSettingsDebounced();
 }
@@ -152,7 +157,7 @@ function onGenEnded() {
         } catch (error) {
             if (p.chat.at(-1) === p.msg) p.chat.pop();
             console.error('[重生成拼接] 恢复上一版回复失败', error);
-            toastr.error('未能写回上一版回复');
+            toastr.error('未能恢复上一版回复');
             return;
         }
         if (ctx().chat === p.chat) c.addOneMessage(p.msg);
@@ -535,7 +540,7 @@ function msgTarget(id) {
         ref,
         initial: lf(parts.body),
         bodyOnly: !!(parts.pre || parts.post),
-        saveLabel: '写回',
+        saveLabel: '保存',
         closeAfterSave: true,
         save: text => saveMessage(id, parts.pre + text + parts.post, msg, raw, cur),
     };
@@ -1604,7 +1609,7 @@ async function saveMessage(id, text, expected, raw, swipe) {
     const c = ctx();
     const msg = c.chat[id];
     if (msg !== expected || !msg || msg.mes !== raw || (msg.swipe_id ?? 0) !== swipe) {
-        toastr.warning('原楼层或版本已改变，没有写回');
+        toastr.warning('原楼层或版本已改变，没有保存');
         return false;
     }
     const previous = { mes: msg.mes, swipe_id: msg.swipe_id, swipes: msg.swipes, swipe_info: msg.swipe_info };
@@ -1637,7 +1642,7 @@ async function saveMessage(id, text, expected, raw, swipe) {
         }
         throw error;
     }
-    toastr.success('已写回，原版本可左右翻找回');
+    toastr.success('已保存，原版本可左右翻找回');
     return true;
 }
 
@@ -1902,7 +1907,11 @@ function shelfIo() {
         n && ch && { t: `导出选中的 ${n} 个（PNG 卡）`, fn: exp('png') },
         n && { t: `导出选中的 ${n} 个（JSON）`, fn: exp('json') },
         n && { t: `导出选中的 ${n} 个（TXT）`, fn: exp('txt') },
-        !n && { t: '要导出的话，先点右上「选择」选好再来', fn: () => { } },
+        !n && { t: '导出：先选要导出的', fn: () => {
+            shelf.selMode = true;
+            shelfRender();
+            toastr.info('点要导出的几个，再点右上的导入导出键');
+        } },
     ]);
 }
 
@@ -2184,7 +2193,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_MORE}${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_MORE}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -2200,7 +2209,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}${WI_DEL}</div>${wiSchemeControls(schemes)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
         book,
@@ -2345,11 +2354,10 @@ async function wiSchemeAction(button) {
     }
 }
 
-const WI_DEL = '<span class="rs_icon rs_wi_delbook fa-solid fa-trash-can" title="删除这本世界书"></span>';
 const WI_MORE = '<span class="rs_icon rs_wi_more fa-solid fa-ellipsis" title="全局开关、绑定、导入导出"></span>';
 const WI_REN = '<span class="rs_icon rs_wi_act fa-solid fa-pen" data-a="ren" title="改条目名字"></span>';
 const WI_ADD = '<span class="rs_icon rs_wi_act fa-solid fa-plus" data-a="add" title="新建条目"></span>';
-const WI_EDEL = '<span class="rs_icon rs_wi_act fa-solid fa-xmark" data-a="del" title="删除这个条目"></span>';
+const WI_EDEL = '<span class="rs_icon rs_wi_act fa-solid fa-trash-can" data-a="del" title="删除这个条目"></span>';
 
 async function wiEntryAct(a) {
     const t = state.target;
@@ -2531,7 +2539,7 @@ async function bindTheme(want) {
         return;
     }
     if (target !== now) {
-        if (state.target?.kind === 'css' && bzDirty()) return toastr.warning(`这里绑了主题「${target}」，但美化页还有没写回的改动，先没换`);
+        if (state.target?.kind === 'css' && bzDirty()) return toastr.warning(`这里绑了主题「${target}」，但美化页还有没保存的改动，先没换`);
         $('#themes').val(target).trigger('change');
         await wait(200);
         if (state.target?.kind === 'css') {
@@ -2569,6 +2577,7 @@ function wiMore() {
         ch && { t: charOn ? `取消绑定${ch.label}` : `绑定到${ch.label}`, fn: () => wiBind('char', book) },
         { t: '导出这本（json）', fn: () => wiExport(book) },
         { t: '导入世界书（json，可多选）', fn: () => wiImport(ioPick('.json,application/json', true)) },
+        { t: '删除这整本世界书', danger: true, fn: wiDeleteBook },
     ]);
 }
 
@@ -2608,6 +2617,7 @@ function wiGlobalSheet() {
         const n = this.dataset.n;
         const cur = wiGlobalNames();
         wiSetGlobalNames(cur.includes(n) ? cur.filter(x => x !== n) : [...cur, n]);
+        if (bindAll().some(x => x.books.includes(n))) toastr.info(`「${n}」绑了聊天或角色，下次切聊天会按绑定重新开关。不想这样就在世界书的 ··· 里取消绑定`);
         draw();
     });
     $m.on('click', '.rs_shelf_cancel', () => $m.remove());
@@ -2966,7 +2976,7 @@ function replaceAll() {
         last = b;
     });
     setBody(out + ta.value.slice(last), 0);
-    toastr.success(`已替换 ${hits.length} 处，可以撤销`);
+    toastr.success(`已替换 ${hits.length} 处，可以撤回`);
 }
 
 const BOXES = {
@@ -3334,7 +3344,7 @@ function ensureShell() {
     <div class="rs_bar rs_ref_controls">
       <div class="rs_bar_title">参考</div>
 
-      <div class="rs_icon rs_use fa-solid fa-file-import" title="整篇换成这一版"></div>
+      <div class="rs_icon rs_use fa-solid fa-repeat" title="整篇换成这一版"></div>
       <button type="button" class="rs_plain_action rs_ver_del" title="删除所选存档">删存档</button>
       <div class="rs_icon rs_snap_clear fa-solid fa-broom" title="清空全部存档"></div>
       <select class="rs_ref text_pole"></select>
@@ -3346,9 +3356,9 @@ function ensureShell() {
 
       <div class="rs_bar_spacer"></div>
       <button type="button" class="rs_pz_card_btn rs_io_more" style="display:none">导入导出</button><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
-      <div class="rs_icon rs_lib_btn fa-solid fa-star" title="素材库"></div>
-      <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤销"></div>
-      <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="恢复"></div>
+      <div class="rs_icon rs_lib_btn fa-solid fa-box-archive" title="素材库"></div>
+      <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤回"></div>
+      <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="重做"></div>
       <div class="rs_icon rs_ver_add fa-solid fa-bookmark" title="存为版本"></div>
       <div class="menu_button rs_save">保存</div>
     </div>
@@ -3409,7 +3419,7 @@ function ensureShell() {
 
           <button type="button" class="rs_plain_action rs_pz_tokbtn" title="统计" aria-label="统计"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_schbtn" title="方案" aria-label="方案"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>
-          <button type="button" class="rs_plain_action rs_pz_use" title="启用" aria-label="启用"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+          <button type="button" class="rs_pz_card_btn rs_pz_use" title="把酒馆现在用的预设换成这个">切换到它</button>
           <button type="button" class="rs_plain_action rs_pz_more" title="导入、导出、删除" aria-label="更多"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
           <button type="button" class="rs_pz_save" aria-live="polite" disabled>已保存</button>
         </div>
@@ -6272,7 +6282,7 @@ function rxOpenEd(id) {
   <div class="rs_rx_err"></div>
   <div class="rs_rx_rep">
     <div class="rs_rx_lb rs_rx_lbrow"><span>替换为</span><span class="rs_bar_spacer"></span>
-      <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤销"></span>
+      <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤回"></span>
       <span class="rs_chip rs_rx_tool" data-t="find"><i class="fa-solid fa-magnifying-glass"></i></span>
       <span class="rs_chip rs_rx_tool" data-t="img">图片<span class="rs_rx_n"></span></span>
       <span class="rs_chip rs_rx_tool" data-t="color">颜色<span class="rs_rx_n"></span></span>
@@ -6508,7 +6518,7 @@ function rtFindAct(x) {
         last = h.i + h.n;
     });
     rtSet(out + text.slice(last));
-    if (x === 'all') toastr.success(`替换了 ${pick.length} 处，可以撤销`);
+    if (x === 'all') toastr.success(`替换了 ${pick.length} 处，可以撤回`);
     rtFindRender(true);
 }
 
@@ -7143,7 +7153,8 @@ function bzBar() {
     $p.find('.rs_bz_undo').toggleClass('rs_off', !bz.undo.length);
     $p.find('.rs_bz_redo').toggleClass('rs_off', !bz.redo.length);
     const dirty = bzDirty();
-    $p.find('.rs_bz_save').text(dirty ? '写回' : '已保存').toggleClass('rs_on', dirty);
+    $p.find('.rs_bz_save').text(dirty ? '保存' : '已保存').toggleClass('rs_on', dirty);
+    $p.find('.rs_bz_tothm').toggle(!dirty && !!bz.stale).text(`存进主题「${th.cur}」`);
     $p.find('.rs_bz_half').toggleClass('rs_on', bz.half);
 }
 
@@ -7160,11 +7171,20 @@ function openBeauty() {
   <div class="rs_icon rs_bz_half fa-solid fa-table-cells-row-unlock" title="半屏，边改边看聊天"></div>
   <div class="rs_icon rs_bz_undo fa-solid fa-rotate-left" title="撤回"></div>
   <div class="rs_icon rs_bz_redo fa-solid fa-rotate-right" title="重做"></div>
+  <span class="rs_pz_card_btn rs_bz_tothm" title="保存只改了酒馆现在的自定义 CSS，存进主题以后换主题再换回来也不会丢" style="display:none"></span>
   <span class="rs_pz_card_btn rs_bz_save">已保存</span>
 </div>
 <div class="rs_bz_main"></div>
 <div class="rs_bz_ed"></div>`);
     bzRender();
+    bzThemeCheck();
+}
+
+async function bzThemeCheck() {
+    await thLoad();
+    const t = th.list.find(x => x.name === th.cur);
+    bz.stale = !!t && lf(t.custom_css || '') !== lf(bzLiveCss());
+    if (state.target?.kind === 'css') bzBar();
 }
 
 function bzRender() {
@@ -7263,7 +7283,7 @@ function bzEdRender() {
 ${list.length > 1 ? `<div class="rs_rx_tabs rs_bz_parts">${list.map((_, k) => `<span data-k="${k}" class="${k === bz.part ? 'rs_on' : ''}">第 ${k + 1} 处</span>`).join('')}</div>` : ''}
 <div class="rs_rx_rep rs_bz_rep">
   <div class="rs_rx_lb rs_rx_lbrow"><span>${list.length > 1 ? '分散在几处，按原来的位置生效' : 'CSS'}</span><span class="rs_bar_spacer"></span>
-    <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤销"></span>
+    <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤回"></span>
     <span class="rs_chip rs_rx_tool" data-t="find"><i class="fa-solid fa-magnifying-glass"></i></span>
     <span class="rs_chip rs_rx_tool" data-t="img">图片<span class="rs_rx_n"></span></span>
     <span class="rs_chip rs_rx_tool" data-t="color">颜色<span class="rs_rx_n"></span></span>
@@ -7367,7 +7387,7 @@ async function bzEdAct(a) {
         return bzEdRender();
     }
     if (a === 'del') {
-        if (!(await askConfirm(`删掉「${bz.open}」这段？写回之前都能撤回`))) return;
+        if (!(await askConfirm(`删掉「${bz.open}」这段？保存之前都能撤回`))) return;
         bzPush();
         bz.blocks = bz.blocks.filter(b => b.name !== bz.open);
         bz.open = null;
@@ -7403,13 +7423,14 @@ async function bzSave() {
     if (text === bz.base) return toastr.info('没有改动');
     const cur = bzLiveCss();
     if (cur !== bz.orig && !(await askConfirm('酒馆的自定义 CSS 在别处改过了，还要用这里的覆盖吗？'))) return;
-    if (!(await binAdd({ type: 'css', label: '自定义 CSS', sub: `${cur.length} 字`, data: { css: cur } }))) return toastr.error('没能备份原来的 CSS，为了安全没有写回');
+    if (!(await binAdd({ type: 'css', label: '自定义 CSS', sub: `${cur.length} 字`, data: { css: cur } }))) return toastr.error('没能备份原来的 CSS，为了安全没有保存');
     if (bzLiveCss() !== cur) return toastr.warning('备份期间自定义 CSS 已改变，没有覆盖');
     bzWrite(text);
     bz.orig = bzLiveCss();
     bz.base = text;
-    toastr.success('写回了，原来的放在回收站');
+    toastr.success(th.cur ? `保存了，原来的放在回收站。要换主题后也留着，点「存进主题「${th.cur}」」` : '保存了，原来的放在回收站');
     bzBar();
+    bzThemeCheck();
 }
 
 function bzToggleHalf() {
@@ -8214,7 +8235,7 @@ function libEdRender() {
 <div class="rs_bar rs_bz_edhead"><span class="rs_icon rs_lib_edback fa-solid fa-chevron-left" title="返回素材库"></span><input type="text" class="rs_lib_in rs_lib_name" placeholder="素材名" value="${escapeHtml(x.name)}"><input type="text" class="rs_lib_in rs_lib_cat" placeholder="分类" value="${escapeHtml(x.cat)}" list="rs_lib_catlist"><datalist id="rs_lib_catlist">${[...new Set(libAll().map(y => y.cat).filter(Boolean))].map(c => `<option value="${escapeHtml(c)}">`).join('')}</datalist></div>
 <div class="rs_rx_rep rs_bz_rep">
   <div class="rs_rx_lb rs_rx_lbrow"><span>先换好图和颜色再插进去</span><span class="rs_bar_spacer"></span>
-    <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤销"></span>
+    <span class="rs_icon rs_rx_tool fa-solid fa-rotate-left rs_off" data-t="undo" title="撤回"></span>
     <span class="rs_chip rs_rx_tool" data-t="find"><i class="fa-solid fa-magnifying-glass"></i></span>
     <span class="rs_chip rs_rx_tool" data-t="img">图片<span class="rs_rx_n"></span></span>
     <span class="rs_chip rs_rx_tool" data-t="color">颜色<span class="rs_rx_n"></span></span>
@@ -8261,7 +8282,7 @@ function libInsert(intoName) {
     const target = intoName || bz.blocks[bz.blocks.length - 1].name;
     lib.ed = null;
     lib.list = false;
-    toastr.success(`插进了「${target}」，点「写回」才会存进酒馆`);
+    toastr.success(`插进了「${target}」，点「保存」才会存进酒馆`);
     bzOpenGroup(target);
 }
 
@@ -8350,7 +8371,7 @@ async function thRender(reload) {
 }
 
 async function thUse(name) {
-    if (bzDirty()) return toastr.warning('CSS 还有没写回的改动，先写回或撤回再换主题');
+    if (bzDirty()) return toastr.warning('CSS 还有没保存的改动，先保存或撤回再换主题');
     if (!thOpt(name)) return toastr.error('酒馆里找不到这个主题');
     const curCss = bzLiveCss();
     const saved = lf(th.list.find(t => t.name === th.cur)?.custom_css ?? '');
@@ -8364,6 +8385,7 @@ async function thUse(name) {
     th.cur = name;
     toastr.success(curCss !== saved && curCss.trim() ? `换成了「${name}」，原来没存进主题的 CSS 放在回收站` : `换成了「${name}」`);
     thRender();
+    bzThemeCheck();
 }
 
 async function thDel(name) {
@@ -8448,11 +8470,14 @@ async function thImport(picking) {
 }
 
 async function thUpdate() {
-    if (bzDirty()) return toastr.warning('CSS 还有没写回的改动，先写回');
+    if (bzDirty()) return toastr.warning('CSS 还有没保存的改动，先保存');
     const $btn = $('#ui-preset-update-button');
     if (!$btn.length || !th.cur) return toastr.error('这个版本的酒馆找不到「更新主题」按钮');
     $btn.trigger('click');
-    setTimeout(() => thRender(true), 800);
+    setTimeout(() => {
+        if (bz.tab === 'th') thRender(true);
+        bzThemeCheck();
+    }, 800);
 }
 
 async function thRestore(d) {
@@ -10744,8 +10769,9 @@ async function shelfDelete(ids) {
     const cur = items.find(x => x.cur);
     if (cur) return toastr.warning(`「${cur.name}」正在用，先换成别的再删`);
     const what = kind === 'char' ? '角色' : '人设';
-    const tip = kind === 'char' ? '角色卡会放进回收站，关联聊天文件会一起删除。专用世界书会另外确认' : '人设会放进回收站';
+    const tip = kind === 'char' ? '角色卡会放进回收站。下一步会问你聊天记录要不要一起删，专用世界书也会另外确认' : '人设会放进回收站';
     if (!(await askConfirm(`删除${items.length === 1 ? `「${items[0].name}」` : `${items.length} 个${what}`}？${tip}`))) return;
+    const dropChats = kind === 'char' && await askConfirm('聊天记录也一起删掉吗？\n聊天记录不进回收站，删了就找不回来。\n选「取消」只删角色卡，聊天记录留着，以后从回收站恢复角色卡还能接着聊。');
     let n = 0;
     const gone = [];
     for (const x of items) {
@@ -10758,7 +10784,7 @@ async function shelfDelete(ids) {
             }
             if (currentChar()?.avatar === x.id || !ctx().characters.some(ch => ch.avatar === x.id)) continue;
             const world = ctx().characters.find(ch => ch.avatar === x.id)?.data?.extensions?.world || '';
-            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: true });
+            const res = await apiPost('/api/characters/delete', { avatar_url: x.id, delete_chats: !!dropChats });
             if (!res?.ok) continue;
             delete c.tagMap[x.id];
             gone.push({ avatar: x.id, world });
@@ -11555,6 +11581,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_bz_undo', () => bzStep(true))
         .on('click', '#rs_panel .rs_bz_redo', () => bzStep(false))
         .on('click', '#rs_panel .rs_bz_save', bzSave)
+        .on('click', '#rs_panel .rs_bz_tothm', thUpdate)
         .on('click', '#rs_panel .rs_bz_half', bzToggleHalf)
         .on('input', '#rs_panel .rs_bz_q', function () {
             bz.q = this.value;
@@ -11703,7 +11730,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_tf_addbtn', () => tfAdd($('#rs_panel .rs_tf_url').val()))
         .on('click', '#rs_panel .rs_tf_del', async function () {
-            if (await askConfirm(`删掉字体「${this.dataset.n}」？写回之前都能撤回`)) tfDel(this.dataset.n);
+            if (await askConfirm(`删掉字体「${this.dataset.n}」？保存之前都能撤回`)) tfDel(this.dataset.n);
         })
         .on('click', '#rs_panel .rs_tf_up', () => $('#rs_panel .rs_tf_file').trigger('click'))
         .on('change', '#rs_panel .rs_tf_file', function () {
@@ -12041,7 +12068,6 @@ function bindPanelEvents() {
             this.setAttribute('aria-expanded', String(!box.hidden));
         })
         .on('click', '#rs_panel .rs_wi_scheme button', function () { wiSchemeAction(this); })
-        .on('click', '#rs_panel .rs_wi_delbook', wiDeleteBook)
         .on('click', '#rs_panel .rs_wi_more', wiMore)
         .on('click', '#rs_panel .rs_wi_act', function () { wiEntryAct(this.dataset.a); })
         .on('input', '#rs_panel .rs_wfind_q', () => {
@@ -12181,7 +12207,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_bodyonly', () => {
             if (isDirty()) {
-                toastr.info('先写回或撤回修改，再切换');
+                toastr.info('先保存或撤回修改，再切换');
                 return;
             }
             settings().editBodyOnly = !settings().editBodyOnly;
@@ -12745,7 +12771,7 @@ async function renameChatFile(x, files) {
         linked = await postCharUpdate({ avatar: x.avatar, chat: next });
     }
     await ccMoveChatReferences(x.avatar, null, current, next);
-    if (!linked) toastr.warning(`文件已改名为「${next}」，但角色卡的聊天入口写回失败`);
+    if (!linked) toastr.warning(`文件已改名为「${next}」，但角色卡的聊天入口保存失败`);
     else toastr.success('聊天已改名');
     if (wasOpen && currentChatOwner() === chatOwnerKey(x.avatar, null) && favChatId() === next) await c.reloadCurrentChat?.();
     return true;
