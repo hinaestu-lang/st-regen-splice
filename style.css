@@ -4312,3 +4312,9 @@ body > #rs_cp {
     font-weight: normal;
     cursor: pointer;
 }
+
+#rs_panel > #rs_note .rs_note_src {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(127, 127, 127, .4);
+}

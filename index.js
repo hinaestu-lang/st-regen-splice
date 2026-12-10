@@ -5065,6 +5065,46 @@ function pzFieldEntry(field) {
     return { item, side, entry: pzEntryOf(side, item.dataset.k) };
 }
 
+function pzNoteSources(field, a, b, now) {
+    const { side, entry } = pzFieldEntry(field);
+    if (!entry) return {};
+    const title = entry.name || '';
+    if (!now.trim()) return { title };
+    const body = lf(entry.content);
+    const found = [];
+    const seen = new Set();
+    const add = (text, o) => {
+        const k = text + '\u0000' + o.name + '\u0000' + o.entry;
+        if (seen.has(k)) return;
+        seen.add(k);
+        found.push({ text, ...o });
+    };
+    const quotes = pzCurrentQuotes(entry, side).filter(q => q.start < b && q.end > a);
+    quotes.forEach(q => add(body.slice(q.start, q.end), q));
+    let pos = a;
+    for (const piece of splitSentences(body.slice(a, b))) {
+        const start = pos;
+        pos += piece.length;
+        const text = piece.trim();
+        if ([...text].length < 4 || quotes.some(q => q.start <= start && q.end >= pos)) continue;
+        for (const [s2, list] of [['src', pz.src?.entries], ['tgt', pz.tl]]) {
+            for (const other of list || []) {
+                if (other === entry || other.libId && !other.from) continue;
+                const at = lf(other.content).indexOf(text);
+                if (at < 0) continue;
+                const o = pzEntryOrigin(s2, other, at, at + text.length);
+                add(text, { name: o.name, entry: o.entry, inferred: true });
+            }
+        }
+    }
+    if (!found.length) return { title, html: '<div class="rs_note_row"><span class="rs_note_lb">来源</span><div class="rs_note_tx">手写的，没在其他条目里找到</div></div>' };
+    const cut = t => t.length > 40 ? t.slice(0, 40) + '…' : t;
+    return {
+        title,
+        html: `<div class="rs_note_src">${found.slice(0, 8).map(f => `<div class="rs_note_row"><span class="rs_note_lb">${f.inferred ? '像是出自' : '出自'}</span><div class="rs_note_tx"><b>${escapeHtml([f.name, f.entry].filter(Boolean).join(' / '))}</b><br>${escapeHtml(cut(f.text))}</div></div>`).join('')}${found.length > 8 ? `<div class="rs_note_row"><span class="rs_note_lb">还有 ${found.length - 8} 处</span></div>` : ''}</div>`,
+    };
+}
+
 function pzEntryOrigin(side, entry, start, end) {
     const quote = pzCurrentQuotes(entry, side).find(q => q.start <= start && q.end >= end);
     if (quote) return { name: quote.name, entry: quote.entry, inferred: quote.inferred };
@@ -5848,7 +5888,8 @@ function noteShow(el) {
     const body = !now ? row('原来', old, 'rs_note_old') : old.trim() ? row('原来', old, 'rs_note_old') + row('改成', now, 'rs_note_new') : row('新加', now, 'rs_note_new');
     const field = box.parentElement.querySelector('.rs_body_text, .rs_pz_ct');
     const canUndo = field && !field.readOnly;
-    const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>${kind}</span>${canUndo ? '<button type="button" class="rs_note_back">改回原样</button>' : ''}</div>${body}</div>`).appendTo(panel);
+    const src = field?.matches('.rs_pz_ct') ? pzNoteSources(field, Number(el.dataset.a), Number(el.dataset.b), now) : '';
+    const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>${kind}${src.title ? ` · ${escapeHtml(src.title)}` : ''}</span>${canUndo ? '<button type="button" class="rs_note_back">改回原样</button>' : ''}</div>${body}${src.html || ''}</div>`).appendTo(panel);
     $n.find('.rs_note_back').on('click', () => noteRevert(field, Number(el.dataset.a), Number(el.dataset.b), old));
     const r = el.getClientRects()[0] || el.getBoundingClientRect();
     const pr = panel.getBoundingClientRect();
@@ -5862,7 +5903,7 @@ function noteShow(el) {
 }
 
 function delSlide(d, text) {
-    const good = (at, t) => (at === 0 || text[at - 1] === '\n') || t.endsWith('\n');
+    const good = (at, t) => at === 0 || /[\n。！？!?；;…]/.test(text[at - 1]) || /\n$/.test(t);
     if (good(d.at, d.text)) return d;
     let { at, text: t } = d;
     for (let k = 0; k < 200 && at > 0 && t.at(-1) === text[at - 1]; k++) {
