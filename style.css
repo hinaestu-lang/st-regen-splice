@@ -4165,3 +4165,28 @@ body > #rs_cp {
     color: var(--rs-accent);
     opacity: 1;
 }
+
+#rs_panel .rs_pick_name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#rs_panel .rs_go_use {
+    flex: none;
+    white-space: nowrap;
+}
+
+#rs_panel .rs_wi_gbtn.rs_on {
+    color: var(--rs-accent);
+    border-color: var(--rs-accent);
+}
+
+#rs_panel .rs_pz_head > .rs_pz_rules > summary {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 2px;
+}

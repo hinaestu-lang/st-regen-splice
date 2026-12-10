@@ -1742,7 +1742,7 @@ async function charTarget(field = 'description', avatar = null) {
         avatar: ch.avatar,
         subtitle: escapeHtml(ch.name),
         pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="char" title="角色书架"></span><select class="rs_pick text_pole" data-pick="charwho">${nameOpts(charList(), ch.avatar, cur?.avatar)}</select>
-<select class="rs_pick text_pole" data-pick="char">${opts}</select>`,
+<select class="rs_pick text_pole" data-pick="char">${opts}</select>${isCur ? '' : '<span class="rs_pz_card_btn rs_go_use" data-kind="char">去聊天</span>'}`,
         saveLabel: field === 'alt:new' ? '新建' : '保存',
         save: async function (text) {
             if (isAlt) {
@@ -1830,6 +1830,7 @@ function ioMore(kind) {
         const ch = ctx().characters.find(x => x.avatar === t?.avatar);
         if (!ch) return;
         rsMenu(`角色「${ch.name}」`, [
+            { t: '新建角色', fn: cardCreate },
             { t: '导出 PNG 卡（酒馆通用）', fn: () => cardExport(ch, 'png') },
             { t: '导出 JSON', fn: () => cardExport(ch, 'json') },
             { t: '导出 TXT', fn: () => cardExport(ch, 'txt') },
@@ -1842,6 +1843,7 @@ function ioMore(kind) {
     const name = ctx().powerUserSettings?.personas?.[id];
     if (!id || name === undefined) return;
     rsMenu(`人设「${name}」`, [
+        { t: '新建人设', fn: personaCreate },
         { t: '导出 JSON（带头像）', fn: () => personaExport(id, 'json') },
         { t: '导出 TXT', fn: () => personaExport(id, 'txt') },
         { t: '导入人设（json / txt，可多选）', fn: () => personaImport(ioPick('.json,.txt,application/json,text/plain', true)) },
@@ -1902,7 +1904,8 @@ function shelfIo() {
     const n = ids.length;
     const what = ch ? '角色卡' : '人设';
     const exp = fmt => () => ioExportMany(kind, ids, fmt);
-    rsMenu(`${what} · 导入导出`, [
+    rsMenu(`${what} · 新建、导入、导出`, [
+        { t: ch ? '新建角色' : '新建人设', fn: () => (ch ? cardCreate() : personaCreate()).then(() => shelfRender()) },
         { t: ch ? '导入角色卡（png / json / txt，可多选）' : '导入人设（json / txt，可多选）', fn: () => (ch ? cardImport(ioPick('.png,.json,.txt,image/png,application/json,text/plain', true)) : personaImport(ioPick('.json,.txt,application/json,text/plain', true))).then(() => shelfRender()) },
         n && ch && { t: `导出选中的 ${n} 个（PNG 卡）`, fn: exp('png') },
         n && { t: `导出选中的 ${n} 个（JSON）`, fn: exp('json') },
@@ -1913,6 +1916,114 @@ function shelfIo() {
             toastr.info('点要导出的几个，再点右上的导入导出键');
         } },
     ]);
+}
+
+async function goUse() {
+    const t = state.target;
+    if (!t?.avatar) return;
+    if (isDirty()) {
+        if (!(await askConfirm('还有没保存的改动，先保存再切换吗？选「取消」就不切换'))) return;
+        await onSave();
+        if (isDirty()) return;
+    }
+    if (t.kind === 'persona') {
+        try {
+            await (await import('/scripts/personas.js')).setUserAvatar?.(t.avatar);
+        } catch (e) {
+            console.error('[重生成拼接] 切换人设失败', e);
+            return toastr.error('没切过去');
+        }
+        toastr.success(`现在用的是「${ctx().powerUserSettings?.personas?.[t.avatar] ?? ''}」`);
+        return showTarget(await personaTarget(t.avatar));
+    }
+    const chid = ctx().characters.findIndex(x => x.avatar === t.avatar);
+    if (chid < 0) return;
+    await closePanel(true);
+    await ctx().selectCharacterById(chid);
+}
+
+async function cardOpen(avatar) {
+    if (!avatar || !ctx().characters.some(x => x.avatar === avatar)) return;
+    if (shelf.kind) shelfClose();
+    showTarget(await charTarget('description', avatar));
+}
+
+async function cardCreate() {
+    if (isDirty()) return toastr.warning('还有没保存的改动，先保存或撤回');
+    const name = (await askInput('新角色的名字：', ''))?.trim();
+    if (!name) return;
+    const card = cardFromTxt('', name);
+    card.data.description = '';
+    const avatar = await cardPost(new File([JSON.stringify(card)], `${ioName(name)}.json`, { type: 'application/json' }), 'json');
+    if (!avatar) return toastr.error('没建成');
+    await ctx().getCharacters?.();
+    toastr.success(`建好了「${name}」，接着写描述就行`);
+    await cardOpen(avatar);
+}
+
+async function cardPost(file, type) {
+    const form = new FormData();
+    form.append('avatar', file, file.name);
+    form.append('file_type', type);
+    const res = await formPost('/api/characters/import', form);
+    const data = res?.ok ? await res.json().catch(() => null) : null;
+    if (!data || data.error) return null;
+    const fn = String(data.file_name || '');
+    return fn ? (/\.png$/i.test(fn) ? fn : `${fn}.png`) : 'ok';
+}
+
+async function personaCreate() {
+    if (isDirty()) return toastr.warning('还有没保存的改动，先保存或撤回');
+    const name = (await askInput('新人设的名字：', ''))?.trim();
+    if (!name) return;
+    const id = await personaMake({ name, description: '' });
+    if (!id) return toastr.error('没建成');
+    await personaRefresh();
+    toastr.success(`建好了「${name}」，接着写设定就行`);
+    if (shelf.kind) shelfClose();
+    showTarget(await personaTarget(id));
+}
+
+async function personaMake(p) {
+    try {
+        let blob = null;
+        if (typeof p.avatar === 'string' && /^data:image\/[\w+.-]+;base64,/.test(p.avatar)) {
+            const [head, b64] = p.avatar.split(',');
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            blob = new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
+        }
+        if (!blob) blob = await (await fetch('/img/user-default.png')).blob();
+        const form = new FormData();
+        form.append('avatar', blob, 'avatar.png');
+        const res = await formPost('/api/avatars/upload', form);
+        const data = res?.ok ? await res.json() : null;
+        if (!data?.path) throw new Error('upload');
+        const { pu } = await personaInfo();
+        pu.personas = pu.personas || {};
+        pu.persona_descriptions = pu.persona_descriptions || {};
+        pu.personas[data.path] = p.name;
+        pu.persona_descriptions[data.path] = { description: String(p.description || ''), position: Number(p.position) || 0, depth: Number.isFinite(Number(p.depth)) ? Number(p.depth) : 2, role: Number(p.role) || 0, lorebook: String(p.lorebook || '') };
+        return data.path;
+    } catch (e) {
+        console.error('[重生成拼接] 建人设失败', e);
+        return null;
+    }
+}
+
+async function wiCreate() {
+    if (isDirty()) return toastr.warning('还有没保存的改动，先保存或撤回');
+    const name = await ioFreeName((await askInput('新世界书的名字：', ''))?.trim(), x => worldNames().includes(x), '世界书');
+    if (!name) return;
+    try {
+        if (await ctx().saveWorldInfo(name, { entries: {} }, true) === false) throw new Error('refused');
+    } catch {
+        return toastr.error('没建成');
+    }
+    await syncLists(true);
+    toastr.success(`建好了「${name}」，点 ＋ 加第一个条目`);
+    showTarget(await worldTarget(name));
 }
 
 async function ioDelete(kind, id) {
@@ -1939,6 +2050,7 @@ async function cardImport(picking) {
     const files = await picking;
     if (!files.length) return;
     let n = 0;
+    let last = '';
     for (const f of files) {
         let file = f;
         let type = (f.name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
@@ -1951,21 +2063,20 @@ async function cardImport(picking) {
             toastr.warning(`「${f.name}」不是 png、json 或 txt`);
             continue;
         }
-        const form = new FormData();
-        form.append('avatar', file, file.name);
-        form.append('file_type', type);
-        const res = await formPost('/api/characters/import', form);
-        const data = res?.ok ? await res.json().catch(() => null) : null;
-        if (!data || data.error) {
+        const avatar = await cardPost(file, type);
+        if (!avatar) {
             toastr.error(`「${f.name}」没导进去`);
             continue;
         }
         n++;
+        last = avatar;
     }
     if (!n) return;
     await ctx().getCharacters?.();
-    toastr.success(`导入了 ${n} 个角色`);
-    if (state.target?.kind === 'char' && !isDirty()) showTarget(await charTarget(state.target.field, state.target.avatar));
+    toastr.success(n === 1 ? '导入好了，已经打开它' : `导入了 ${n} 个角色`);
+    if (isDirty()) return;
+    if (n === 1) await cardOpen(last);
+    else if (state.target?.kind === 'char') showTarget(await charTarget(state.target.field, state.target.avatar));
 }
 
 async function personaExport(id, fmt) {
@@ -1999,6 +2110,7 @@ async function personaImport(picking) {
     const files = await picking;
     if (!files.length) return;
     let n = 0;
+    let last = '';
     for (const f of files) {
         let p = null;
         if (/\.txt$/i.test(f.name) || f.type.startsWith('text/plain')) {
@@ -2013,36 +2125,22 @@ async function personaImport(picking) {
             toastr.warning(`「${f.name}」读不出人设`);
             continue;
         }
-        try {
-            let blob = null;
-            if (typeof p.avatar === 'string' && /^data:image\/[\w+.-]+;base64,/.test(p.avatar)) {
-                const [head, b64] = p.avatar.split(',');
-                const bin = atob(b64);
-                const bytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                blob = new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
-            }
-            if (!blob) blob = await (await fetch('/img/user-default.png')).blob();
-            const form = new FormData();
-            form.append('avatar', blob, 'avatar.png');
-            const res = await formPost('/api/avatars/upload', form);
-            const data = res?.ok ? await res.json() : null;
-            if (!data?.path) throw new Error('upload');
-            const { pu } = await personaInfo();
-            pu.personas = pu.personas || {};
-            pu.persona_descriptions = pu.persona_descriptions || {};
-            pu.personas[data.path] = p.name;
-            pu.persona_descriptions[data.path] = { description: String(p.description || ''), position: Number(p.position) || 0, depth: Number.isFinite(Number(p.depth)) ? Number(p.depth) : 2, role: Number(p.role) || 0, lorebook: String(p.lorebook || '') };
-            n++;
-        } catch (e) {
-            console.error('[重生成拼接] 导入人设失败', e);
+        const id = await personaMake(p);
+        if (!id) {
             toastr.error(`「${f.name}」没导进去`);
+            continue;
         }
+        n++;
+        last = id;
     }
     if (!n) return;
     await personaRefresh();
-    toastr.success(`导入了 ${n} 个人设`);
-    if (state.target?.kind === 'persona' && !isDirty()) showTarget(await personaTarget(state.target.avatar));
+    toastr.success(n === 1 ? '导入好了，已经打开它' : `导入了 ${n} 个人设`);
+    if (isDirty()) return;
+    if (n === 1) {
+        if (shelf.kind) shelfClose();
+        showTarget(await personaTarget(last));
+    } else if (state.target?.kind === 'persona') showTarget(await personaTarget(state.target.avatar));
 }
 
 async function personaInfo() {
@@ -2069,7 +2167,7 @@ async function personaTarget(avatar = null) {
         kind: 'persona',
         avatar: id,
         subtitle: escapeHtml(name),
-        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}`,
+        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : `<span class="rs_pick_name">${escapeHtml(name)}${id === cur ? ' · 当前' : ''}</span>`}${id !== cur ? '<span class="rs_pz_card_btn rs_go_use" data-kind="persona">设为当前</span>' : ''}`,
         save: async function (text) {
             if (!text.trim() && this.initial.trim() && !await askConfirm(`清空「${name}」的人设正文？`)) return false;
             const live = await personaInfo();
@@ -2193,7 +2291,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_MORE}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button>${WI_MORE}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -2209,7 +2307,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon rs_wi_sort fa-solid fa-arrow-down-1-9${settings().wiByDepth ? ' rs_on' : ''}" title="${settings().wiByDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序'}"></span></div>${wiFields(entry)}`,
         book,
@@ -2571,6 +2669,7 @@ function wiMore() {
     const chatOn = chat && bindGet('chat', chat.id).books.includes(book);
     const charOn = ch && bindGet('char', ch.id).books.includes(book);
     rsMenu(`世界书「${book}」`, [
+        { t: '新建世界书', fn: wiCreate },
         { t: on ? '关掉全局启用' : '全局启用这本', fn: () => wiToggleGlobal(book) },
         { t: '所有世界书的全局开关…', fn: wiGlobalSheet },
         chat && { t: chatOn ? '取消绑定这个聊天' : '绑定到这个聊天', fn: () => wiBind('chat', book) },
@@ -2581,11 +2680,17 @@ function wiMore() {
     ]);
 }
 
+function wiGlobalBtn(book) {
+    const on = wiGlobalNames().includes(book);
+    return `<button type="button" class="rs_pz_card_btn rs_wi_gbtn${on ? ' rs_on' : ''}" title="${on ? '这本现在全局启用，点一下关掉' : '点一下全局启用这本'}">全局</button>`;
+}
+
 function wiToggleGlobal(book) {
     const cur = wiGlobalNames();
     const on = cur.includes(book);
     if (!wiSetGlobalNames(on ? cur.filter(n => n !== book) : [...cur, book])) return toastr.error('这个版本的酒馆找不到全局世界书开关');
     const bound = bindAll().some(x => x.books.includes(book));
+    if (state.target?.kind === 'world' && state.target.book === book) $('#rs_panel .rs_wi_gbtn').replaceWith(wiGlobalBtn(book));
     toastr.success(`${on ? '关掉了' : '打开了'}「${book}」的全局启用${bound ? '。它绑了聊天或角色，切聊天时会按绑定重新开关' : ''}`);
 }
 
@@ -3355,7 +3460,7 @@ function ensureShell() {
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <div class="rs_icon rs_io_more fa-solid fa-file-export" title="导入导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <div class="rs_icon rs_io_more fa-solid fa-file-export" title="新建、导入、导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-box-archive" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤回"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="重做"></div>
@@ -7428,9 +7533,15 @@ async function bzSave() {
     bzWrite(text);
     bz.orig = bzLiveCss();
     bz.base = text;
-    toastr.success(th.cur ? `保存了，原来的放在回收站。要换主题后也留着，点「存进主题「${th.cur}」」` : '保存了，原来的放在回收站');
     bzBar();
-    bzThemeCheck();
+    await thLoad();
+    if (th.cur && th.list.some(x => x.name === th.cur) && $('#ui-preset-update-button').length) {
+        await thUpdate();
+        toastr.success(`保存了，也存进了主题「${th.cur}」。原来的 CSS 放在回收站`);
+    } else {
+        toastr.success('保存了，原来的放在回收站');
+        bzThemeCheck();
+    }
 }
 
 function bzToggleHalf() {
@@ -11354,6 +11465,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
+        .on('click', '#rs_panel .rs_go_use', goUse)
         .on('click', '#rs_panel .rs_shelf_io', shelfIo)
         .on('click', '#rs_panel .rs_shelf_back', shelfClose)
         .on('click', '#rs_panel .rs_shelf_tabs span', function () {
@@ -12070,6 +12182,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_wi_scheme button', function () { wiSchemeAction(this); })
         .on('click', '#rs_panel .rs_wi_more', wiMore)
+        .on('click', '#rs_panel .rs_wi_gbtn', () => { if (state.target?.kind === 'world') wiToggleGlobal(state.target.book); })
         .on('click', '#rs_panel .rs_wi_act', function () { wiEntryAct(this.dataset.a); })
         .on('input', '#rs_panel .rs_wfind_q', () => {
             clearTimeout(wfind.timer);
