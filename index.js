@@ -2963,7 +2963,7 @@ function renderBack() {
 const CARET_HTML = '<span class="rs_caret"></span>';
 function backHtml(text, ranges, cls, caret, dels = []) {
     let html = '';
-    const pts = dels.map(d => ({ at: d.at, html: `<span class="rs_delpt" data-h="${d.h}" data-a="${d.at}" data-b="${d.end ?? d.at}" data-o="${escapeHtml(d.text)}"></span>` }));
+    const pts = dels.map(d => d.html ? d : ({ at: d.at, html: `<span class="rs_delpt" data-h="${d.h}" data-a="${d.at}" data-b="${d.end ?? d.at}" data-o="${escapeHtml(d.text)}"></span>` }));
     if (caret >= 0) pts.push({ at: caret, html: CARET_HTML, caret: true });
     pts.sort((x, y) => x.at - y.at || (x.caret ? 1 : 0) - (y.caret ? 1 : 0));
     let pi = 0;
@@ -4717,12 +4717,14 @@ function pzRowDetail(e, side) {
     return previewHtml + from + note;
 }
 
-function pzCmpHtml(e, side) {
+function pzEntryPin(e, side) {
     const change = pzOriginalChange(e, side);
-    if (!change?.changed && !change?.added) return '';
     const value = (key, v) => key === 'enabled' ? (v ? '开启' : '关闭') : key === 'role' ? PZ_ROLES.find(([id]) => id === v)?.[1] ?? v : v;
-    const fields = change.fields.map(([key, label]) => `<div class="rs_pz_field_diff">${label} · ${escapeHtml(value(key, change.old[key]))} → ${escapeHtml(value(key, e[key]))}</div>`).join('');
-    return fields + (lf(change.before) !== lf(e.content) ? pzDiffHtml(change.before, e.content, '原版') : '');
+    const fields = change?.changed ? change.fields.map(([key, label]) => `${label}：${value(key, change.old[key])} → ${value(key, e[key])}`) : [];
+    const origin = side === 'tgt' && e.origin?.name ? [e.origin.name, e.origin.entry].filter(Boolean).join(' / ') : '';
+    const added = !!change?.added;
+    if (!fields.length && !origin && !added) return null;
+    return { at: 0, html: `<span class="rs_notepin" data-h="pin" data-f="${escapeHtml(fields.join('\n'))}" data-src="${escapeHtml(origin)}"${added ? ' data-new="1"' : ''}></span>` };
 }
 
 function pzInlineChanges(e, side) {
@@ -4735,7 +4737,8 @@ function pzInlineChanges(e, side) {
         return bits.length || !o.trim() ? bits : [];
     });
     const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, end, h, o]) => ({ at: start, end, text: o, h }));
-    const dels = [...notes.dels, ...lost].sort((x, y) => x.at - y.at);
+    const pin = pzEntryPin(e, side);
+    const dels = [...(pin ? [pin] : []), ...notes.dels, ...lost].sort((x, y) => x.at - y.at);
     return backHtml(content, ranges, 'rs_changed', -1, dels) + (content.endsWith('\n') ? '\u200b' : '');
 }
 
@@ -4748,15 +4751,9 @@ function syncPresetMarks(field) {
 
 function pzCardHtml(e, side) {
     if (e.libId) return `<div class="rs_pz_card"><pre class="rs_fav_raw">${escapeHtml(e.content)}</pre></div>`;
-    const diff = pzCmpHtml(e, side);
-    const origin = side === 'tgt' && e.origin?.name
-        ? `<div class="rs_pz_origin">出处 · ${escapeHtml(e.origin.name)}${e.origin.entry ? ' / ' + escapeHtml(e.origin.entry) : ''}</div>`
-        : '';
     return `<div class="rs_pz_card">
   <div class="rs_pz_sentence" hidden><span class="rs_pz_sentence_origin"></span><button type="button" class="rs_pz_card_btn rs_plain_action" data-a="sentence-collect">收录句子</button></div>
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
-  ${origin}
-  <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
   ${!e.marker && side === 'tgt' ? `<div class="rs_pz_card_foot">
     <button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>
   </div>` : ''}
@@ -5219,11 +5216,6 @@ function pzInsertLibrarySentence(button) {
 
 function pzRefreshCmp(item, side, e) {
     if (!item.isConnected) return;
-    const box = item.querySelector('.rs_pz_cmpbox');
-    if (!box) return;
-    const diff = pzCmpHtml(e, side);
-    box.hidden = !diff;
-    box.innerHTML = diff;
     const field = item.querySelector('.rs_pz_ct');
     const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
     if (marks) {
@@ -5798,9 +5790,10 @@ function noteHit(field, x, y) {
     let best = null;
     let dist = Infinity;
     for (const el of box.querySelectorAll('[data-h]')) {
-        const pad = el.matches('.rs_delpt') ? 14 : 3;
+        const pad = el.matches('.rs_delpt, .rs_notepin') ? 14 : 3;
         for (const r of el.getClientRects()) {
             if (x < r.left - pad || x > r.right + pad || y < r.top - 6 || y > r.bottom + 6) continue;
+            if (el.matches('.rs_notepin') && x <= r.left + 4) return el;
             const d = Math.abs(x - (r.left + r.right) / 2) + Math.abs(y - (r.top + r.bottom) / 2);
             if (d < dist) {
                 dist = d;
@@ -5836,6 +5829,7 @@ function noteShow(el) {
     const panel = $('#rs_panel')[0];
     const box = el.closest('.rs_body_back, .rs_pz_text_marks');
     if (!panel || !box) return;
+    if (el.matches('.rs_notepin')) return notePlace(el, panel, noteEntryHtml(el, box));
     const old = el.dataset.o || '';
     const now = el.matches('.rs_delpt') ? '' : [...box.querySelectorAll(`mark[data-h="${el.dataset.h}"]`)].map(m => m.textContent).join('');
     const kind = !now ? '删掉了' : old.trim() ? '改动' : '新加的';
@@ -5846,6 +5840,22 @@ function noteShow(el) {
     const src = field?.matches('.rs_pz_ct') ? pzNoteSources(field, Number(el.dataset.a), Number(el.dataset.b), now) : '';
     const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>${kind}${src.title ? ` · ${escapeHtml(src.title)}` : ''}</span>${canUndo ? '<button type="button" class="rs_note_back">改回原样</button>' : ''}</div>${body}${src.html || ''}</div>`).appendTo(panel);
     $n.find('.rs_note_back').on('click', () => noteRevert(field, Number(el.dataset.a), Number(el.dataset.b), old));
+    notePlace(el, panel, $n);
+}
+
+function noteEntryHtml(el, box) {
+    const field = box.parentElement.querySelector('.rs_pz_ct');
+    const name = field ? pzFieldEntry(field).entry?.name || '' : '';
+    const row = (label, t) => `<div class="rs_note_row"><span class="rs_note_lb">${label}</span><div class="rs_note_tx">${escapeHtml(t)}</div></div>`;
+    const rows = [
+        el.dataset.new ? row('新加', '这个条目原版里没有') : '',
+        el.dataset.src ? row('整条出自', el.dataset.src) : '',
+        ...(el.dataset.f ? el.dataset.f.split('\n').map(t => row('设置', t)) : []),
+    ].join('');
+    return $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>这个条目${name ? ` · ${escapeHtml(name)}` : ''}</span></div>${rows}</div>`).appendTo('#rs_panel');
+}
+
+function notePlace(el, panel, $n) {
     const r = el.getClientRects()[0] || el.getBoundingClientRect();
     const pr = panel.getBoundingClientRect();
     const n = $n[0];
@@ -5885,17 +5895,6 @@ function delJump(h) {
     ta.scrollTop = Math.max(0, top - ta.clientHeight / 3);
     syncBackScroll();
     noteShow(mark);
-}
-
-function pzDiffHtml(a, b, beforeLabel) {
-    const original = lf(a);
-    const removed = editedRanges(lf(b), original).filter(([start, end]) => original.slice(start, end).trim());
-    if (!removed.length) return '';
-    return `<details class="rs_note_list"><summary>${escapeHtml(beforeLabel)} · 删改 ${removed.length} 处 · 点文里标出的地方看批注</summary>`
-        + removed.map(([start, end]) => {
-            const part = original.slice(start, end).replace(/\n/g, '↵\n');
-            return `<div class="rs_pz_dl"><mark class="rs_changed">${escapeHtml(part)}</mark></div>`;
-        }).join('') + '</details>';
 }
 
 function pzPrompt(id) {
