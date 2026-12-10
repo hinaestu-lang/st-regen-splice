@@ -3506,7 +3506,7 @@ function ensureShell() {
           <select class="rs_pz_kind text_pole" aria-label="预设来源"><option value="cur">当前预设</option><option value="p">其他预设</option><option value="w">世界书</option><option value="l">句子库</option><option value="f">导入的文件</option></select>
           <select class="rs_pz_src text_pole"></select>
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
-
+          <span class="rs_icon rs_pz_libnew fa-solid fa-plus" title="在句子库里新建" style="display:none"></span>
           <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
           <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
           <button type="button" class="rs_plain_action rs_pz_all">全选</button>
@@ -4487,6 +4487,25 @@ async function pzLibraryEntries() {
     }));
 }
 
+function pzLibNew() {
+    rsMenu('在句子库里新建', [
+        { t: '新建一句', fn: async () => {
+            const text = await askInput('写一句：');
+            if (!text?.trim()) return;
+            await collect(text, '自己写的');
+            await pzRefreshLibrary();
+        } },
+        { t: '新建一个条目', fn: async () => {
+            const name = (await askInput('条目名称：'))?.trim();
+            if (!name) return;
+            const text = await askInput(`「${name}」的内容：`);
+            if (!text?.trim()) return;
+            await collect(text, '自己写的', { name, role: 'system' });
+            await pzRefreshLibrary();
+        } },
+    ]);
+}
+
 async function pzRefreshLibrary() {
     const source = pz.src;
     if (source?.v !== 'l:') return;
@@ -4576,6 +4595,7 @@ async function pzFillSelects() {
     };
     $('#rs_panel .rs_pz_kind').val(kind);
     const showSourceFile = Object.hasOwn(lists, kind);
+    $('#rs_panel .rs_pz_libnew').toggle(kind === 'l');
     $('#rs_panel .rs_pz_src').toggle(showSourceFile)
         .html(showSourceFile ? lists[kind].join('') || `<option value="">${{ p: '没有其他预设', f: '还没导入文件', w: '没有世界书' }[kind]}</option>` : '')
         .val(showSourceFile ? v : '');
@@ -11670,6 +11690,7 @@ function bindPanelEvents() {
             pzFitCards();
         })
         .on('click', '#rs_panel .rs_pz_all', pzSelectAll)
+        .on('click', '#rs_panel .rs_pz_libnew', pzLibNew)
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
