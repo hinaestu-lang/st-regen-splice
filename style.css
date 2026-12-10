@@ -4119,3 +4119,49 @@ body > #rs_cp {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+
+#rs_panel .rs_bar:has(> .rs_save) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    column-gap: 3px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+#rs_panel .rs_bar:has(> .rs_save) > .rs_icon {
+    min-width: 0;
+    padding: 6px 5px;
+    font-size: 16px;
+}
+
+#rs_panel .rs_bar:has(> .rs_save) > .rs_pz_card_btn {
+    padding: 3px 7px;
+}
+
+#rs_panel .rs_bar:has(> .rs_save) > .rs_bar_spacer {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+#rs_panel .rs_bar:has(> .rs_save) > .rs_save {
+    flex: none;
+}
+
+#rs_panel .rs_wi_toolbar:has(> [data-pick="entry"]) {
+    flex-wrap: nowrap;
+}
+
+#rs_panel .rs_wi_toolbar:has(> [data-pick="entry"]) > select {
+    min-width: 5rem;
+}
+
+#rs_panel .rs_wi_toolbar:has(> [data-pick="entry"]) > .rs_icon {
+    min-width: 0;
+    padding: 6px 6px;
+}
+
+#rs_panel .rs_wi_toolbar .rs_wi_sort.rs_on {
+    color: var(--rs-accent);
+    opacity: 1;
+}

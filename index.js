@@ -2211,7 +2211,7 @@ async function worldTarget(book, uid) {
         kind: 'world',
         pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
-${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
+${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon rs_wi_sort fa-solid fa-arrow-down-1-9${settings().wiByDepth ? ' rs_on' : ''}" title="${settings().wiByDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序'}"></span></div>${wiFields(entry)}`,
         book,
         uid: entry.uid,
         save: async text => {
@@ -2841,7 +2841,7 @@ function renderBack() {
     const original = state.target?.original ?? state.target?.initial ?? text;
     const changed = original !== text;
     $('#rs_panel .rs_body_changes').toggle(changed).attr('aria-pressed', String(state.showChanges && changed))
-        .text(state.showChanges ? '隐藏改动' : '显示改动');
+        .text('改动').toggleClass('rs_on', !!state.showChanges).attr('title', state.showChanges ? '正在标出改动，点一下不标' : '点一下标出改了哪里');
     const changes = state.showChanges ? editedRanges(original, text) : [];
     const $removed = $('#rs_panel .rs_body_removed');
     const removedHtml = changed && state.showChanges ? pzDiffHtml(original, text, '原版') : '';
@@ -3355,7 +3355,7 @@ function ensureShell() {
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <button type="button" class="rs_pz_card_btn rs_io_more" style="display:none">导入导出</button><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <div class="rs_icon rs_io_more fa-solid fa-file-export" title="导入导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-box-archive" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤回"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="重做"></div>
@@ -11294,7 +11294,8 @@ function bindPanelEvents() {
             const order = (a, b) => Number(a.dataset.order) - Number(b.dataset.order);
             select.append(...Array.from(select.options).sort((a, b) => (byDepth ? depth(a) - depth(b) : 0) || order(a, b)));
             select.value = selected;
-            this.textContent = byDepth ? '按原顺序' : '按深度排序';
+            $(this).toggleClass('rs_on', byDepth).attr('title', byDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序');
+            toastr.info(byDepth ? '条目按深度排了' : '条目回到原顺序');
             ctx().saveSettingsDebounced();
         })
         .on('click', '#rs_panel .rs_wi_meta_save', async function () {
