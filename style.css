@@ -4269,6 +4269,10 @@ body > #rs_cp {
 }
 
 #rs_panel > #rs_note .rs_note_hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     font-weight: bold;
     color: #d9534f;
     margin-bottom: 4px;
@@ -4295,4 +4299,16 @@ body > #rs_cp {
 #rs_panel > #rs_note .rs_note_old {
     text-decoration: line-through;
     opacity: .75;
+}
+
+#rs_panel > #rs_note .rs_note_back {
+    flex: none;
+    padding: 3px 10px;
+    border: 1px solid #d9534f;
+    border-radius: 12px;
+    background: transparent;
+    color: #d9534f;
+    font-size: 12px;
+    font-weight: normal;
+    cursor: pointer;
 }

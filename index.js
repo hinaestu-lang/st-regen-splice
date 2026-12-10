@@ -2963,7 +2963,7 @@ function renderBack() {
 const CARET_HTML = '<span class="rs_caret"></span>';
 function backHtml(text, ranges, cls, caret, dels = []) {
     let html = '';
-    const pts = dels.map(d => ({ at: d.at, html: `<span class="rs_delpt" data-h="${d.h}" data-o="${escapeHtml(d.text)}"></span>` }));
+    const pts = dels.map(d => ({ at: d.at, html: `<span class="rs_delpt" data-h="${d.h}" data-a="${d.at}" data-b="${d.end ?? d.at}" data-o="${escapeHtml(d.text)}"></span>` }));
     if (caret >= 0) pts.push({ at: caret, html: CARET_HTML, caret: true });
     pts.sort((x, y) => x.at - y.at || (x.caret ? 1 : 0) - (y.caret ? 1 : 0));
     let pi = 0;
@@ -2979,8 +2979,8 @@ function backHtml(text, ranges, cls, caret, dels = []) {
         return out + escapeHtml(text.slice(pos, b));
     };
     let last = 0;
-    ranges.forEach(([a, b, h, o]) => {
-        html += piece(last, a) + `<mark class="${cls}"${h === undefined ? '' : ` data-h="${h}" data-o="${escapeHtml(o)}"`}>${piece(a, b)}</mark>`;
+    ranges.forEach(([a, b, h, o, from = a, to = b]) => {
+        html += piece(last, a) + `<mark class="${cls}"${h === undefined ? '' : ` data-h="${h}" data-a="${from}" data-b="${to}" data-o="${escapeHtml(o)}"`}>${piece(a, b)}</mark>`;
         last = b;
     });
     html += piece(last, text.length);
@@ -4731,10 +4731,10 @@ function pzInlineChanges(e, side) {
     const notes = changeNotes(before, content);
     const ranges = notes.ranges.flatMap(([start, end, h, o]) => {
         const bits = [...content.slice(start, end).matchAll(/[^\s](?:[^\n]*[^\s])?/g)]
-            .map(m => [start + m.index, start + m.index + m[0].length, h, o]);
+            .map(m => [start + m.index, start + m.index + m[0].length, h, o, start, end]);
         return bits.length || !o.trim() ? bits : [];
     });
-    const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, , h, o]) => ({ at: start, text: o, h }));
+    const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, end, h, o]) => ({ at: start, end, text: o, h }));
     const dels = [...notes.dels, ...lost].sort((x, y) => x.at - y.at);
     return backHtml(content, ranges, 'rs_changed', -1, dels) + (content.endsWith('\n') ? '\u200b' : '');
 }
@@ -5822,6 +5822,16 @@ document.addEventListener('scroll', e => {
     if (!$(e.target).closest?.('#rs_note').length) noteHide();
 }, true);
 
+function noteRevert(field, a, b, old) {
+    noteHide();
+    if (!field || !(a >= 0) || !(b >= a) || b > field.value.length) return;
+    if (field.matches('.rs_body_text')) state.typing = false;
+    field.setRangeText(old, a, b, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    if (field.matches('.rs_pz_ct')) field.dispatchEvent(new Event('change', { bubbles: true }));
+    else renderBack();
+}
+
 function noteHide() {
     $('#rs_panel > #rs_note').remove();
 }
@@ -5836,7 +5846,10 @@ function noteShow(el) {
     const kind = !now ? '删掉了' : old.trim() ? '改动' : '新加的';
     const row = (label, t, cls) => `<div class="rs_note_row"><span class="rs_note_lb">${label}</span><div class="rs_note_tx ${cls}">${escapeHtml(t)}</div></div>`;
     const body = !now ? row('原来', old, 'rs_note_old') : old.trim() ? row('原来', old, 'rs_note_old') + row('改成', now, 'rs_note_new') : row('新加', now, 'rs_note_new');
-    const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd">${kind}</div>${body}</div>`).appendTo(panel);
+    const field = box.parentElement.querySelector('.rs_body_text, .rs_pz_ct');
+    const canUndo = field && !field.readOnly;
+    const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd"><span>${kind}</span>${canUndo ? '<button type="button" class="rs_note_back">改回原样</button>' : ''}</div>${body}</div>`).appendTo(panel);
+    $n.find('.rs_note_back').on('click', () => noteRevert(field, Number(el.dataset.a), Number(el.dataset.b), old));
     const r = el.getClientRects()[0] || el.getBoundingClientRect();
     const pr = panel.getBoundingClientRect();
     const n = $n[0];
