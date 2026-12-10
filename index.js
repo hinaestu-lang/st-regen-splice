@@ -2,6 +2,10 @@
 const MODULE = 'regenSplice';
 
 const DEFAULTS = {
+    binds: { chat: {}, char: {} },
+    themeNotes: {},
+    themeHome: '',
+    themeAuto: '',
     enabled: true,
     maxKeep: 20,
     ball: true,
@@ -337,7 +341,7 @@ const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
 const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
-const BIN_TYPES = { extset: '插件设置', ls: '本地存储', api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
+const BIN_TYPES = { preset: '预设', extset: '插件设置', ls: '本地存储', api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
 const activeBinItems = list => list.filter(item => item.time >= Date.now() - BIN_DAYS * 864e5);
 
@@ -393,6 +397,82 @@ async function askConfirm(msg) {
         return r === 1 || r === true;
     }
     return window.confirm(msg);
+}
+
+function rsMenu(title, items) {
+    $('#rs_menu').remove();
+    const $m = $(`<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>${escapeHtml(title)}</b></div></div><div class="rs_shelf_acts"></div></div></div>`);
+    const $acts = $m.find('.rs_shelf_acts');
+    for (const it of items.filter(Boolean)) {
+        $('<div class="rs_shelf_act"></div>').toggleClass('rs_shelf_danger', !!it.danger).text(it.t).on('click', e => {
+            e.stopPropagation();
+            $m.remove();
+            it.fn();
+        }).appendTo($acts);
+    }
+    $('<div class="rs_shelf_act rs_shelf_cancel">取消</div>').on('click', () => $m.remove()).appendTo($acts);
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $('#rs_panel').append($m);
+}
+
+function ioPick(accept, multiple = false) {
+    return new Promise(res => {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = accept;
+        inp.multiple = multiple;
+        inp.style.display = 'none';
+        const done = files => {
+            inp.remove();
+            res(files);
+        };
+        inp.addEventListener('change', () => done([...(inp.files || [])]), { once: true });
+        inp.addEventListener('cancel', () => done([]), { once: true });
+        document.body.append(inp);
+        inp.click();
+    });
+}
+
+const ioName = n => String(n || '未命名').replace(/[\\/:*?"<>|\n\r]+/g, '_').slice(0, 120);
+
+async function ioSave(name, data, type = 'application/json') {
+    const blob = data instanceof Blob ? data : new Blob([data], { type });
+    const file = new File([blob], ioName(name), { type: blob.type || type });
+    const touch = navigator.maxTouchPoints > 1 || /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
+    if (touch && navigator.canShare?.({ files: [file] })) {
+        try {
+            await navigator.share({ files: [file] });
+            return true;
+        } catch (e) {
+            if (e?.name === 'AbortError') return false;
+        }
+    }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+}
+
+async function ioJson(file) {
+    try { return JSON.parse(await file.text()); } catch { return null; }
+}
+
+const ioBase = f => String(f?.name || '').replace(/\.[^.]+$/, '').trim() || '导入';
+
+async function ioFreeName(name, taken, what) {
+    let n = String(name || '').trim() || '导入';
+    while (taken(n)) {
+        const next = await askInput(`已经有叫「${n}」的${what}了，换个名字：`, `${n} 导入`);
+        if (next === null) return null;
+        n = next.trim();
+        if (!n) return null;
+    }
+    return n;
 }
 
 async function askInput(msg, def = '') {
@@ -1657,7 +1737,7 @@ async function charTarget(field = 'description', avatar = null) {
         avatar: ch.avatar,
         subtitle: escapeHtml(ch.name),
         pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="char" title="角色书架"></span><select class="rs_pick text_pole" data-pick="charwho">${nameOpts(charList(), ch.avatar, cur?.avatar)}</select>
-<select class="rs_pick text_pole" data-pick="char">${opts}</select>`,
+<select class="rs_pick text_pole" data-pick="char">${opts}</select><span class="rs_icon rs_io_more fa-solid fa-ellipsis" data-kind="char" title="导入、导出、删除"></span>`,
         saveLabel: field === 'alt:new' ? '新建' : '保存',
         save: async function (text) {
             if (isAlt) {
@@ -1690,6 +1770,206 @@ async function charTarget(field = 'description', avatar = null) {
     });
 }
 
+const CARD_TXT = [['name', '名字'], ...CHAR_FIELDS.map(([k, label]) => [k, label]), ['alternate_greetings', '备选开场白'], ['creator_notes', '作者备注'], ['tags', '标签']];
+const TXT_HEAD = /^【([^】\n]{1,12})】[ \t]*$/;
+
+function txtWrite(pairs) {
+    return pairs.filter(([, v]) => String(v ?? '').trim()).map(([label, v]) => `【${label}】\n${String(v).trim()}`).join('\n\n') + '\n';
+}
+
+function txtRead(text) {
+    const out = [];
+    let cur = null;
+    for (const line of String(text).replace(/\r\n?/g, '\n').split('\n')) {
+        const m = line.match(TXT_HEAD);
+        if (m) {
+            cur = { label: m[1].trim(), lines: [] };
+            out.push(cur);
+        } else if (cur) cur.lines.push(line);
+    }
+    return out.map(x => [x.label, x.lines.join('\n').trim()]);
+}
+
+function cardFromTxt(text, fallbackName) {
+    const parts = txtRead(text);
+    const byLabel = Object.fromEntries(CARD_TXT.map(([k, label]) => [label, k]));
+    const d = { name: fallbackName, description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator_notes: '', system_prompt: '', post_history_instructions: '', alternate_greetings: [], tags: [], extensions: {} };
+    if (!parts.length) d.description = String(text).trim();
+    for (const [label, v] of parts) {
+        const k = byLabel[label];
+        if (!k) continue;
+        if (k === 'alternate_greetings') d.alternate_greetings.push(v);
+        else if (k === 'tags') d.tags = v.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean);
+        else d[k] = v;
+    }
+    d.name = d.name.trim() || fallbackName;
+    return { spec: 'chara_card_v2', spec_version: '2.0', name: d.name, description: d.description, personality: d.personality, scenario: d.scenario, first_mes: d.first_mes, mes_example: d.mes_example, data: d };
+}
+
+async function cardTxt(ch) {
+    ch = await fullChar(ch);
+    const d = ch?.data || {};
+    const get = k => d[k] ?? ch[k] ?? '';
+    const pairs = [];
+    for (const [k, label] of CARD_TXT) {
+        if (k === 'alternate_greetings') (Array.isArray(d.alternate_greetings) ? d.alternate_greetings : []).forEach(g => pairs.push([label, g]));
+        else if (k === 'tags') pairs.push([label, (Array.isArray(d.tags) ? d.tags : []).join('、')]);
+        else pairs.push([label, get(k)]);
+    }
+    return txtWrite(pairs);
+}
+
+function ioMore(kind) {
+    const t = state.target;
+    if (kind === 'char') {
+        const ch = ctx().characters.find(x => x.avatar === t?.avatar);
+        if (!ch) return;
+        rsMenu(`角色「${ch.name}」`, [
+            { t: '导出 PNG 卡（酒馆通用）', fn: () => cardExport(ch, 'png') },
+            { t: '导出 JSON', fn: () => cardExport(ch, 'json') },
+            { t: '导出 TXT', fn: () => cardExport(ch, 'txt') },
+            { t: '导入角色卡（png / json / txt，可多选）', fn: () => cardImport(ioPick('.png,.json,.txt,image/png,application/json,text/plain', true)) },
+            { t: '删除这个角色', danger: true, fn: () => ioDelete('char', ch.avatar) },
+        ]);
+        return;
+    }
+    const id = t?.avatar;
+    const name = ctx().powerUserSettings?.personas?.[id];
+    if (!id || name === undefined) return;
+    rsMenu(`人设「${name}」`, [
+        { t: '导出 JSON（带头像）', fn: () => personaExport(id, 'json') },
+        { t: '导出 TXT', fn: () => personaExport(id, 'txt') },
+        { t: '导入人设（json / txt，可多选）', fn: () => personaImport(ioPick('.json,.txt,application/json,text/plain', true)) },
+        { t: '删除这个人设', danger: true, fn: () => ioDelete('persona', id) },
+    ]);
+}
+
+async function ioDelete(kind, id) {
+    if (isDirty()) return toastr.warning('还有没保存的改动，先保存或撤回');
+    const keep = shelf.kind;
+    shelf.kind = kind;
+    try { await shelfDelete([id]); } finally { shelf.kind = keep; }
+    const still = kind === 'char' ? ctx().characters.some(x => x.avatar === id) : Object.hasOwn(ctx().powerUserSettings?.personas || {}, id);
+    if (!still && state.target?.kind === kind) showTarget(await (kind === 'char' ? charTarget() : personaTarget()));
+}
+
+async function cardExport(ch, fmt) {
+    if (fmt === 'txt') {
+        if (await ioSave(`${ch.name}.txt`, await cardTxt(ch), 'text/plain')) toastr.success(`导出了「${ch.name}」`);
+        return;
+    }
+    const res = await apiPost('/api/characters/export', { format: fmt, avatar_url: ch.avatar });
+    if (!res?.ok) return toastr.error('导出失败');
+    const blob = await res.blob();
+    if (await ioSave(`${ch.name}.${fmt}`, blob, fmt === 'png' ? 'image/png' : 'application/json')) toastr.success(`导出了「${ch.name}」`);
+}
+
+async function cardImport(picking) {
+    const files = await picking;
+    if (!files.length) return;
+    let n = 0;
+    for (const f of files) {
+        let file = f;
+        let type = (f.name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+        if (type === 'txt' || (!type && f.type.startsWith('text/'))) {
+            const card = cardFromTxt(await f.text(), ioBase(f));
+            file = new File([JSON.stringify(card)], `${ioName(card.name)}.json`, { type: 'application/json' });
+            type = 'json';
+        }
+        if (!['png', 'json'].includes(type)) {
+            toastr.warning(`「${f.name}」不是 png、json 或 txt`);
+            continue;
+        }
+        const form = new FormData();
+        form.append('avatar', file, file.name);
+        form.append('file_type', type);
+        const res = await formPost('/api/characters/import', form);
+        const data = res?.ok ? await res.json().catch(() => null) : null;
+        if (!data || data.error) {
+            toastr.error(`「${f.name}」没导进去`);
+            continue;
+        }
+        n++;
+    }
+    if (!n) return;
+    await ctx().getCharacters?.();
+    toastr.success(`导入了 ${n} 个角色`);
+    if (state.target?.kind === 'char' && !isDirty()) showTarget(await charTarget(state.target.field, state.target.avatar));
+}
+
+async function personaExport(id, fmt) {
+    const { pu } = await personaInfo();
+    const name = String(pu.personas?.[id] ?? id);
+    const d = pu.persona_descriptions?.[id] || {};
+    const desc = d.description ?? '';
+    if (fmt === 'txt') {
+        if (await ioSave(`${name}.txt`, txtWrite([['名字', name], ['描述', desc]]), 'text/plain')) toastr.success(`导出了「${name}」`);
+        return;
+    }
+    let avatar = '';
+    try {
+        const blob = await (await fetch(`/User Avatars/${encodeURIComponent(id)}`)).blob();
+        avatar = await new Promise(res => {
+            const r = new FileReader();
+            r.onload = () => res(String(r.result || ''));
+            r.onerror = () => res('');
+            r.readAsDataURL(blob);
+        });
+    } catch { }
+    const out = { type: 'sillytavern_persona', name, description: desc, position: d.position ?? 0, depth: d.depth ?? 2, role: d.role ?? 0, lorebook: d.lorebook ?? '', avatar };
+    if (await ioSave(`${name}.json`, JSON.stringify(out, null, 4))) toastr.success(`导出了「${name}」`);
+}
+
+async function personaImport(picking) {
+    const files = await picking;
+    if (!files.length) return;
+    let n = 0;
+    for (const f of files) {
+        let p = null;
+        if (/\.txt$/i.test(f.name) || f.type.startsWith('text/plain')) {
+            const text = await f.text();
+            const parts = Object.fromEntries(txtRead(text));
+            p = { name: parts['名字'] || ioBase(f), description: '描述' in parts ? parts['描述'] : text.trim() };
+        } else {
+            const j = await ioJson(f);
+            if (j && typeof j === 'object' && !Array.isArray(j) && (typeof j.name === 'string' || typeof j.description === 'string')) p = { ...j, name: String(j.name || ioBase(f)) };
+        }
+        if (!p) {
+            toastr.warning(`「${f.name}」读不出人设`);
+            continue;
+        }
+        try {
+            let blob = null;
+            if (typeof p.avatar === 'string' && /^data:image\/[\w+.-]+;base64,/.test(p.avatar)) {
+                const [head, b64] = p.avatar.split(',');
+                const bin = atob(b64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                blob = new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
+            }
+            if (!blob) blob = await (await fetch('/img/user-default.png')).blob();
+            const form = new FormData();
+            form.append('avatar', blob, 'avatar.png');
+            const res = await formPost('/api/avatars/upload', form);
+            const data = res?.ok ? await res.json() : null;
+            if (!data?.path) throw new Error('upload');
+            const { pu } = await personaInfo();
+            pu.personas = pu.personas || {};
+            pu.persona_descriptions = pu.persona_descriptions || {};
+            pu.personas[data.path] = p.name;
+            pu.persona_descriptions[data.path] = { description: String(p.description || ''), position: Number(p.position) || 0, depth: Number.isFinite(Number(p.depth)) ? Number(p.depth) : 2, role: Number(p.role) || 0, lorebook: String(p.lorebook || '') };
+            n++;
+        } catch (e) {
+            console.error('[重生成拼接] 导入人设失败', e);
+            toastr.error(`「${f.name}」没导进去`);
+        }
+    }
+    if (!n) return;
+    await personaRefresh();
+    toastr.success(`导入了 ${n} 个人设`);
+    if (state.target?.kind === 'persona' && !isDirty()) showTarget(await personaTarget(state.target.avatar));
+}
+
 async function personaInfo() {
     let cur = null;
     try { cur = (await import('/script.js')).user_avatar || null; } catch { }
@@ -1714,7 +1994,7 @@ async function personaTarget(avatar = null) {
         kind: 'persona',
         avatar: id,
         subtitle: escapeHtml(name),
-        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}`,
+        pickers: `<span class="rs_icon rs_shelf_open fa-solid fa-table-cells-large" data-kind="persona" title="人设书架"></span>${list.length > 1 ? `<select class="rs_pick text_pole" data-pick="persona">${nameOpts(list, id, cur)}</select>` : ''}<span class="rs_icon rs_io_more fa-solid fa-ellipsis" data-kind="persona" title="导入、导出、删除"></span>`,
         save: async function (text) {
             if (!text.trim() && this.initial.trim() && !await askConfirm(`清空「${name}」的人设正文？`)) return false;
             const live = await personaInfo();
@@ -1838,7 +2118,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button>${WI_MORE}${WI_DEL}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -1854,7 +2134,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_DEL}</div>${wiSchemeControls(schemes)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select><button type="button" class="rs_pz_card_btn rs_wi_find" title="搜索条目">搜索</button><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false">深度总览</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}${WI_DEL}</div>${wiSchemeControls(schemes)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<button type="button" class="menu_button rs_wi_sort">${settings().wiByDepth ? '按原顺序' : '按深度排序'}</button></div>${wiFields(entry)}`,
         book,
@@ -2000,6 +2280,7 @@ async function wiSchemeAction(button) {
 }
 
 const WI_DEL = '<span class="rs_icon rs_wi_delbook fa-solid fa-trash-can" title="删除这本世界书"></span>';
+const WI_MORE = '<span class="rs_icon rs_wi_more fa-solid fa-ellipsis" title="全局开关、绑定、导入导出"></span>';
 const WI_REN = '<span class="rs_icon rs_wi_act fa-solid fa-pen" data-a="ren" title="改条目名字"></span>';
 const WI_ADD = '<span class="rs_icon rs_wi_act fa-solid fa-plus" data-a="add" title="新建条目"></span>';
 const WI_EDEL = '<span class="rs_icon rs_wi_act fa-solid fa-xmark" data-a="del" title="删除这个条目"></span>';
@@ -2087,6 +2368,221 @@ async function wiOrphanBooks(gone) {
     ].filter(Boolean));
     const names = worldNames();
     return [...books].filter(b => names.includes(b) && !used.has(b));
+}
+
+function wiGlobalNames() {
+    return $('#world_info option:selected').map((_, o) => o.textContent.trim()).get();
+}
+
+function wiSetGlobalNames(names) {
+    const $s = $('#world_info');
+    if (!$s.length) return false;
+    const want = new Set(names);
+    const vals = $s.find('option').filter((_, o) => want.has(o.textContent.trim())).map((_, o) => o.value).get();
+    const now = $s.val() || [];
+    if (vals.length === now.length && vals.every(v => now.includes(v))) return true;
+    $s.val(vals).trigger('change');
+    return true;
+}
+
+function bindScope(scope) {
+    const c = ctx();
+    if (scope === 'chat') {
+        const id = c.getCurrentChatId?.();
+        return id ? { id: String(id), label: '这个聊天' } : null;
+    }
+    const ch = currentChar();
+    return ch?.avatar ? { id: ch.avatar, label: `角色「${ch.name}」` } : null;
+}
+
+function bindGet(scope, id) {
+    const b = settings().binds?.[scope]?.[id];
+    return { books: Array.isArray(b?.books) ? b.books : [], theme: String(b?.theme || '') };
+}
+
+function bindSet(scope, id, patch) {
+    const s = settings();
+    s.binds = s.binds && typeof s.binds === 'object' ? s.binds : { chat: {}, char: {} };
+    s.binds[scope] = s.binds[scope] || {};
+    const next = { ...bindGet(scope, id), ...patch };
+    if (!next.books.length && !next.theme) delete s.binds[scope][id];
+    else s.binds[scope][id] = next;
+    ctx().saveSettingsDebounced();
+}
+
+function bindAll() {
+    const b = settings().binds || {};
+    return ['chat', 'char'].flatMap(scope => Object.entries(b[scope] || {}).map(([id, v]) => ({ scope, id, books: v?.books || [], theme: v?.theme || '' })));
+}
+
+function bindHere() {
+    const chat = bindScope('chat');
+    const ch = bindScope('char');
+    const a = chat ? bindGet('chat', chat.id) : { books: [], theme: '' };
+    const b = ch ? bindGet('char', ch.id) : { books: [], theme: '' };
+    return { books: [...new Set([...a.books, ...b.books])], theme: a.theme || b.theme };
+}
+
+let bindTimer = 0;
+
+function bindApplySoon() {
+    clearTimeout(bindTimer);
+    bindTimer = setTimeout(bindApply, 400);
+}
+
+async function bindApply() {
+    const managed = new Set(bindAll().flatMap(x => x.books));
+    const here = bindHere();
+    if (managed.size) {
+        const names = worldNames();
+        const keep = wiGlobalNames().filter(n => !managed.has(n));
+        wiSetGlobalNames([...keep, ...here.books.filter(n => names.includes(n))]);
+    }
+    await bindTheme(here.theme);
+}
+
+function themeNow() {
+    return String($('#themes').val() || '');
+}
+
+async function bindTheme(want) {
+    const s = settings();
+    const now = themeNow();
+    if (!$('#themes').length || !now) return;
+    let target = '';
+    if (want) {
+        if (!thOpt(want)) return;
+        if (!s.themeAuto) s.themeHome = now;
+        target = want;
+    } else if (s.themeAuto) {
+        target = s.themeHome && thOpt(s.themeHome) ? s.themeHome : '';
+    }
+    if (!target) {
+        if (s.themeAuto) {
+            s.themeAuto = '';
+            ctx().saveSettingsDebounced();
+        }
+        return;
+    }
+    if (target !== now) {
+        if (state.target?.kind === 'css' && bzDirty()) return toastr.warning(`这里绑了主题「${target}」，但美化页还有没写回的改动，先没换`);
+        $('#themes').val(target).trigger('change');
+        await wait(200);
+        if (state.target?.kind === 'css') {
+            bzLoad();
+            thRender(true);
+        }
+    }
+    s.themeAuto = want ? target : '';
+    if (!want) s.themeHome = '';
+    ctx().saveSettingsDebounced();
+}
+
+function bindTagText(scope, kind, value) {
+    const here = bindScope(scope);
+    const hits = bindAll().filter(x => x.scope === scope && (kind === 'theme' ? x.theme === value : x.books.includes(value)));
+    if (!hits.length) return '';
+    const mine = here && hits.some(x => x.id === here.id);
+    const others = hits.length - (mine ? 1 : 0);
+    const what = scope === 'chat' ? '聊天' : '角色';
+    return [mine ? `绑了${here.label}` : '', others ? `另有 ${others} 个${what}` : ''].filter(Boolean).join('，');
+}
+
+function wiMore() {
+    const book = state.target?.kind === 'world' ? state.target.book : null;
+    if (!book) return;
+    const on = wiGlobalNames().includes(book);
+    const chat = bindScope('chat');
+    const ch = bindScope('char');
+    const chatOn = chat && bindGet('chat', chat.id).books.includes(book);
+    const charOn = ch && bindGet('char', ch.id).books.includes(book);
+    rsMenu(`世界书「${book}」`, [
+        { t: on ? '关掉全局启用' : '全局启用这本', fn: () => wiToggleGlobal(book) },
+        { t: '所有世界书的全局开关…', fn: wiGlobalSheet },
+        chat && { t: chatOn ? '取消绑定这个聊天' : '绑定到这个聊天', fn: () => wiBind('chat', book) },
+        ch && { t: charOn ? `取消绑定${ch.label}` : `绑定到${ch.label}`, fn: () => wiBind('char', book) },
+        { t: '导出这本（json）', fn: () => wiExport(book) },
+        { t: '导入世界书（json，可多选）', fn: () => wiImport(ioPick('.json,application/json', true)) },
+    ]);
+}
+
+function wiToggleGlobal(book) {
+    const cur = wiGlobalNames();
+    const on = cur.includes(book);
+    if (!wiSetGlobalNames(on ? cur.filter(n => n !== book) : [...cur, book])) return toastr.error('这个版本的酒馆找不到全局世界书开关');
+    const bound = bindAll().some(x => x.books.includes(book));
+    toastr.success(`${on ? '关掉了' : '打开了'}「${book}」的全局启用${bound ? '。它绑了聊天或角色，切聊天时会按绑定重新开关' : ''}`);
+}
+
+function wiGlobalSheet() {
+    const names = worldNames();
+    $('#rs_menu').remove();
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>全局世界书</b><div class="rs_pz_pv">点一下开或关，打勾的是全局启用的</div></div></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    const draw = () => {
+        const on = new Set(wiGlobalNames());
+        $m.find('.rs_wi_glist').html(names.map(n => {
+            const tag = [bindTagText('chat', 'book', n), bindTagText('char', 'book', n)].filter(Boolean).join('；');
+            return `<div class="rs_pz_row rs_wi_grow${on.has(n) ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck fa-solid ${on.has(n) ? 'fa-square-check' : 'fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(n)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
+        }).join('') || '<div class="rs_empty">还没有世界书</div>');
+    };
+    draw();
+    $m.on('click', '.rs_wi_grow', function () {
+        const n = this.dataset.n;
+        const cur = wiGlobalNames();
+        wiSetGlobalNames(cur.includes(n) ? cur.filter(x => x !== n) : [...cur, n]);
+        draw();
+    });
+    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $('#rs_panel').append($m);
+}
+
+function wiBind(scope, book) {
+    const here = bindScope(scope);
+    if (!here) return toastr.warning(scope === 'chat' ? '先打开一个聊天' : '先选一个角色');
+    const books = bindGet(scope, here.id).books;
+    const on = books.includes(book);
+    bindSet(scope, here.id, { books: on ? books.filter(b => b !== book) : [...books, book] });
+    bindApply();
+    toastr.success(on ? `「${book}」不再绑${here.label}` : `「${book}」绑到了${here.label}：进来时自动全局启用，切到别处自动关掉`);
+}
+
+async function wiExport(book) {
+    const data = await ctx().loadWorldInfo(book);
+    if (!data?.entries) return toastr.error('读不到这本世界书');
+    if (await ioSave(`${book}.json`, JSON.stringify(data, null, 4))) toastr.success(`导出了「${book}」`);
+}
+
+async function wiImport(picking) {
+    const files = await picking;
+    if (!files.length) return;
+    const c = ctx();
+    const wi = await pzWorldApi();
+    let n = 0;
+    let last = '';
+    for (const f of files) {
+        let data = await ioJson(f);
+        if (Array.isArray(data?.entries) && wi?.convertCharacterBook) data = wi.convertCharacterBook(data);
+        else if (data?.data?.character_book && wi?.convertCharacterBook) data = wi.convertCharacterBook(data.data.character_book);
+        if (!data || typeof data.entries !== 'object' || Array.isArray(data.entries)) {
+            toastr.warning(`「${f.name}」不像酒馆的世界书`);
+            continue;
+        }
+        const name = await ioFreeName(ioBase(f), x => worldNames().includes(x), '世界书');
+        if (!name) continue;
+        try {
+            if (await c.saveWorldInfo(name, data, true) === false) throw new Error('refused');
+        } catch {
+            toastr.error(`「${name}」没导进去`);
+            continue;
+        }
+        n++;
+        last = name;
+    }
+    if (!n) return;
+    await syncLists(true);
+    toastr.success(`导入了 ${n} 本世界书`);
+    if (state.target?.kind === 'world' && !isDirty()) showTarget(await worldTarget(last));
 }
 
 async function wiDeleteBook() {
@@ -2834,6 +3330,7 @@ function ensureShell() {
           <button type="button" class="rs_plain_action rs_pz_tokbtn" title="统计" aria-label="统计"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_schbtn" title="方案" aria-label="方案"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_use" title="启用" aria-label="启用"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+          <button type="button" class="rs_plain_action rs_pz_more" title="导入、导出、删除" aria-label="更多"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
           <button type="button" class="rs_pz_save" aria-live="polite" disabled>已保存</button>
         </div>
 
@@ -5130,6 +5627,100 @@ async function presetSwitch(name) {
         toastr.warning(`没切到预设「${name}」`);
         return false;
     }
+    return true;
+}
+
+async function presetAddLocal(pm, name, preset) {
+    const list = pm.getPresetList();
+    if (pzStored(pm, name)) return;
+    list.presets.push(preset);
+    const idx = list.presets.length - 1;
+    let value = idx;
+    if (Array.isArray(list.preset_names)) {
+        list.preset_names.push(name);
+        value = name;
+    } else list.preset_names[name] = idx;
+    const sel = $(pm.select || '#settings_preset_openai');
+    if (sel.length) sel.append(new Option(name, String(value)));
+}
+
+function presetDropLocal(pm, name) {
+    const list = pm.getPresetList();
+    if (Array.isArray(list.preset_names)) {
+        const i = list.preset_names.indexOf(name);
+        if (i >= 0) list.preset_names.splice(i, 1);
+    } else delete list.preset_names[name];
+    $(pm.select || '#settings_preset_openai').find('option').filter((_, o) => o.textContent === name).remove();
+}
+
+function pzMore() {
+    const name = pz.tgt?.name;
+    rsMenu(name ? `预设「${name}」` : '预设', [
+        name && { t: '导出这个预设（json）', fn: () => pzExport(name) },
+        { t: '导入预设（json，可多选）', fn: () => pzImport(ioPick('.json,application/json', true)) },
+        name && { t: '删除这个预设', danger: true, fn: () => pzDelete(name) },
+    ]);
+}
+
+async function pzExport(name) {
+    const pm = await pzPM();
+    const st = pm && pzStored(pm, name);
+    if (!st) return toastr.error('读不到这个预设');
+    if (await ioSave(`${name}.json`, JSON.stringify(st.preset, null, 4))) toastr.success(`导出了「${name}」`);
+}
+
+async function pzImport(picking) {
+    const files = await picking;
+    if (!files.length) return;
+    const pm = await pzPM();
+    if (!pm) return toastr.error('找不到预设管理器');
+    let n = 0;
+    for (const f of files) {
+        const data = await ioJson(f);
+        if (!data || typeof data !== 'object' || Array.isArray(data) || !(Array.isArray(data.prompts) || 'temperature' in data || 'prompt_order' in data)) {
+            toastr.warning(`「${f.name}」不像酒馆的聊天补全预设`);
+            continue;
+        }
+        const name = await ioFreeName(ioBase(f), x => !!pzStored(pm, x), '预设');
+        if (!name) continue;
+        const res = await apiPost('/api/presets/save', { apiId: 'openai', name, preset: data });
+        if (!res?.ok) {
+            toastr.error(`「${name}」没导进去`);
+            continue;
+        }
+        await presetAddLocal(pm, name, data);
+        n++;
+    }
+    if (!n) return;
+    await pzFillSelects();
+    pzRender();
+    toastr.success(`导入了 ${n} 个预设`);
+}
+
+async function pzDelete(name) {
+    const pm = await pzPM();
+    const st = pm && pzStored(pm, name);
+    if (!st) return toastr.error('读不到这个预设');
+    if (pm.getSelectedPresetName() === name) return toastr.warning('正在用的预设不能删，先换成别的');
+    if (pz.tgt?.name === name && pz.tgt.dirty) return toastr.warning('这个预设还有没保存的改动，先保存或撤回');
+    if (!(await askConfirm(`删除预设「${name}」？会先放进回收站，${BIN_DAYS} 天内能恢复。`))) return;
+    if (!(await binAdd({ type: 'preset', label: name, sub: '预设', data: { name, preset: structuredClone(st.preset) } }))) return toastr.error(`没能放进回收站，为了安全没有删（${idbWhy()}）`);
+    const res = await apiPost('/api/presets/delete', { apiId: 'openai', name });
+    if (!res?.ok) return toastr.error('删除失败');
+    presetDropLocal(pm, name);
+    if (pz.tgt?.name === name) await pzChangeTarget(pm.getSelectedPresetName());
+    await pzFillSelects();
+    pzRender();
+    toastr.success(`删掉了「${name}」，回收站里能找回`);
+}
+
+async function presetRestore(d) {
+    const pm = await pzPM();
+    if (!pm) return false;
+    const name = pzStored(pm, d.name) ? `${d.name} 恢复 ${humanStamp()}` : d.name;
+    const res = await apiPost('/api/presets/save', { apiId: 'openai', name, preset: d.preset });
+    if (!res?.ok) return false;
+    await presetAddLocal(pm, name, d.preset);
     return true;
 }
 
@@ -7660,19 +8251,21 @@ async function thRender(reload) {
     const $m = $('#rs_panel .rs_bz_main');
     if (!$m.find('.rs_th_q').length) {
         $m.html(`<div class="rs_pz_filter"><input type="text" class="rs_th_q" placeholder="搜主题名"></div><div class="rs_pz_list rs_th_list"><div class="rs_empty">读取中…</div></div>
-<div class="rs_bz_foot"><span class="rs_pz_card_btn rs_th_upd">把现在的样子存进当前主题</span></div>`);
+<div class="rs_bz_foot"><span class="rs_pz_card_btn rs_th_upd">把现在的样子存进当前主题</span><span class="rs_pz_card_btn rs_th_import">导入主题</span></div>`);
         $m.find('.rs_th_q').val(th.q);
         reload = true;
     }
     if (reload) await thLoad();
     if (state.target?.kind !== 'css' || bz.tab !== 'th') return;
     const q = th.q.trim().toLowerCase();
-    const shown = th.list.filter(t => !q || t.name.toLowerCase().includes(q));
+    const notes = settings().themeNotes || {};
+    const shown = th.list.filter(t => !q || `${t.name} ${notes[t.name] || ''}`.toLowerCase().includes(q));
     $m.find('.rs_th_upd').text(th.cur ? `把现在的样子存进「${th.cur}」` : '把现在的样子存进当前主题');
     $m.find('.rs_th_list').html(shown.map(t => {
         const cur = t.name === th.cur;
         const css = String(t.custom_css || '').trim();
-        return `<div class="rs_pz_row rs_th_row${cur ? ' rs_pz_sel' : ''}" data-n="${escapeHtml(t.name)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(t.name)}</span>${cur ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv"><span class="rs_th_dots">${thDots(t)}</span>${css ? `CSS ${css.length} 字` : '没有自定义 CSS'}</div></div>${cur ? '' : '<span class="rs_pz_card_btn" data-a="use">应用</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span>'}</div>`;
+        const bound = [bindTagText('chat', 'theme', t.name), bindTagText('char', 'theme', t.name)].filter(Boolean).join('；');
+        return `<div class="rs_pz_row rs_th_row${cur ? ' rs_pz_sel' : ''}" data-n="${escapeHtml(t.name)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(t.name)}</span>${cur ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div>${notes[t.name] ? `<div class="rs_pz_pv rs_th_note">备注：${escapeHtml(notes[t.name])}</div>` : ''}${bound ? `<div class="rs_pz_pv">绑定：${escapeHtml(bound)}</div>` : ''}<div class="rs_pz_pv"><span class="rs_th_dots">${thDots(t)}</span>${css ? `CSS ${css.length} 字` : '没有自定义 CSS'}</div></div>${cur ? '' : '<span class="rs_pz_card_btn" data-a="use">应用</span>'}<span class="rs_pz_card_btn" data-a="more">···</span></div>`;
     }).join('') || `<div class="rs_empty">${th.list.length ? '没找到' : '没读到主题'}</div>`);
 }
 
@@ -7702,6 +8295,75 @@ async function thDel(name) {
     if (!res?.ok) return toastr.error('删除失败');
     thOpt(name)?.remove();
     toastr.success(`删掉了「${name}」，回收站里能找回`);
+    thRender(true);
+}
+
+function thMore(name) {
+    const cur = name === th.cur;
+    const chat = bindScope('chat');
+    const ch = bindScope('char');
+    const chatOn = chat && bindGet('chat', chat.id).theme === name;
+    const charOn = ch && bindGet('char', ch.id).theme === name;
+    rsMenu(`主题「${name}」`, [
+        !cur && { t: '应用', fn: () => thUse(name) },
+        { t: settings().themeNotes?.[name] ? '改备注' : '写备注', fn: () => thNote(name) },
+        chat && { t: chatOn ? '取消绑定这个聊天' : '绑定到这个聊天', fn: () => thBind('chat', name) },
+        ch && { t: charOn ? `取消绑定${ch.label}` : `绑定到${ch.label}`, fn: () => thBind('char', name) },
+        { t: '导出（json）', fn: () => thExport(name) },
+        !cur && { t: '删除', danger: true, fn: () => thDel(name) },
+    ]);
+}
+
+async function thNote(name) {
+    const s = settings();
+    const old = s.themeNotes?.[name] || '';
+    const next = await askInput(`主题「${name}」的备注（清空就是删掉备注）：`, old);
+    if (next === null) return;
+    s.themeNotes = s.themeNotes && typeof s.themeNotes === 'object' ? s.themeNotes : {};
+    if (next.trim()) s.themeNotes[name] = next.trim();
+    else delete s.themeNotes[name];
+    ctx().saveSettingsDebounced();
+    thRender();
+}
+
+async function thBind(scope, name) {
+    const here = bindScope(scope);
+    if (!here) return toastr.warning(scope === 'chat' ? '先打开一个聊天' : '先选一个角色');
+    const on = bindGet(scope, here.id).theme === name;
+    bindSet(scope, here.id, { theme: on ? '' : name });
+    await bindApply();
+    thRender(true);
+    toastr.success(on ? `主题「${name}」不再绑${here.label}` : `主题「${name}」绑到了${here.label}：进来时自动换上，离开换回原来的主题`);
+}
+
+async function thExport(name) {
+    const t = th.list.find(x => x.name === name);
+    if (!t) return toastr.error('读不到这个主题');
+    if (await ioSave(`${name}.json`, JSON.stringify(t, null, 4))) toastr.success(`导出了「${name}」`);
+}
+
+async function thImport(picking) {
+    const files = await picking;
+    if (!files.length) return;
+    await thLoad();
+    let n = 0;
+    for (const f of files) {
+        const data = await ioJson(f);
+        if (!data || typeof data !== 'object' || Array.isArray(data) || !('custom_css' in data || 'main_text_color' in data || 'blur_strength' in data || 'chat_display' in data)) {
+            toastr.warning(`「${f.name}」不像酒馆的主题`);
+            continue;
+        }
+        const name = await ioFreeName(String(data.name || ioBase(f)), x => th.list.some(t => t.name === x) || !!thOpt(x), '主题');
+        if (!name) continue;
+        if (!(await thRestore({ ...data, name }))) {
+            toastr.error(`「${name}」没导进去`);
+            continue;
+        }
+        th.list.push({ ...data, name });
+        n++;
+    }
+    if (!n) return;
+    toastr.success(`导入了 ${n} 个主题，在列表里点「应用」就能换上`);
     thRender(true);
 }
 
@@ -7860,6 +8522,7 @@ async function binRestore(x) {
     const d = x.data;
     const c = ctx();
     if (x.type === 'theme') return thRestore(d);
+    if (x.type === 'preset') return presetRestore(d);
     if (x.type === 'extset') {
         if (Object.hasOwn(c.extensionSettings, d.key)) {
             toastr.warning(`「${d.key}」现在已经有了，没覆盖`);
@@ -10575,6 +11238,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_all', pzSelectAll)
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
+        .on('click', '#rs_panel .rs_io_more', function () { ioMore(this.dataset.kind); })
         .on('click', '#rs_panel .rs_shelf_back', shelfClose)
         .on('click', '#rs_panel .rs_shelf_tabs span', function () {
             shelf.tab = this.dataset.t;
@@ -10997,9 +11661,11 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_th_row .rs_pz_card_btn', function () {
             const n = this.closest('.rs_th_row').dataset.n;
             if (this.dataset.a === 'use') thUse(n);
+            else if (this.dataset.a === 'more') thMore(n);
             else thDel(n);
         })
         .on('click', '#rs_panel .rs_th_upd', thUpdate)
+        .on('click', '#rs_panel .rs_th_import', () => thImport(ioPick('.json,application/json', true)))
         .on('click', '#rs_panel .rs_bz_themebox .rs_chip', function () {
             if (this.classList.contains('rs_off')) return toastr.info('已经加过了');
             bzVarAdd(this.dataset.v, this.dataset.c || '#888888', true);
@@ -11007,6 +11673,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_rx_ed_act', function () { rxEdAct(this.dataset.a); })
         .on('change', '#rs_panel .rs_pz_tgt', function () { pzChangeTarget(this.value); })
         .on('click', '#rs_panel .rs_pz_use', pzUsePreset)
+        .on('click', '#rs_panel .rs_pz_more', pzMore)
         .on('click', '#rs_panel .rs_pz_undo', () => pzStep(true))
         .on('click', '#rs_panel .rs_pz_redo', () => pzStep(false))
         .on('click', '#rs_panel .rs_pz_save', pzSave)
@@ -11286,6 +11953,7 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_wi_scheme button', function () { wiSchemeAction(this); })
         .on('click', '#rs_panel .rs_wi_delbook', wiDeleteBook)
+        .on('click', '#rs_panel .rs_wi_more', wiMore)
         .on('click', '#rs_panel .rs_wi_act', function () { wiEntryAct(this.dataset.a); })
         .on('input', '#rs_panel .rs_wfind_q', () => {
             clearTimeout(wfind.timer);
@@ -12837,6 +13505,7 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_STOPPED, onGenEnded);
     c.eventSource.on(ev.GENERATION_ENDED, scrGenEnd);
     c.eventSource.on(ev.GENERATION_STOPPED, scrGenEnd);
+    c.eventSource.on(ev.CHAT_CHANGED, bindApplySoon);
     c.eventSource.on(ev.CHAT_CHANGED, () => {
         pending = null;
         scr.held = false;

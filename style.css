@@ -4077,3 +4077,45 @@ body > #rs_cp {
     text-overflow: clip;
     overflow-wrap: anywhere;
 }
+
+#rs_panel > #rs_menu {
+    display: flex !important;
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    align-items: flex-end;
+    background: rgba(0, 0, 0, 0.35);
+}
+
+#rs_panel > #rs_menu .rs_shelf_acts {
+    grid-template-columns: 1fr;
+}
+
+#rs_panel .rs_wi_glist {
+    display: flex;
+    flex-direction: column;
+    max-height: 55vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+#rs_panel .rs_wi_grow {
+    gap: 10px;
+    cursor: pointer;
+}
+
+#rs_panel .rs_wi_grow .rs_wi_gck {
+    flex: none;
+    font-size: 18px;
+    opacity: 0.55;
+}
+
+#rs_panel .rs_wi_grow.rs_on .rs_wi_gck {
+    color: var(--rs-accent);
+    opacity: 1;
+}
+
+#rs_panel .rs_th_note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
