@@ -4190,3 +4190,58 @@ body > #rs_cp {
     font-weight: 500;
     padding: 4px 2px;
 }
+
+#rs_panel .rs_delpt {
+    position: relative;
+}
+
+#rs_panel .rs_delpt::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: -0.15em;
+    height: 1.3em;
+    width: 2px;
+    background: #d9534f;
+}
+
+#rs_panel .rs_delpt::after {
+    content: attr(data-n);
+    position: absolute;
+    left: 0;
+    top: -1em;
+    padding: 0 3px;
+    border-radius: 6px;
+    background: #d9534f;
+    color: #fff;
+    font-size: 9px;
+    line-height: 1.3;
+    font-family: system-ui, sans-serif;
+}
+
+#rs_panel .rs_delpt.rs_flash::before {
+    animation: rs_delflash 1.2s ease 2;
+}
+
+@keyframes rs_delflash {
+    50% { width: 6px; left: -3px; }
+}
+
+#rs_panel .rs_del_item {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    cursor: pointer;
+}
+
+#rs_panel .rs_delno {
+    flex: none;
+    min-width: 1.4em;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #d9534f;
+    color: #fff;
+    font-size: 11px;
+    text-align: center;
+    line-height: 1.6;
+}

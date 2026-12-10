@@ -2949,26 +2949,34 @@ function renderBack() {
         .text('改动').toggleClass('rs_on', !!state.showChanges).attr('title', state.showChanges ? '正在标出改动，点一下不标' : '点一下标出改了哪里');
     const changes = state.showChanges ? editedRanges(original, text) : [];
     const $removed = $('#rs_panel .rs_body_removed');
-    const removedHtml = changed && state.showChanges ? pzDiffHtml(original, text, '原版') : '';
-    $removed.prop('hidden', !removedHtml);
-    if (removedHtml) $removed.html(removedHtml);
+    const dels = changed && state.showChanges && !find?.length ? deletedAt(lf(original), lf(text)).filter(d => d.text.trim()) : [];
+    $removed.prop('hidden', !dels.length);
+    const delHtml = dels.length ? `<div class="rs_pz_legend">删掉的内容 · 文里红色竖线和编号标出原来的位置，点一条跳过去</div>${dels.map((d, i) => `<div class="rs_pz_dl rs_del_item" data-n="${i + 1}"><b class="rs_delno">${i + 1}</b><mark class="rs_changed">${escapeHtml(d.text.replace(/\n/g, '↵\n'))}</mark></div>`).join('')}` : '';
+    if ($removed.data('h') !== delHtml) $removed.data('h', delHtml).html(delHtml);
     const ranges = find?.length ? find : changes;
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
-    $back.html(backHtml(text, ranges, cls, caret) + (text.endsWith('\n') ? '\u200b' : ''));
+    $back.html(backHtml(text, ranges, cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : ''));
     syncBackScroll();
 }
 
 const CARET_HTML = '<span class="rs_caret"></span>';
-function backHtml(text, ranges, cls, caret) {
+function backHtml(text, ranges, cls, caret, dels = []) {
     let html = '';
-    let done = false;
+    const pts = dels.map((d, i) => ({ at: d.at, html: `<span class="rs_delpt${delFlash === i + 1 ? ' rs_flash' : ''}" data-n="${i + 1}"></span>` }));
+    if (caret >= 0) pts.push({ at: caret, html: CARET_HTML, caret: true });
+    pts.sort((x, y) => x.at - y.at || (x.caret ? 1 : 0) - (y.caret ? 1 : 0));
+    let pi = 0;
     const piece = (a, b) => {
-        if (!done && caret >= a && caret <= b) {
-            done = true;
-            return escapeHtml(text.slice(a, caret)) + CARET_HTML + escapeHtml(text.slice(caret, b));
+        let out = '';
+        let pos = a;
+        while (pi < pts.length && pts[pi].at <= b) {
+            const p = pts[pi++];
+            const at = Math.max(p.at, pos);
+            out += escapeHtml(text.slice(pos, at)) + p.html;
+            pos = at;
         }
-        return escapeHtml(text.slice(a, b));
+        return out + escapeHtml(text.slice(pos, b));
     };
     let last = 0;
     ranges.forEach(([a, b]) => {
@@ -3675,7 +3683,7 @@ function showTarget(t) {
     state.showChanges = true;
     $('#rs_panel .rs_wi_depth').remove();
     $('#rs_panel').removeClass('rs_ref_open');
-    $('#rs_panel .rs_body_removed').prop('hidden', true).empty();
+    $('#rs_panel .rs_body_removed').prop('hidden', true).removeData('h').empty();
     $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
     $('#rs_panel .rs_find_box, #rs_panel .rs_lib_box').hide();
     $('#rs_panel .rs_find_btn, #rs_panel .rs_lib_btn').removeClass('rs_on');
@@ -5699,6 +5707,91 @@ function changedCharacters(before, after, offset) {
         offset = end;
     }
     return ranges;
+}
+
+function deletedAt(original, current) {
+    const out = [];
+    if (original === current) return out;
+    const push = (at, t) => {
+        if (!t) return;
+        const last = out.at(-1);
+        if (last && last.at === at) last.text += t;
+        else out.push({ at, text: t });
+    };
+    const chars = (before, after, offset) => {
+        const A = [...before];
+        const B = [...after];
+        let start = 0;
+        while (start < A.length && start < B.length && A[start] === B[start]) offset += B[start++].length;
+        let endA = A.length;
+        let endB = B.length;
+        while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) {
+            endA--;
+            endB--;
+        }
+        if (endA === start) return;
+        if (endB === start || (endA - start) * (endB - start) > PZ_CHAR_MAX) return push(offset, A.slice(start, endA).join(''));
+        for (const [op, ai, bi] of pzLcs(A.slice(start, endA), B.slice(start, endB))) {
+            if (op === '-') push(offset, A[start + ai]);
+            else offset += B[start + bi].length;
+        }
+    };
+    const a = original.match(/[^\n]*\n|[^\n]+$/g) || [];
+    const b = current.match(/[^\n]*\n|[^\n]+$/g) || [];
+    if (a.length * b.length > PZ_DIFF_MAX) {
+        chars(original, current, 0);
+        return out;
+    }
+    let offset = 0;
+    const ops = pzLcs(a, b);
+    for (let i = 0; i < ops.length;) {
+        if (ops[i][0] === ' ') {
+            offset += b[ops[i++][2]].length;
+            continue;
+        }
+        let before = '';
+        let after = '';
+        while (i < ops.length && ops[i][0] !== ' ') {
+            const [op, from, to] = ops[i++];
+            if (op === '-') before += a[from];
+            else after += b[to];
+        }
+        chars(before, after, offset);
+        offset += after.length;
+    }
+    return out.map(d => delSlide(d, current));
+}
+
+function delSlide(d, text) {
+    const good = (at, t) => (at === 0 || text[at - 1] === '\n') || t.endsWith('\n');
+    if (good(d.at, d.text)) return d;
+    let { at, text: t } = d;
+    for (let k = 0; k < 200 && at > 0 && t.at(-1) === text[at - 1]; k++) {
+        t = text[at - 1] + t.slice(0, -1);
+        at--;
+        if (good(at, t)) return { at, text: t };
+    }
+    ({ at, text: t } = d);
+    for (let k = 0; k < 200 && at < text.length && t[0] === text[at]; k++) {
+        t = t.slice(1) + text[at];
+        at++;
+        if (good(at, t)) return { at, text: t };
+    }
+    return d;
+}
+
+let delFlash = 0;
+function delJump(n) {
+    delFlash = Number(n);
+    renderBack();
+    delFlash = 0;
+    const ta = bodyEl();
+    const mark = $(`#rs_panel .rs_body_back .rs_delpt[data-n="${n}"]`)[0];
+    const back = $('#rs_panel .rs_body_back')[0];
+    if (!ta || !mark || !back) return;
+    const top = mark.getBoundingClientRect().top - back.getBoundingClientRect().top + back.scrollTop;
+    ta.scrollTop = Math.max(0, top - ta.clientHeight / 3);
+    syncBackScroll();
 }
 
 function pzDiffHtml(a, b, beforeLabel) {
@@ -9557,6 +9650,32 @@ async function genRecordPrompt(cur, prompt) {
     if (gen.list.length > GEN_KEEP) gen.list.length = GEN_KEEP;
     await genKeep(cur);
     genRefresh();
+    genCount(cur).then(async ok => {
+        if (!ok || !gen.list.includes(cur)) return;
+        await genKeep(cur);
+        genRefresh();
+    });
+}
+
+async function genCount(cur) {
+    const c = ctx();
+    const count = typeof c.getTokenCountAsync === 'function' ? t => c.getTokenCountAsync(t) : typeof c.getTokenCount === 'function' ? async t => c.getTokenCount(t) : null;
+    if (!count || !cur?.parts) return false;
+    const cache = new Map();
+    const of = async text => {
+        if (!cache.has(text)) {
+            let n = 0;
+            try { n = Number(await count(text)) || 0; } catch { }
+            cache.set(text, n);
+        }
+        return cache.get(text);
+    };
+    for (const p of cur.parts) for (const m of p.msgs) if (typeof m.text === 'string' && m.text) m.tokens = await of(m.text);
+    let total = 0;
+    for (const m of cur.rawMsgs || []) if (m.text) total += await of(m.text);
+    cur.tokTotal = total || null;
+    cur.counted = true;
+    return true;
 }
 
 async function genEnd() {
@@ -9600,7 +9719,7 @@ function genRefresh() {
 const genTime = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const genTok = ms => ms.reduce((sum, m) => sum + (Number(m.tokens) || 0), 0);
 const genLen = ms => ms.reduce((a, m) => a + (m.text?.length ?? m.len ?? 0), 0);
-const genSize = ms => genTok(ms) ? `${genTok(ms)} token` : `${genLen(ms)} 字`;
+const genSize = (ms, total) => total ? `约 ${total} token` : genTok(ms) ? `约 ${genTok(ms)} token` : `${genLen(ms)} 字`;
 
 function genWiTag(e) {
     const tags = [];
@@ -9768,7 +9887,7 @@ async function genRender() {
         const where = x.mesid != null ? `第 ${x.mesid} 楼` : GEN_TYPES[x.type] || x.type;
         const all = x.parts.flatMap(p => p.msgs);
         const sel = r && x.id === r.id ? ' rs_pz_sel' : '';
-        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${escapeHtml(x.id)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span></div><div class="rs_pz_pv">世界书触发记录 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${genSize(all)}</div></div></div>`;
+        return `<div class="rs_pz_row rs_gen_row${sel}" data-id="${escapeHtml(x.id)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(where)} · ${genTime(x.at)}</span><span class="rs_pz_cat_tag">${escapeHtml(GEN_TYPES[x.type] || x.type)}</span></div><div class="rs_pz_pv">世界书触发记录 ${x.wi.length} 条 · 提示词 ${x.parts.length} 段 · ${x.counted || Date.now() - x.at > 60000 ? genSize(all, x.tokTotal) : '正在数 token…'}</div></div></div>`;
     };
     const chatList = chats.map(({ key, title, current, records }, i) => {
         const open = gen.chatGroups.get(key) ?? (i === 0 || records.some(record => record.id === gen.open));
@@ -11465,6 +11584,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
+        .on('click', '#rs_panel .rs_del_item', function () { delJump(this.dataset.n); })
         .on('click', '#rs_panel .rs_go_use', goUse)
         .on('click', '#rs_panel .rs_shelf_io', shelfIo)
         .on('click', '#rs_panel .rs_shelf_back', shelfClose)
