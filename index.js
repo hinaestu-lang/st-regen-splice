@@ -4488,11 +4488,12 @@ async function pzLibraryEntries() {
     }));
 }
 
-function pzLibNew() {
+function pzLibNew(item = null) {
     $('#rs_menu').remove();
+    const ent = item?.entry;
     const roles = PZ_ROLES.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
     const $m = $(`<div id="rs_menu" class="rs_menu_mid"><div class="rs_shelf_sheet_in rs_ln">
-  <b>在句子库里新建</b>
+  <b>${item ? '编辑' : '在句子库里新建'}</b>
   <div class="rs_ln_seg"><button type="button" class="rs_pz_card_btn rs_on" data-t="s">一句</button><button type="button" class="rs_pz_card_btn" data-t="e">条目</button></div>
   <input type="text" class="text_pole rs_ln_name" placeholder="名称（可不填）">
   <textarea class="text_pole rs_ln_text" rows="6" placeholder="内容"></textarea>
@@ -4504,7 +4505,18 @@ function pzLibNew() {
   </div>
   <div class="rs_ln_btns"><button type="button" class="rs_pz_card_btn rs_ln_cancel">取消</button><button type="button" class="rs_pz_card_btn rs_ln_ok">保存</button></div>
 </div></div>`);
-    let type = 's';
+    let type = ent ? 'e' : 's';
+    if (item) {
+        $m.find('.rs_ln_name').val(ent?.name ?? item.name ?? '');
+        $m.find('.rs_ln_text').val(item.text);
+        if (ent) {
+            $m.find('.rs_ln_role').val(ent.role || 'system');
+            $m.find('.rs_ln_pos').val(String(ent.pos ?? 0));
+            $m.find('.rs_ln_depth').val(ent.depth ?? 4);
+            $m.find('.rs_ln_on').prop('checked', !!ent.on);
+            $m.find('.rs_ln_dep').prop('hidden', Number(ent.pos) !== 1);
+        }
+    }
     $m.find('.rs_ln_seg button').on('click', function () {
         type = this.dataset.t;
         $m.find('.rs_ln_seg button').removeClass('rs_on');
@@ -4512,6 +4524,7 @@ function pzLibNew() {
         $m.find('.rs_ln_entry').prop('hidden', type !== 'e');
         $m.find('.rs_ln_name').attr('placeholder', type === 'e' ? '条目名称' : '名称（可不填）');
     });
+    $m.find(`.rs_ln_seg [data-t="${type}"]`).trigger('click');
     $m.find('.rs_ln_pos').on('change', function () { $m.find('.rs_ln_dep').prop('hidden', this.value !== '1'); });
     $m.find('.rs_ln_cancel').on('click', () => $m.remove());
     $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
@@ -4521,13 +4534,25 @@ function pzLibNew() {
         if (!text.trim()) return toastr.warning('内容还是空的');
         if (type === 'e' && !name) return toastr.warning('条目要有名称');
         $m.remove();
-        if (type === 'e') {
-            const pos = Number($m.find('.rs_ln_pos').val()) || 0;
-            await collect(text, '自己写的', {
-                name, role: String($m.find('.rs_ln_role').val() || 'system'), pos,
-                depth: Math.max(0, parseInt($m.find('.rs_ln_depth').val()) || 0), on: $m.find('.rs_ln_on').prop('checked'),
-            });
-        } else await collect(text, '自己写的', null, name ? { name } : {});
+        const entry = type === 'e' ? {
+            name, role: String($m.find('.rs_ln_role').val() || 'system'), pos: Number($m.find('.rs_ln_pos').val()) || 0,
+            depth: Math.max(0, parseInt($m.find('.rs_ln_depth').val()) || 0), on: $m.find('.rs_ln_on').prop('checked'),
+        } : null;
+        if (item) {
+            const saved = await idbUpdate('library', list => list.map(x => {
+                if (x.id !== item.id) return x;
+                const next = { ...x, text, time: Date.now() };
+                delete next.entry;
+                delete next.name;
+                if (entry) next.entry = entry;
+                else if (name) next.name = name;
+                return next;
+            }));
+            if (!saved) return toastr.error('没能保存');
+            toastr.success('已保存');
+            if (boxOpen('lib')) renderLib();
+        } else if (entry) await collect(text, '自己写的', entry);
+        else await collect(text, '自己写的', null, name ? { name } : {});
         await pzRefreshLibrary();
     });
     $('#rs_panel').append($m);
@@ -4715,7 +4740,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         const here = side === 'tgt' && e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : '';
         return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button>${toggle}</div>`;
     }
-    const remove = e.libId ? '<button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
+    const remove = e.libId ? '<button type="button" class="rs_pz_library_edit rs_plain_action" title="编辑" aria-label="编辑"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
     return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${collectEntry}${remove}</div>`;
 }
 
@@ -4949,7 +4974,7 @@ function pzTapItem(item, target) {
         pz.open.delete(side + key);
         return pzRefreshItem(side, key);
     }
-    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag, .rs_pz_library_del, .rs_pz_library_insert, .rs_pz_entry_collect').length) return;
+    if ($t.closest('.rs_pz_card, .rs_pz_cf, .rs_editor_tools, .rs_drag, .rs_pz_library_del, .rs_pz_library_edit, .rs_pz_library_insert, .rs_pz_entry_collect').length) return;
     if (side === 'src' && ($t.closest('.rs_cb_hit').length || (!pzEntryOf(side, key)?.div && !$t.closest('.rs_pz_preview').length))) {
         pzToggleSel(key);
         return pzRenderAct();
@@ -11767,7 +11792,7 @@ function bindPanelEvents() {
             pzFitCards();
         })
         .on('click', '#rs_panel .rs_pz_all', pzSelectAll)
-        .on('click', '#rs_panel .rs_pz_libnew', pzLibNew)
+        .on('click', '#rs_panel .rs_pz_libnew', () => pzLibNew())
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
@@ -11918,6 +11943,11 @@ function bindPanelEvents() {
         .on('paste', '#rs_panel .rs_pz_ct', function (e) { pzPasteQuote(this, e.originalEvent); })
         .on('click select', '#rs_panel .rs_pz_ct', function () { if (!this.readOnly) pzSentenceMenu(this); })
         .on('click', '#rs_panel .rs_pz_library_del', function () { pzDeleteLibrarySentence(this); })
+        .on('click', '#rs_panel .rs_pz_library_edit', async function () {
+            const id = pzEntryOf('src', this.closest('.rs_pz_item').dataset.k)?.libId;
+            const item = id && (await getLib()).find(x => x.id === id);
+            if (item) pzLibNew(item);
+        })
         .on('click', '#rs_panel .rs_pz_library_insert', function () { pzInsertLibrarySentence(this); })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn, #rs_panel .rs_pz_entry_collect', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
