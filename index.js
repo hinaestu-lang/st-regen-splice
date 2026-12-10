@@ -5881,6 +5881,7 @@ function noteHit(field, x, y) {
 
 let noteTouch = null;
 let noteSkip = 0;
+let noteWas = null;
 document.addEventListener('scroll', e => {
     if (!$(e.target).closest?.('#rs_note').length) noteHide();
 }, true);
@@ -5972,6 +5973,7 @@ function noteEntryHtml(el, box) {
 }
 
 function notePlace(el, panel, $n) {
+    $n.data('h', el.dataset.h);
     const r = el.getClientRects()[0] || el.getBoundingClientRect();
     const pr = panel.getBoundingClientRect();
     const n = $n[0];
@@ -11807,6 +11809,11 @@ function bindPanelEvents() {
             if (!t || !noteTouch || Math.hypot(t.clientX - noteTouch.x, t.clientY - noteTouch.y) > 10) return;
             const el = noteHit(this, t.clientX, t.clientY);
             if (!el) return;
+            if (noteWas === el.dataset.h) {
+                noteWas = null;
+                noteSkip = Date.now();
+                return;
+            }
             if (document.activeElement !== this) e.preventDefault();
             noteSkip = Date.now();
             noteShow(el);
@@ -11814,10 +11821,13 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
             if (Date.now() - noteSkip < 700) return;
             const el = noteHit(this, e.clientX, e.clientY);
-            if (el) noteShow(el);
+            if (el && noteWas === el.dataset.h) noteWas = null;
+            else if (el) noteShow(el);
         })
         .on('pointerdown', function (e) {
-            if (!$(e.target).closest('#rs_note').length) noteHide();
+            if ($(e.target).closest('#rs_note').length) return;
+            noteWas = $('#rs_panel > #rs_note').data('h') ?? null;
+            noteHide();
         })
         .on('input', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', noteHide)
         .on('click', '#rs_panel .rs_go_use', goUse)
