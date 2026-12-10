@@ -3885,29 +3885,6 @@ body > #rs_cp {
     background: transparent; padding: 6px 8px; border: 0; cursor: pointer;
 }
 
-#rs_panel .rs_pz_full_compare { padding: 6px 0; }
-#rs_panel .rs_pz_full_compare > summary { cursor: pointer; }
-#rs_panel .rs_pz_compare_grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-    gap: 8px;
-    margin-top: 6px;
-}
-#rs_panel .rs_pz_compare_grid > section {
-    min-width: 0;
-    border: 1px solid var(--rs-line);
-    border-radius: 8px;
-    padding: 8px;
-}
-#rs_panel .rs_pz_compare_grid pre {
-    max-height: 36vh;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    margin: 4px 0 0;
-    font: inherit;
-    user-select: text;
-}
 
 #rs_panel .rs_gen_list_pane details[data-chat-group] > summary.rs_pz_row {
     display: list-item;

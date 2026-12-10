@@ -4755,10 +4755,8 @@ function pzCardHtml(e, side) {
     return `<div class="rs_pz_card">
   <div class="rs_pz_sentence" hidden><span class="rs_pz_sentence_origin"></span><button type="button" class="rs_pz_card_btn rs_plain_action" data-a="sentence-collect">收录句子</button></div>
   <div class="rs_pz_text_wrap"><div class="rs_pz_text_marks" aria-hidden="true">${pzInlineChanges(e, side)}</div><textarea class="rs_pz_cf rs_pz_ct" data-f="content" spellcheck="false" ${e.marker ? 'readonly placeholder="系统占位条目，内容由酒馆自动填入"' : ''}>${escapeHtml(e.content)}</textarea></div>
-  ${origin}<div class="rs_pz_quotes">${pzQuoteHtml(e, side)}</div>
+  ${origin}
   <div class="rs_pz_cmpbox"${diff ? '' : ' hidden'}>${diff}</div>
-  ${side === 'tgt' && pzOriginalChange(e, side)?.old != null
-    ? '<details class="rs_pz_full_compare"><summary>全文对照</summary></details>' : ''}
   ${!e.marker && side === 'tgt' ? `<div class="rs_pz_card_foot">
     <button type="button" class="rs_pz_card_btn rs_pz_card_del rs_plain_action" data-a="del">删除</button>
   </div>` : ''}
@@ -5047,15 +5045,6 @@ function pzCurrentQuotes(e, side) {
     });
 }
 
-function pzQuoteHtml(e, side) {
-    const quotes = pzCurrentQuotes(e, side);
-    if (!quotes.length) return '';
-    const body = lf(e.content);
-    return `<details><summary>句子出处 · ${quotes.length} 处</summary>${quotes.map(q =>
-        `<div class="rs_pz_origin">${escapeHtml(q.name)} / ${escapeHtml(q.entry)}</div><pre class="rs_fav_raw">${escapeHtml(body.slice(q.start, q.end))}</pre>`
-    ).join('')}</details>`;
-}
-
 const PZ_QUOTE_MIME = 'application/x-regen-splice-quote';
 const pzSentenceSelections = new WeakMap();
 
@@ -5228,32 +5217,6 @@ function pzInsertLibrarySentence(button) {
     if (field && pzInsertQuote(field, lf(row.content), { name: '句子库', entry: row.from })) toastr.success('已插入句子');
 }
 
-function pzFullCompare(details) {
-    if (!details.open) return;
-    const field = details.closest('.rs_pz_item')?.querySelector('.rs_pz_ct');
-    if (!field) return;
-    const { entry, side } = pzFieldEntry(field);
-    const baseline = entry && pzOriginalChange(entry, side)?.old;
-    if (baseline == null) return;
-    let grid = details.querySelector('.rs_pz_compare_grid');
-    if (!grid) {
-        grid = document.createElement('div');
-        grid.className = 'rs_pz_compare_grid';
-        for (const label of ['原版全文', '当前全文']) {
-            const pane = document.createElement('section');
-            const title = document.createElement('strong');
-            title.textContent = label;
-            pane.append(title, document.createElement('pre'));
-            grid.append(pane);
-        }
-        details.append(grid);
-    }
-    const [old, current] = grid.querySelectorAll('pre');
-    const before = typeof baseline === 'string' ? baseline : baseline.content ?? '';
-    if (old.textContent !== before) old.textContent = before;
-    if (current.textContent !== field.value) current.textContent = field.value;
-}
-
 function pzRefreshCmp(item, side, e) {
     if (!item.isConnected) return;
     const box = item.querySelector('.rs_pz_cmpbox');
@@ -5261,14 +5224,6 @@ function pzRefreshCmp(item, side, e) {
     const diff = pzCmpHtml(e, side);
     box.hidden = !diff;
     box.innerHTML = diff;
-    const full = item.querySelector('.rs_pz_full_compare');
-    if (full?.open) pzFullCompare(full);
-    const quotes = item.querySelector('.rs_pz_quotes');
-    if (quotes) {
-        const open = quotes.querySelector('details')?.open;
-        quotes.innerHTML = pzQuoteHtml(e, side);
-        if (open && quotes.firstElementChild) quotes.firstElementChild.open = true;
-    }
     const field = item.querySelector('.rs_pz_ct');
     const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
     if (marks) {
@@ -11630,9 +11585,6 @@ function bindPanelEvents() {
         if (event.target.matches?.('#rs_panel .rs_ty_assets') && !event.target.querySelector('.rs_ty_asset_list')?.childElementCount) {
             tyCssAssetsRender(event.target);
         }
-    }, true);
-    document.addEventListener('toggle', event => {
-        if (event.target.matches?.('#rs_panel .rs_pz_full_compare')) pzFullCompare(event.target);
     }, true);
     $(document)
         .on('focusin', '#rs_panel textarea', function () {
