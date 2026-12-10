@@ -2947,13 +2947,13 @@ function renderBack() {
     const changed = original !== text;
     $('#rs_panel .rs_body_changes').toggle(changed).attr('aria-pressed', String(state.showChanges && changed))
         .text('改动').toggleClass('rs_on', !!state.showChanges).attr('title', state.showChanges ? '正在标出改动，点一下不标' : '点一下标出改了哪里');
-    const changes = state.showChanges ? editedRanges(original, text) : [];
+    const notes = changed && state.showChanges && !find?.length ? changeNotes(original, text) : { ranges: [], dels: [] };
+    const dels = notes.dels;
     const $removed = $('#rs_panel .rs_body_removed');
-    const dels = changed && state.showChanges && !find?.length ? deletedAt(lf(original), lf(text)).filter(d => d.text.trim()) : [];
-    $removed.prop('hidden', !dels.length);
-    const delHtml = dels.length ? `<div class="rs_pz_legend">删掉的内容 · 文里红色竖线和编号标出原来的位置，点一条跳过去</div>${dels.map((d, i) => `<div class="rs_pz_dl rs_del_item" data-n="${i + 1}"><b class="rs_delno">${i + 1}</b><mark class="rs_changed">${escapeHtml(d.text.replace(/\n/g, '↵\n'))}</mark></div>`).join('')}` : '';
+    const delHtml = noteListHtml(notes, text);
+    $removed.prop('hidden', !delHtml);
     if ($removed.data('h') !== delHtml) $removed.data('h', delHtml).html(delHtml);
-    const ranges = find?.length ? find : changes;
+    const ranges = find?.length ? find : notes.ranges;
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
     $back.html(backHtml(text, ranges, cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : ''));
@@ -2963,7 +2963,7 @@ function renderBack() {
 const CARET_HTML = '<span class="rs_caret"></span>';
 function backHtml(text, ranges, cls, caret, dels = []) {
     let html = '';
-    const pts = dels.map((d, i) => ({ at: d.at, html: `<span class="rs_delpt${delFlash === i + 1 ? ' rs_flash' : ''}" data-n="${i + 1}"></span>` }));
+    const pts = dels.map(d => ({ at: d.at, html: `<span class="rs_delpt" data-h="${d.h}" data-o="${escapeHtml(d.text)}"></span>` }));
     if (caret >= 0) pts.push({ at: caret, html: CARET_HTML, caret: true });
     pts.sort((x, y) => x.at - y.at || (x.caret ? 1 : 0) - (y.caret ? 1 : 0));
     let pi = 0;
@@ -2979,8 +2979,8 @@ function backHtml(text, ranges, cls, caret, dels = []) {
         return out + escapeHtml(text.slice(pos, b));
     };
     let last = 0;
-    ranges.forEach(([a, b]) => {
-        html += piece(last, a) + `<mark class="${cls}">${piece(a, b)}</mark>`;
+    ranges.forEach(([a, b, h, o]) => {
+        html += piece(last, a) + `<mark class="${cls}"${h === undefined ? '' : ` data-h="${h}" data-o="${escapeHtml(o)}"`}>${piece(a, b)}</mark>`;
         last = b;
     });
     html += piece(last, text.length);
@@ -4728,10 +4728,15 @@ function pzCmpHtml(e, side) {
 function pzInlineChanges(e, side) {
     const before = pzOriginalChange(e, side)?.before ?? e.content;
     const content = lf(e.content);
-    const ranges = editedRanges(lf(before), content).flatMap(([start, end]) =>
-        [...content.slice(start, end).matchAll(/[^\s](?:[^\n]*[^\s])?/g)]
-            .map(m => [start + m.index, start + m.index + m[0].length]));
-    return backHtml(content, ranges, 'rs_changed', -1) + (content.endsWith('\n') ? '\u200b' : '');
+    const notes = changeNotes(before, content);
+    const ranges = notes.ranges.flatMap(([start, end, h, o]) => {
+        const bits = [...content.slice(start, end).matchAll(/[^\s](?:[^\n]*[^\s])?/g)]
+            .map(m => [start + m.index, start + m.index + m[0].length, h, o]);
+        return bits.length || !o.trim() ? bits : [];
+    });
+    const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, , h, o]) => ({ at: start, text: o, h }));
+    const dels = [...notes.dels, ...lost].sort((x, y) => x.at - y.at);
+    return backHtml(content, ranges, 'rs_changed', -1, dels) + (content.endsWith('\n') ? '\u200b' : '');
 }
 
 function syncPresetMarks(field) {
@@ -5709,7 +5714,7 @@ function changedCharacters(before, after, offset) {
     return ranges;
 }
 
-function deletedAt(original, current) {
+function deletedAt(original, current, raw) {
     const out = [];
     if (original === current) return out;
     const push = (at, t) => {
@@ -5759,7 +5764,88 @@ function deletedAt(original, current) {
         chars(before, after, offset);
         offset += after.length;
     }
-    return out.map(d => delSlide(d, current));
+    return raw ? out : out.map(d => delSlide(d, current));
+}
+
+function changeNotes(before, after) {
+    const a = lf(before);
+    const b = lf(after);
+    if (a === b) return { ranges: [], dels: [] };
+    const ranges = editedRanges(a, b).map(([s, e]) => [s, e, 0, '']);
+    const dels = [];
+    for (const d of deletedAt(a, b, true)) {
+        const r = ranges.find(([s, e]) => d.at >= s && d.at <= e);
+        if (r) r[3] += d.text;
+        else if (d.text.trim()) dels.push(delSlide(d, b));
+    }
+    ranges.forEach((r, i) => { r[2] = i; });
+    dels.forEach((d, i) => { d.h = ranges.length + i; });
+    return { ranges, dels };
+}
+
+function noteListHtml(notes, text) {
+    const items = [
+        ...notes.ranges.map(([s, e, h, o]) => ({ at: s, h, old: o, now: text.slice(s, e) })),
+        ...notes.dels.map(d => ({ at: d.at, h: d.h, old: d.text, now: '' })),
+    ].filter(x => x.old.trim() || x.now.trim()).sort((x, y) => x.at - y.at);
+    if (!items.length) return '';
+    const cut = t => escapeHtml(t.length > 60 ? t.slice(0, 60) + '…' : t).replace(/\n/g, '↵');
+    return `<details class="rs_note_list"${state.noteListOpen ? ' open' : ''}><summary>改了 ${items.length} 处 · 点文里标出的地方看批注</summary>${items.map(x => `<div class="rs_pz_dl rs_del_item" data-h="${x.h}"><b class="rs_note_tag rs_note_${!x.now ? 'del' : x.old.trim() ? 'mod' : 'add'}">${!x.now ? '删' : x.old.trim() ? '改' : '加'}</b><span>${x.old.trim() ? `<s>${cut(x.old)}</s>` : ''}${x.old.trim() && x.now ? ' → ' : ''}${x.now ? `<mark class="rs_changed">${cut(x.now)}</mark>` : ''}</span></div>`).join('')}</details>`;
+}
+
+function noteBox(field) {
+    return field?.parentElement?.querySelector('.rs_body_back, .rs_pz_text_marks');
+}
+
+function noteHit(field, x, y) {
+    const box = noteBox(field);
+    if (!box) return null;
+    let best = null;
+    let dist = Infinity;
+    for (const el of box.querySelectorAll('[data-h]')) {
+        const pad = el.matches('.rs_delpt') ? 14 : 3;
+        for (const r of el.getClientRects()) {
+            if (x < r.left - pad || x > r.right + pad || y < r.top - 6 || y > r.bottom + 6) continue;
+            const d = Math.abs(x - (r.left + r.right) / 2) + Math.abs(y - (r.top + r.bottom) / 2);
+            if (d < dist) {
+                dist = d;
+                best = el;
+            }
+        }
+    }
+    return best;
+}
+
+let noteTouch = null;
+let noteSkip = 0;
+document.addEventListener('scroll', e => {
+    if (!$(e.target).closest?.('#rs_note').length) noteHide();
+}, true);
+
+function noteHide() {
+    $('#rs_panel > #rs_note').remove();
+}
+
+function noteShow(el) {
+    noteHide();
+    const panel = $('#rs_panel')[0];
+    const box = el.closest('.rs_body_back, .rs_pz_text_marks');
+    if (!panel || !box) return;
+    const old = el.dataset.o || '';
+    const now = el.matches('.rs_delpt') ? '' : [...box.querySelectorAll(`mark[data-h="${el.dataset.h}"]`)].map(m => m.textContent).join('');
+    const kind = !now ? '删掉了' : old.trim() ? '改动' : '新加的';
+    const row = (label, t, cls) => `<div class="rs_note_row"><span class="rs_note_lb">${label}</span><div class="rs_note_tx ${cls}">${escapeHtml(t)}</div></div>`;
+    const body = !now ? row('原来', old, 'rs_note_old') : old.trim() ? row('原来', old, 'rs_note_old') + row('改成', now, 'rs_note_new') : row('新加', now, 'rs_note_new');
+    const $n = $(`<div id="rs_note" role="dialog"><div class="rs_note_hd">${kind}</div>${body}</div>`).appendTo(panel);
+    const r = el.getClientRects()[0] || el.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    const n = $n[0];
+    const w = Math.min(320, pr.width - 24);
+    n.style.width = w + 'px';
+    n.style.left = Math.max(12, Math.min(r.left - pr.left - 20, pr.width - w - 12)) + 'px';
+    const below = r.bottom - pr.top + 8;
+    const h = n.offsetHeight;
+    n.style.top = (below + h > pr.height - 8 ? Math.max(8, r.top - pr.top - h - 8) : below) + 'px';
 }
 
 function delSlide(d, text) {
@@ -5780,29 +5866,27 @@ function delSlide(d, text) {
     return d;
 }
 
-let delFlash = 0;
-function delJump(n) {
-    delFlash = Number(n);
+function delJump(h) {
     renderBack();
-    delFlash = 0;
     const ta = bodyEl();
-    const mark = $(`#rs_panel .rs_body_back .rs_delpt[data-n="${n}"]`)[0];
     const back = $('#rs_panel .rs_body_back')[0];
-    if (!ta || !mark || !back) return;
+    const mark = back?.querySelector(`[data-h="${h}"]`);
+    if (!ta || !mark) return;
     const top = mark.getBoundingClientRect().top - back.getBoundingClientRect().top + back.scrollTop;
     ta.scrollTop = Math.max(0, top - ta.clientHeight / 3);
     syncBackScroll();
+    noteShow(mark);
 }
 
 function pzDiffHtml(a, b, beforeLabel) {
     const original = lf(a);
     const removed = editedRanges(lf(b), original).filter(([start, end]) => original.slice(start, end).trim());
     if (!removed.length) return '';
-    return `<div class="rs_pz_legend">${escapeHtml(beforeLabel)} · 删改部分</div>`
+    return `<details class="rs_note_list"><summary>${escapeHtml(beforeLabel)} · 删改 ${removed.length} 处 · 点文里标出的地方看批注</summary>`
         + removed.map(([start, end]) => {
             const part = original.slice(start, end).replace(/\n/g, '↵\n');
             return `<div class="rs_pz_dl"><mark class="rs_changed">${escapeHtml(part)}</mark></div>`;
-        }).join('');
+        }).join('') + '</details>';
 }
 
 function pzPrompt(id) {
@@ -11584,7 +11668,30 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
-        .on('click', '#rs_panel .rs_del_item', function () { delJump(this.dataset.n); })
+        .on('click', '#rs_panel .rs_del_item', function () { delJump(this.dataset.h); })
+        .on('click', '#rs_panel .rs_note_list > summary', function () { state.noteListOpen = !this.parentElement.open; })
+        .on('touchstart', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
+            const t = e.originalEvent.touches[0];
+            noteTouch = t ? { x: t.clientX, y: t.clientY } : null;
+        })
+        .on('touchend', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
+            const t = e.originalEvent.changedTouches[0];
+            if (!t || !noteTouch || Math.hypot(t.clientX - noteTouch.x, t.clientY - noteTouch.y) > 10) return;
+            const el = noteHit(this, t.clientX, t.clientY);
+            if (!el) return;
+            if (document.activeElement !== this) e.preventDefault();
+            noteSkip = Date.now();
+            noteShow(el);
+        })
+        .on('click', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
+            if (Date.now() - noteSkip < 700) return;
+            const el = noteHit(this, e.clientX, e.clientY);
+            if (el) noteShow(el);
+        })
+        .on('pointerdown', function (e) {
+            if (!$(e.target).closest('#rs_note').length) noteHide();
+        })
+        .on('input', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', noteHide)
         .on('click', '#rs_panel .rs_go_use', goUse)
         .on('click', '#rs_panel .rs_shelf_io', shelfIo)
         .on('click', '#rs_panel .rs_shelf_back', shelfClose)
