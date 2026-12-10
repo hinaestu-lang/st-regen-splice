@@ -4264,3 +4264,65 @@ body > #rs_cp {
     background: rgba(217, 83, 79, .22);
     border-radius: 2px;
 }
+
+#rs_panel > #rs_menu.rs_menu_mid {
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+}
+
+#rs_panel > #rs_menu.rs_menu_mid .rs_shelf_sheet_in {
+    border-radius: 14px;
+    padding-bottom: 14px;
+}
+
+#rs_panel .rs_ln_seg,
+#rs_panel .rs_ln_btns {
+    display: flex;
+    gap: 6px;
+}
+
+#rs_panel .rs_ln_btns {
+    justify-content: flex-end;
+}
+
+#rs_panel .rs_ln_seg .rs_on,
+#rs_panel .rs_ln_ok {
+    border-color: var(--rs-accent);
+    color: var(--rs-accent);
+}
+
+#rs_panel .rs_ln .text_pole {
+    width: 100%;
+    margin: 0;
+    box-sizing: border-box;
+}
+
+#rs_panel .rs_ln_text {
+    min-height: 8em;
+    resize: vertical;
+}
+
+#rs_panel .rs_ln_entry:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+}
+
+#rs_panel .rs_ln_entry label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+}
+
+#rs_panel .rs_ln_entry label[hidden] {
+    display: none;
+}
+
+#rs_panel .rs_ln_entry .rs_ln_chk {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}

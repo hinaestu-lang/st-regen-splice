@@ -3118,14 +3118,14 @@ function sourceLabel(where) {
     return [kind, t.subtitle?.replace(/<[^>]+>/g, ''), where ?? t.refs?.[state.ref]?.label].filter(Boolean).join(' ');
 }
 
-async function collect(text, from, entry = null) {
+async function collect(text, from, entry = null, extra = {}) {
     text = String(text);
     if (!entry) text = text.trim();
     if (!text.trim()) {
         toastr.warning('没有可收藏的文字');
         return;
     }
-    const item = { id: pzUid(), text, from, time: Date.now(), ...(entry ? { entry } : {}) };
+    const item = { id: pzUid(), text, from, time: Date.now(), ...extra, ...(entry ? { entry } : {}) };
     const max = Math.max(10, parseInt(settings().libMax) || DEFAULTS.libMax);
     let alreadySaved = false;
     const saved = await idbUpdate('library', list => {
@@ -4482,28 +4482,56 @@ async function pzLoadFile(file) {
 
 async function pzLibraryEntries() {
     return (await getLib()).map(item => ({
-        key: 'l:' + item.id, libId: item.id, name: item.entry?.name || item.text.trim().slice(0, 24), content: item.text,
-        from: item.from || '未记录出处', role: item.entry?.role || 'system', enabled: false,
+        key: 'l:' + item.id, libId: item.id, name: item.entry?.name || item.name || item.text.trim().slice(0, 24), content: item.text,
+        from: item.from || '未记录出处', role: item.entry?.role || 'system', enabled: !!item.entry?.on,
+        raw: item.entry && item.entry.pos !== undefined ? { injection_position: item.entry.pos, injection_depth: item.entry.depth ?? 4 } : null,
     }));
 }
 
 function pzLibNew() {
-    rsMenu('在句子库里新建', [
-        { t: '新建一句', fn: async () => {
-            const text = await askInput('写一句：');
-            if (!text?.trim()) return;
-            await collect(text, '自己写的');
-            await pzRefreshLibrary();
-        } },
-        { t: '新建一个条目', fn: async () => {
-            const name = (await askInput('条目名称：'))?.trim();
-            if (!name) return;
-            const text = await askInput(`「${name}」的内容：`);
-            if (!text?.trim()) return;
-            await collect(text, '自己写的', { name, role: 'system' });
-            await pzRefreshLibrary();
-        } },
-    ]);
+    $('#rs_menu').remove();
+    const roles = PZ_ROLES.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+    const $m = $(`<div id="rs_menu" class="rs_menu_mid"><div class="rs_shelf_sheet_in rs_ln">
+  <b>在句子库里新建</b>
+  <div class="rs_ln_seg"><button type="button" class="rs_pz_card_btn rs_on" data-t="s">一句</button><button type="button" class="rs_pz_card_btn" data-t="e">条目</button></div>
+  <input type="text" class="text_pole rs_ln_name" placeholder="名称（可不填）">
+  <textarea class="text_pole rs_ln_text" rows="6" placeholder="内容"></textarea>
+  <div class="rs_ln_entry" hidden>
+    <label>角色<select class="text_pole rs_ln_role">${roles}</select></label>
+    <label>位置<select class="text_pole rs_ln_pos"><option value="0">相对</option><option value="1">聊天中</option></select></label>
+    <label class="rs_ln_dep" hidden>深度<input type="number" class="text_pole rs_ln_depth" min="0" value="4"></label>
+    <label class="rs_ln_chk"><input type="checkbox" class="rs_ln_on">插进预设时默认开启</label>
+  </div>
+  <div class="rs_ln_btns"><button type="button" class="rs_pz_card_btn rs_ln_cancel">取消</button><button type="button" class="rs_pz_card_btn rs_ln_ok">保存</button></div>
+</div></div>`);
+    let type = 's';
+    $m.find('.rs_ln_seg button').on('click', function () {
+        type = this.dataset.t;
+        $m.find('.rs_ln_seg button').removeClass('rs_on');
+        $(this).addClass('rs_on');
+        $m.find('.rs_ln_entry').prop('hidden', type !== 'e');
+        $m.find('.rs_ln_name').attr('placeholder', type === 'e' ? '条目名称' : '名称（可不填）');
+    });
+    $m.find('.rs_ln_pos').on('change', function () { $m.find('.rs_ln_dep').prop('hidden', this.value !== '1'); });
+    $m.find('.rs_ln_cancel').on('click', () => $m.remove());
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $m.find('.rs_ln_ok').on('click', async () => {
+        const name = String($m.find('.rs_ln_name').val() || '').trim();
+        const text = String($m.find('.rs_ln_text').val() || '');
+        if (!text.trim()) return toastr.warning('内容还是空的');
+        if (type === 'e' && !name) return toastr.warning('条目要有名称');
+        $m.remove();
+        if (type === 'e') {
+            const pos = Number($m.find('.rs_ln_pos').val()) || 0;
+            await collect(text, '自己写的', {
+                name, role: String($m.find('.rs_ln_role').val() || 'system'), pos,
+                depth: Math.max(0, parseInt($m.find('.rs_ln_depth').val()) || 0), on: $m.find('.rs_ln_on').prop('checked'),
+            });
+        } else await collect(text, '自己写的', null, name ? { name } : {});
+        await pzRefreshLibrary();
+    });
+    $('#rs_panel').append($m);
+    $m.find('.rs_ln_text').trigger('focus');
 }
 
 async function pzRefreshLibrary() {
