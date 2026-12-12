@@ -3489,12 +3489,14 @@ body > #rs_cp {
     margin: 0;
 }
 #rs_panel .rs_pz_source_head > .rs_pz_rules { flex: none; white-space: nowrap; }
-#rs_panel .rs_pz_source_head > .rs_pz_rules[open] textarea {
+#rs_panel .rs_pz_source_head > .rs_pz_rules[open] .rs_pz_rulebox {
     position: absolute;
     z-index: 6;
     right: 8px;
-    width: min(235px, 85%);
+    width: min(260px, 88%);
     background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
 }
 
 #rs_panel .rs_pz_head > :is(.rs_pz_kind, .rs_pz_src) {
@@ -3536,12 +3538,14 @@ body > #rs_cp {
 #rs_panel .rs_pz_target_head > .rs_plain_action { flex: none; min-width: 24px; padding-inline: 3px; }
 #rs_panel .rs_pz_target_head > .rs_pz_rules { flex: none; white-space: nowrap; }
 #rs_panel :is(.rs_pz_source_head,.rs_pz_target_head) { position: relative; }
-#rs_panel .rs_pz_target_head > .rs_pz_rules[open] textarea {
+#rs_panel .rs_pz_target_head > .rs_pz_rules[open] .rs_pz_rulebox {
     position: absolute;
     z-index: 6;
     right: 8px;
-    width: min(235px, 85%);
+    width: min(260px, 88%);
     background: var(--rs-bg, var(--SmartThemeBlurTintColor));
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
 }
 #rs_panel .rs_pz_text_marks mark { padding: 0; border: 0; font: inherit; letter-spacing: inherit; }
 
@@ -4337,4 +4341,35 @@ body > #rs_cp {
 
 #rs_panel .rs_pz_row.rs_pz_insub {
     margin-left: 14px;
+}
+
+#rs_panel .rs_pz_rulebox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(127, 127, 127, .35));
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
+    white-space: normal;
+}
+
+#rs_panel .rs_pz_rulebox label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+#rs_panel .rs_pz_rulebox textarea {
+    width: 100%;
+    margin: 0;
+    box-sizing: border-box;
+    font-weight: normal;
+}
+
+#rs_panel .rs_pz_rulebox small {
+    font-size: 11px;
+    opacity: .7;
 }

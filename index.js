@@ -3510,7 +3510,7 @@ function ensureShell() {
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
           <span class="rs_icon rs_pz_libnew fa-solid fa-plus" title="在句子库里新建" style="display:none"></span>
           <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
-          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="3" aria-label="分类标题格式" placeholder="一行一种标题，* 代表任意字。例：『*』或 ━*━&#10;子标题前面加 >，例：>【*】"></textarea></details>
+          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><div class="rs_pz_rulebox"><label>一级分类<textarea class="text_pole rs_pz_rule" data-lv="1" rows="2" placeholder="例：『*』或 ━*━"></textarea></label><label>二级分类<textarea class="text_pole rs_pz_rule" data-lv="2" rows="2" placeholder="例：【*】"></textarea></label><small>一行一种标题样式，* 代表任意字。二级分类要在一级分类里面才算。</small></div></details>
           <button type="button" class="rs_plain_action rs_pz_all">全选</button>
         </div>
         <div class="rs_pz_cats" data-side="src"></div>
@@ -3527,7 +3527,7 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tgt text_pole" aria-label="目标预设"></select>
           <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索目标条目" placeholder="搜索">
-          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="3" aria-label="分类标题格式" placeholder="一行一种标题，* 代表任意字。例：『*』或 ━*━&#10;子标题前面加 >，例：>【*】"></textarea></details>
+          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><div class="rs_pz_rulebox"><label>一级分类<textarea class="text_pole rs_pz_rule" data-lv="1" rows="2" placeholder="例：『*』或 ━*━"></textarea></label><label>二级分类<textarea class="text_pole rs_pz_rule" data-lv="2" rows="2" placeholder="例：【*】"></textarea></label><small>一行一种标题样式，* 代表任意字。二级分类要在一级分类里面才算。</small></div></details>
 
           <button type="button" class="rs_plain_action rs_pz_undo" title="撤回" aria-label="撤回"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_redo" title="重做" aria-label="重做"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
@@ -4947,7 +4947,10 @@ function pzRender() {
         const name = pzRuleName(side);
         const rules = $(`#rs_panel .rs_pz_rules[data-side="${side}"]`);
         rules.toggle(!!name);
-        rules.find('textarea').attr('data-preset', name || '').val(name ? pzRuleText(name) : '');
+        const lines = name ? String(pzRuleText(name)).split('\n') : [];
+        rules.attr('data-preset', name || '');
+        rules.find('.rs_pz_rule[data-lv="1"]').val(lines.filter(x => x.trim() && !/^\s*[>＞]/.test(x)).join('\n'));
+        rules.find('.rs_pz_rule[data-lv="2"]').val(lines.filter(x => /^\s*[>＞]/.test(x)).map(x => x.replace(/^\s*[>＞]\s*/, '')).join('\n'));
     }
     pz.editing = null;
     pz.tl = pzTgtEntries();
@@ -11815,10 +11818,13 @@ function bindPanelEvents() {
             } finally { this.disabled = false; }
         })
         .on('change', '#rs_panel .rs_pz_rule', function () {
-            const name = this.dataset.preset;
+            const box = this.closest('.rs_pz_rules');
+            const name = box?.dataset.preset;
             if (!name) return;
+            const one = String($(box).find('.rs_pz_rule[data-lv="1"]').val() || '').split('\n').map(x => x.trim()).filter(Boolean);
+            const two = String($(box).find('.rs_pz_rule[data-lv="2"]').val() || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => '>' + x);
             const cfg = settings();
-            cfg.pzRulesByPreset = { ...cfg.pzRulesByPreset, [name]: this.value };
+            cfg.pzRulesByPreset = { ...cfg.pzRulesByPreset, [name]: [...one, ...two].join('\n') };
             ctx().saveSettingsDebounced();
             if (pz.src?.ruleName === name) pzClassify(pz.src.entries, name);
             pzRender();
