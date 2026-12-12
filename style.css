@@ -4325,3 +4325,16 @@ body > #rs_cp {
     align-items: center;
     gap: 6px;
 }
+
+#rs_panel .rs_pz_row.rs_pz_subdiv {
+    margin-left: 14px;
+    opacity: .92;
+}
+
+#rs_panel .rs_pz_row.rs_pz_subdiv .rs_pz_nm {
+    font-size: .92em;
+}
+
+#rs_panel .rs_pz_row.rs_pz_insub {
+    margin-left: 14px;
+}

@@ -3510,7 +3510,7 @@ function ensureShell() {
           <label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入 txt / Word / json"><input type="file" class="rs_pz_file" accept=".txt,.md,.json,.docx,.doc,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
           <span class="rs_icon rs_pz_libnew fa-solid fa-plus" title="在句子库里新建" style="display:none"></span>
           <input type="text" class="rs_pz_q" data-side="src" aria-label="搜索条目" placeholder="搜索">
-          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
+          <details class="rs_pz_rules" data-side="src"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="src" rows="3" aria-label="分类标题格式" placeholder="一行一种标题，* 代表任意字。例：『*』或 ━*━&#10;子标题前面加 >，例：>【*】"></textarea></details>
           <button type="button" class="rs_plain_action rs_pz_all">全选</button>
         </div>
         <div class="rs_pz_cats" data-side="src"></div>
@@ -3527,7 +3527,7 @@ function ensureShell() {
           <span class="rs_pz_label">目标</span>
           <select class="rs_pz_tgt text_pole" aria-label="目标预设"></select>
           <input type="text" class="rs_pz_q" data-side="tgt" aria-label="搜索目标条目" placeholder="搜索">
-          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="2" aria-label="分类标题格式" placeholder="例：『*』或 ━*━"></textarea></details>
+          <details class="rs_pz_rules" data-side="tgt"><summary>分类</summary><textarea class="text_pole rs_pz_rule" data-side="tgt" rows="3" aria-label="分类标题格式" placeholder="一行一种标题，* 代表任意字。例：『*』或 ━*━&#10;子标题前面加 >，例：>【*】"></textarea></details>
 
           <button type="button" class="rs_plain_action rs_pz_undo" title="撤回" aria-label="撤回"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_redo" title="重做" aria-label="重做"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
@@ -4302,45 +4302,80 @@ function pzRuleText(name) {
 function pzDivRules(name) {
     const src = String(pzRuleText(name));
     if (pzDivCache.src === src) return pzDivCache.rules;
-    const rules = src.split('\n').map(x => x.trim()).filter(Boolean).map(line => {
-        const m = line.match(/^\/(.+)\/([a-z]*)$/);
-        if (!m) {
-            const pairs = { '『': '』', '「': '」', '【': '】', '╔': '╗', '┌': '┐' };
-            const pattern = Object.hasOwn(pairs, line) ? line + '*' + pairs[line] : line;
-            return pattern.includes('*') ? { re: new RegExp('^' + pattern.split('*').map(tyEsc).join('.*') + '$') } : { text: line };
-        }
-        try { return { re: new RegExp(m[1], m[2].replace(/[gy]/g, '')) }; } catch { return null; }
+    const rules = src.split('\n').map(x => x.trim()).filter(Boolean).map(raw => {
+        const sub = /^[>＞]/.test(raw);
+        const line = sub ? raw.slice(1).trim() : raw;
+        if (!line) return null;
+        const rule = pzDivRule(line);
+        return rule && { ...rule, sub };
     }).filter(Boolean);
     pzDivCache = { src, rules };
     return rules;
 }
 
+function pzDivRule(line) {
+    const m = line.match(/^\/(.+)\/([a-z]*)$/);
+    if (!m) {
+        const pairs = { '『': '』', '「': '」', '【': '】', '╔': '╗', '┌': '┐' };
+        const pattern = Object.hasOwn(pairs, line) ? line + '*' + pairs[line] : line;
+        return pattern.includes('*') ? { re: new RegExp('^' + pattern.split('*').map(tyEsc).join('.*') + '$') } : { text: line };
+    }
+    try { return { re: new RegExp(m[1], m[2].replace(/[gy]/g, '')) }; } catch { return null; }
+}
 
 const pzCatName = n => n.replace(PZ_DECOR, ' ').trim().replace(/^[『「【╔┌]+|[』」】╗┐]+$/g, '').trim();
 
 function pzClassify(list, name) {
     const rules = pzDivRules(name);
+    const hit = (rule, n) => rule.re ? rule.re.test(n) : n === rule.text;
     let group = '';
+    let sub = '';
     list.forEach(e => {
+        const n = e.name.trim();
+        Object.assign(e, { end: false, subEnd: false, sub: false, subcat: '' });
+        if (group && !e.marker && rules.some(rule => rule.sub && hit(rule, n))) {
+            const title = pzCatName(e.name) || n;
+            const closing = /结束|^<\//.test(title) || /^\s*<\//.test(e.content);
+            e.div = false;
+            e.cat = group;
+            if (sub && (closing || title.replace(/结束$/, '').trim() === sub)) {
+                Object.assign(e, { subEnd: true, subcat: sub });
+                sub = '';
+                return;
+            }
+            if (!closing) {
+                sub = title;
+                Object.assign(e, { div: true, sub: true, subcat: sub });
+                return;
+            }
+            e.subcat = sub;
+            return;
+        }
         e.div = !e.marker && ((!String(e.content ?? '').trim() &&
-            (PZ_DIVIDER.test(e.name) || /^(?:『.+』|「.+」|【.+】)$/.test(e.name.trim()))) ||
-            rules.some(rule => rule.re ? rule.re.test(e.name.trim()) : e.name.trim() === rule.text));
-        e.end = false;
+            (PZ_DIVIDER.test(e.name) || /^(?:『.+』|「.+」|【.+】)$/.test(n))) ||
+            rules.some(rule => (!rule.sub || !group) && hit(rule, n)));
         if (e.div) {
-            const name = pzCatName(e.name) || e.name.trim();
-            const closing = /结束|^<\//.test(name) || /^\s*<\//.test(e.content);
-            if (group && (closing || name.replace(/结束$/, '').trim() === group)) {
+            const title = pzCatName(e.name) || n;
+            const closing = /结束|^<\//.test(title) || /^\s*<\//.test(e.content);
+            if (group && (closing || title.replace(/结束$/, '').trim() === group)) {
                 Object.assign(e, { div: false, end: true, cat: group });
                 group = '';
+                sub = '';
                 return;
             }
             if (closing) e.div = false;
-            else group = name;
+            else {
+                group = title;
+                sub = '';
+            }
         }
         e.cat = group;
+        e.subcat = sub;
     });
     return list;
 }
+
+const pzSubKey = e => e.subcat ? `${e.cat} / ${e.subcat}` : '';
 
 function pzMaps(list) {
     const byId = new Map();
@@ -4683,35 +4718,49 @@ function pzFilter(list, side) {
 }
 
 function pzGroupSize(list, i) {
+    const h = list[i];
     let n = 0;
-    for (let j = i + 1; j < list.length && !list[j].div && list[j].cat === list[i].cat; j++) {
+    for (let j = i + 1; j < list.length; j++) {
+        const x = list[j];
+        if (x.cat !== h.cat) break;
+        if (h.sub ? x.div || x.subcat !== h.subcat : x.div && !x.sub) break;
         n++;
-        if (list[j].end) break;
+        if (h.sub ? x.subEnd : x.end) break;
     }
     return n;
 }
+
+const pzGroupCount = (list, i, n = pzGroupSize(list, i)) => list.slice(i + 1, i + 1 + n).filter(x => !x.div).length;
+const pzIsOpen = (e, key) => e.sub ? !pz.unfold.has(key) : pz.unfold.has(key);
 
 function pzVisible(list, side, foldKey) {
     const q = pzQuery(side);
     if (q) return list.filter(e => pzHit(e, q)).map(e => ({ e, flat: true }));
     if (side === 'tgt' && pz.tokOn && pz.tokSort) return list.filter(e => !e.div && !e.marker).sort((a, b) => (pzTokOf(b) || 0) - (pzTokOf(a) || 0)).map(e => ({ e, flat: true }));
     const ck = pz.catf[side];
-    const ci = ck ? list.findIndex(e => e.key === ck && e.div) : -1;
-    if (ci >= 0) {
-        const n = pzGroupSize(list, ci);
-        return [{ e: list[ci], n, open: true }, ...list.slice(ci + 1, ci + 1 + n).map(e => ({ e }))];
-    }
+    const ci = ck ? list.findIndex(e => e.key === ck && e.div && !e.sub) : -1;
+    const rows = ci >= 0 ? list.slice(ci, ci + 1 + pzGroupSize(list, ci)) : list;
     const out = [];
     let open = true;
     let left = 0;
-    list.forEach((e, i) => {
-        if (e.div) {
-            open = pz.unfold.has(foldKey + e.key);
-            left = pzGroupSize(list, i);
-            out.push({ e, n: left, open });
+    let subOpen = true;
+    let subLeft = 0;
+    rows.forEach((e, i) => {
+        if (e.div && e.sub && left > 0) {
+            left--;
+            subLeft = pzGroupSize(rows, i);
+            subOpen = pzIsOpen(e, foldKey + e.key);
+            if (open) out.push({ e, n: pzGroupCount(rows, i, subLeft), open: subOpen });
+        } else if (e.div) {
+            open = ci >= 0 || pzIsOpen(e, foldKey + e.key);
+            left = pzGroupSize(rows, i);
+            subLeft = 0;
+            out.push({ e, n: pzGroupCount(rows, i, left), open });
         } else if (left > 0) {
             left--;
-            if (open) out.push({ e });
+            const inSub = subLeft > 0;
+            if (inSub) subLeft--;
+            if (open && (!inSub || subOpen)) out.push({ e });
         } else out.push({ e });
     });
     return out;
@@ -4719,12 +4768,12 @@ function pzVisible(list, side, foldKey) {
 
 function pzRowHtml(e, side, x = {}, editing = false) {
     const sel = side === 'src' && pz.sel.has(e.key);
-    const cat = x.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(e.cat)}</span>` : '';
+    const cat = x.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(pzSubKey(e) || e.cat)}</span>` : '';
     const count = e.div && !x.flat ? `<span class="rs_pz_cnt">${x.n} 条</span>` : '';
     const fold = e.div && !x.flat ? `<span class="rs_pz_fold fa-solid ${x.open ? 'fa-chevron-down' : 'fa-chevron-right'}"></span>` : '';
     const lead = side === 'src' ? `<button type="button" class="rs_cb_hit" style="min-width:36px;min-height:36px;border:0;background:none;color:inherit" aria-label="选中条目" aria-pressed="${sel}"><span class="rs_cb"></span></button>` : '<span class="rs_drag fa-solid fa-grip-lines" title="按住拖动排序"></span>';
     const divEdit = e.div && !x.flat ? '<span class="rs_icon rs_pz_divedit fa-solid fa-pen" title="查看/编辑这条"></span>' : '';
-    const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
+    const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.sub ? pzSubKey(e) : e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
     const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
     const targetActions = `${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
     const collectEntry = !e.marker && !e.libId
@@ -4732,7 +4781,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
     const tail = side === 'src'
         ? divEdit || '<button type="button" class="rs_pz_card_btn rs_pz_preview">查看</button>'
         : radio + divEdit + targetActions;
-    const cls = ['rs_pz_row', e.div && 'rs_pz_div', sel && 'rs_pz_sel', side === 'tgt' && !e.enabled && 'rs_pz_off'].filter(Boolean).join(' ');
+    const cls = ['rs_pz_row', e.div && 'rs_pz_div', e.sub && 'rs_pz_subdiv', !e.div && e.subcat && !x.flat && 'rs_pz_insub', sel && 'rs_pz_sel', side === 'tgt' && !e.enabled && 'rs_pz_off'].filter(Boolean).join(' ');
     if (editing && !e.libId) {
         const roles = PZ_ROLES.map(([v, label]) => `<option value="${v}" ${e.role === v ? 'selected' : ''}>${label}</option>`).join('');
         const fromLibrary = side === 'tgt' && pz.src?.v === 'l:' && !e.marker
@@ -4875,7 +4924,7 @@ function pzRenderList(side) {
         ? (src.length ? '没有符合的条目' : '没有来源条目')
         : (pz.tl.length ? '没有符合的条目' : '这个预设还没有条目');
     $(`#rs_panel .rs_pz_${side}_list`).html(rows.length ? rows.map(v => pzItemHtml(v, side)).join('') : `<div class="rs_empty">${empty}</div>`);
-    const heads = list.filter(e => e.div);
+    const heads = list.filter(e => e.div && !e.sub);
     if (!heads.some(e => e.key === pz.catf[side])) pz.catf[side] = '';
     $(`#rs_panel .rs_pz_cats[data-side="${side}"]`).toggleClass('rs_on', heads.length > 0).html(heads.length
         ? `<span class="rs_chip${pz.catf[side] ? '' : ' rs_on'}" data-c="">全部</span>` + heads.map(e => `<span class="rs_chip${pz.catf[side] === e.key ? ' rs_on' : ''}" data-c="${escapeHtml(e.key)}">${escapeHtml(e.cat)}</span>`).join('')
@@ -4920,9 +4969,9 @@ function pzRenderPick() {
     const row = v => {
         const e = v.e;
         const fold = e.div && !v.flat ? `<span class="rs_pz_fold fa-solid ${v.open ? 'fa-chevron-down' : 'fa-chevron-right'}"></span>` : '';
-        const cat = v.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(e.cat)}</span>` : '';
+        const cat = v.flat && e.cat && !e.div ? `<span class="rs_pz_cat_tag">${escapeHtml(pzSubKey(e) || e.cat)}</span>` : '';
         const count = e.div && !v.flat ? `<span class="rs_pz_cnt">${v.n}</span>` : '';
-        return `<div class="rs_pz_item" data-k="${escapeHtml(e.key)}"><div class="rs_pz_row${e.div ? ' rs_pz_div' : ''}${pz.pos === e.id ? ' rs_pz_sel' : ''}">${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${cat}</div></div><span class="rs_pz_here rs_pz_pickit">插在这后</span></div></div>`;
+        return `<div class="rs_pz_item" data-k="${escapeHtml(e.key)}"><div class="rs_pz_row${e.div ? ' rs_pz_div' : ''}${e.sub ? ' rs_pz_subdiv' : ''}${!e.div && e.subcat && !v.flat ? ' rs_pz_insub' : ''}${pz.pos === e.id ? ' rs_pz_sel' : ''}">${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${cat}</div></div><span class="rs_pz_here rs_pz_pickit">插在这后</span></div></div>`;
     };
     $('#rs_panel .rs_pz_pick_list').html(
         `<div class="rs_pz_item" data-k="@start"><div class="rs_pz_row${pz.pos === 'start' ? ' rs_pz_sel' : ''}"><div class="rs_pz_main"><div class="rs_pz_name">插到最前</div></div><span class="rs_pz_here rs_pz_pickit">选这里</span></div></div>`
@@ -4982,7 +5031,10 @@ function pzTapItem(item, target) {
         return pzRenderAct();
     }
     if (side === 'tgt' && $t.closest('.rs_pz_toggle').length) return pzToggleEnabled(key);
-    if (side === 'tgt' && $t.closest('.rs_pz_radio').length) return pzToggleRadio(pzEntryOf(side, key)?.cat);
+    if (side === 'tgt' && $t.closest('.rs_pz_radio').length) {
+        const head = pzEntryOf(side, key);
+        return pzToggleRadio(head?.sub ? pzSubKey(head) : head?.cat);
+    }
     if (side === 'tgt' && $t.closest('.rs_pz_here').length) return pzInsert(pz.tl.find(x => x.key === key)?.id);
     if ($t.closest('.rs_pz_edit_head').length) return;
     const e = pzEntryOf(side, key);
@@ -5005,7 +5057,7 @@ function pzRefreshItem(side, key) {
     const v = { e };
     if (e.div && !pzQuery(side)) {
         const list = side === 'src' ? src : pz.tl;
-        Object.assign(v, { n: pzGroupSize(list, list.indexOf(e)), open: pz.unfold.has(side + key) });
+        Object.assign(v, { n: pzGroupCount(list, list.indexOf(e)), open: pzIsOpen(e, side + key) });
     } else if (pzQuery(side)) v.flat = true;
     const $new = $(pzItemHtml(v, side));
     $item.replaceWith($new);
@@ -5529,8 +5581,10 @@ function pzToggleEnabled(key) {
     const on = !e.enabled;
     pzSetEnabled(e, on);
     let off = 0;
-    if (on && !e.div && !e.end && pzRadioOn(e.cat)) {
-        pz.tl.filter(x => x !== e && x.cat === e.cat && x.enabled && !x.div && !x.end).forEach(x => {
+    const subKey = pzSubKey(e);
+    const bySub = subKey && pzRadioOn(subKey);
+    if (on && !e.div && !e.end && !e.subEnd && (bySub || pzRadioOn(e.cat))) {
+        pz.tl.filter(x => x !== e && x.cat === e.cat && (!bySub || x.subcat === e.subcat) && x.enabled && !x.div && !x.end && !x.subEnd).forEach(x => {
             pzSetEnabled(x, false);
             off++;
         });
