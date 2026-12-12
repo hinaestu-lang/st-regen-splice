@@ -50,6 +50,8 @@ const DEFAULTS = {
     wiByDepth: false,
 
     pzDividers: '',
+    pzRulesByPreset: {},
+    personaFav: [],
     apiList: [],
     retryOn: false,
     retryMig: false,
@@ -65,7 +67,7 @@ function settings() {
     if (!es[MODULE] || typeof es[MODULE] !== 'object') es[MODULE] = {};
     const s = es[MODULE];
     for (const k of Object.keys(DEFAULTS)) {
-        if (!(k in s)) s[k] = DEFAULTS[k];
+        if (!(k in s)) s[k] = DEFAULTS[k] && typeof DEFAULTS[k] === 'object' ? structuredClone(DEFAULTS[k]) : DEFAULTS[k];
     }
     return s;
 }
@@ -10668,16 +10670,7 @@ function shelfThumb(kind, id) {
 
 function shelfPersonaMeta() {
     const s = settings();
-    s.personaFav = s.personaFav || [];
-    if (s.personaTags) {
-        const pu = ctx().powerUserSettings || {};
-        pu.persona_descriptions = pu.persona_descriptions || {};
-        Object.entries(s.personaTags).forEach(([id, tags]) => {
-            if (tags?.[0] && !personaTitle(pu, id)) pu.persona_descriptions[id] = { ...(pu.persona_descriptions[id] || {}), title: tags[0] };
-        });
-        delete s.personaTags;
-        ctx().saveSettingsDebounced();
-    }
+    if (!Array.isArray(s.personaFav)) s.personaFav = [];
     return s;
 }
 
