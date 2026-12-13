@@ -3520,7 +3520,8 @@ function ensureShell() {
       <div class="rs_bar rs_pz_act" style="display:none">
         <span class="rs_pz_count"></span>
         <div class="rs_pz_pos">插到最后</div>
-        <button type="button" class="menu_button rs_pz_insert">插入</button>
+        <button type="button" class="menu_button rs_pz_replace" style="display:none" title="用选中的条目覆盖目标里同名的条目">替换同名</button>
+        <button type="button" class="menu_button rs_pz_insert" title="作为新条目插进去，不动原来的">插入</button>
       </div>
       <div class="rs_pz_sec">
         <div class="rs_bar rs_pz_head rs_pz_target_head">
@@ -5412,20 +5413,18 @@ function pzInsertPlan() {
         if (target) matched.add(target.id);
         return { entry, target };
     });
-    const active = changes.filter(({ entry, target }) => !target || !pzSame(target, entry));
-    const copies = active.length ? [] : changes.filter(({ entry }) => !entry.marker);
-    return { picks, active, copies };
+    const replace = changes.filter(({ entry, target }) => target && !pzSame(target, entry) && !entry.marker);
+    const insert = changes.filter(({ entry, target }) => !entry.marker || !target);
+    return { picks, insert, replace };
 }
 
 function pzRenderAct() {
-    const { picks, active, copies } = pzInsertPlan();
-    const add = active.filter(x => !x.target).length;
-    const rep = active.length - add;
+    const { picks, insert, replace } = pzInsertPlan();
     $('#rs_panel .rs_pz > .rs_pz_act').toggle(!!picks.length);
     $('#rs_panel .rs_pz_count').text(picks.length ? `已选 ${picks.length}` : '未选择');
-    $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_picking', !!(active.length || copies.length));
-    $('#rs_panel .rs_pz_insert').text(copies.length ? '插入副本'
-        : [add && `插入 ${add}`, rep && `替换 ${rep}`].filter(Boolean).join(' · ') || '插入');
+    $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_picking', !!insert.length);
+    $('#rs_panel .rs_pz_insert').text(insert.length ? `插入 ${insert.length}` : '插入').prop('disabled', !insert.length);
+    $('#rs_panel .rs_pz_replace').toggle(!!replace.length).text(`替换同名 ${replace.length}`);
 }
 
 function pzToggleSel(key, on) {
@@ -5496,12 +5495,13 @@ async function pzNewWorldEntry(data) {
     return (data.entries[uid] = { uid, key: [], keysecondary: [], comment: '', content: '', constant: false, selective: true, order: 100, position: 0, disable: false, probability: 100, useProbability: true, depth: 4 });
 }
 
-function pzInsert(here) {
+function pzInsert(here, mode = 'insert') {
     const t = pz.tgt;
     if (!t) return;
-    const { picks, active, copies } = pzInsertPlan();
+    const { picks, insert, replace } = pzInsertPlan();
     if (!picks.length) return toastr.info('先选中要插入的条目');
-    if (!active.length && !copies.length) return toastr.info('选中的系统占位条目已在目标预设中');
+    const todo = mode === 'replace' ? replace : insert;
+    if (!todo.length) return toastr.info(mode === 'replace' ? '目标里没有内容不同的同名条目' : '选中的系统占位条目已在目标预设中');
     pzPush();
     const pos = here || pz.pos || 'end';
     const ids = pzOrder(t.data).order.map(o => o.identifier);
@@ -5509,9 +5509,9 @@ function pzInsert(here) {
     let at = pos === 'start' ? 0 : idx >= 0 ? idx + 1 : ids.length;
     let add = 0;
     let rep = 0;
-    for (const { entry: e, target: o } of (active.length ? active : copies)) {
+    for (const { entry: e, target: o } of todo) {
         const rsSpliceOrigin = { name: pz.src.ruleName || pz.src.fileName || pz.src.sourceName, entry: e.from || e.name };
-        if (o && !copies.length) {
+        if (mode === 'replace') {
             const p = pzPrompt(o.id);
             if (p && !pzSame(o, e)) {
                 Object.assign(p, { name: e.name, role: e.role || p.role, content: e.content, rsSpliceOrigin, rsSpliceQuotes: structuredClone(e.quotes || []) });
@@ -12019,6 +12019,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_library_insert', function () { pzInsertLibrarySentence(this); })
         .on('click', '#rs_panel .rs_pz_card .rs_pz_card_btn, #rs_panel .rs_pz_entry_collect', function () { pzCardAct(this); })
         .on('click', '#rs_panel .rs_pz_insert', () => pzInsert())
+        .on('click', '#rs_panel .rs_pz_replace', () => pzInsert(null, 'replace'))
         .on('click', '#rs_panel .rs_rx_scope', () => rxOpenPick('scope'))
         .on('click', '#rs_panel .rs_rx_tabs span', function () { rxSetType(this.dataset.t); })
         .on('click', '#rs_panel .rs_rx_bmove', () => rxOpenPick('bmove'))

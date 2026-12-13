@@ -4373,3 +4373,16 @@ body > #rs_cp {
     font-size: 11px;
     opacity: .7;
 }
+
+#rs_panel .rs_pz_act .rs_pz_replace {
+    flex: none;
+    margin: 0 0 0 auto;
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+#rs_panel .rs_pz_act .rs_pz_replace:not([style*="none"]) + .rs_pz_insert {
+    margin-left: 6px;
+}
