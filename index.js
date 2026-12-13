@@ -10290,6 +10290,11 @@ const apiSecretKey = p => apiVx(p.src) ? (p.auth === 'express' ? 'api_key_vertex
 const apiSa = p => {
     try { return JSON.parse(p.key); } catch { return null; }
 };
+const apiJsonTag = key => {
+    if (!String(key || '').trim()) return '还没填';
+    const j = apiSa({ key });
+    return j?.project_id ? `已填（${j.project_id}）` : j?.private_key ? '已填' : '内容不像服务账号 JSON';
+};
 const apiNorm = u => String(u || '').trim().replace(/\/+$/, '');
 const apiHost = u => {
     try { return new URL(u).host; } catch { return String(u || ''); }
@@ -10479,7 +10484,7 @@ async function apiRender() {
   <label>类型<select class="text_pole rs_api_f" data-f="src">${apiSources().map(([v, t]) => `<option value="${escapeHtml(v)}"${v === d.src ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>
   ${vx ? `<label>认证方式<select class="text_pole rs_api_f" data-f="auth"><option value="full"${sa ? ' selected' : ''}>服务账号 JSON</option><option value="express"${sa ? '' : ' selected'}>Express（API 密钥）</option></select></label>
   <label>区域<input type="text" class="text_pole rs_api_f" data-f="region" autocapitalize="off" value="${escapeHtml(d.region || '')}"></label>` : `<label>${d.src === 'custom' ? '接口地址' : '反代地址'}<input type="text" class="text_pole rs_api_f" data-f="url" placeholder="https://..." autocapitalize="off" value="${escapeHtml(d.url)}"></label>`}
-  ${sa ? `<details class="rs_api_lbl"><summary>服务账号 JSON</summary><span class="rs_api_keyrow"><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></details>` : `<label>密钥<span class="rs_api_keyrow"><input type="text" class="text_pole rs_api_f rs_api_secret" data-f="key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
+  ${sa ? `<details class="rs_api_lbl"${d.key ? '' : ' open'}><summary>服务账号 JSON · <span class="rs_api_jsontag">${escapeHtml(apiJsonTag(d.key))}</span></summary><span class="rs_api_keyrow"><span class="rs_bar_spacer"></span><span class="rs_pz_card_btn rs_api_filebtn">从文件读</span></span><textarea class="text_pole rs_api_f rs_api_json" data-f="key" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="把下载的 .json 文件内容整个贴进来，或者点「从文件读」。要用 API 密钥的话，上面认证方式选 Express">${escapeHtml(d.key)}</textarea><input type="file" class="rs_api_file" accept=".json,application/json" hidden></details>` : `<label>密钥<span class="rs_api_keyrow"><input type="text" class="text_pole rs_api_f rs_api_secret" data-f="key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" value="${escapeHtml(d.key)}"><span class="rs_icon rs_api_eye fa-solid fa-eye" title="显示 / 隐藏"></span></span></label>`}
   <label>模型<input type="text" class="text_pole rs_api_f" data-f="model" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="空着就用切过去时酒馆自己选的" value="${escapeHtml(d.model)}"></label>
   ${canFetch ? `<div class="rs_api_keyrow"><span class="rs_pz_card_btn rs_api_fetch">${got?.busy ? '正在连…' : '测试连接并拉取模型'}</span><span class="rs_api_msg">${escapeHtml(got?.msg || '')}</span></div>` : ''}
   ${models.length ? `<select class="text_pole rs_api_mlist"><option value="">从 ${models.length} 个模型里选…</option>${models.map(m => `<option value="${escapeHtml(m)}"${m === d.model ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
@@ -12562,8 +12567,9 @@ function bindPanelEvents() {
             const f = this.files?.[0];
             this.value = '';
             if (!f) return;
-            $('#rs_panel .rs_api_json').val((await f.text()).trim());
+            $('#rs_panel .rs_api_json').val((await f.text()).trim()).trigger('input');
         })
+        .on('input', '#rs_panel .rs_api_json', function () { $('#rs_panel .rs_api_jsontag').text(apiJsonTag(this.value)); })
         .on('input', '#rs_panel .rs_fav_q', function () {
             fav.q = this.value;
             clearTimeout(fav.qt);
