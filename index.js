@@ -12985,6 +12985,50 @@ const LOCK_PROBE_MIN = 4;
 const LOCK_AT_PX = 60;
 const scr = { gen: false, held: false, touch: false, userAt: 0, liftAt: 0, top: 0, raf: 0, endTimer: 0, anchor: null, fixRaf: 0, fixing: false, navAt: 0, backAt: 0, backN: 0 };
 
+const anc = { id: null, top: 0, st: 0, raf: 0 };
+
+function ancTake(el) {
+    anc.id = null;
+    if (!el || distBottom(el) < 30) return;
+    const list = el.querySelectorAll('.mes');
+    const ct = el.getBoundingClientRect().top;
+    let lo = 0;
+    let hi = list.length - 1;
+    let hit = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (list[mid].getBoundingClientRect().bottom > ct + 1) {
+            hit = mid;
+            hi = mid - 1;
+        } else lo = mid + 1;
+    }
+    if (hit < 0) return;
+    anc.id = list[hit].getAttribute('mesid');
+    anc.top = list[hit].getBoundingClientRect().top - ct;
+    anc.st = el.scrollTop;
+}
+
+function ancFix() {
+    anc.raf = 0;
+    const el = chatEl();
+    if (!el || !anc.id || !settings().jumpGuard || scr.touch || (scr.held && scr.anchor)) return;
+    if (el.scrollTop !== anc.st) return ancTake(el);
+    const m = el.querySelector(`.mes[mesid="${anc.id}"]`);
+    if (!m) return ancTake(el);
+    const d = m.getBoundingClientRect().top - el.getBoundingClientRect().top - anc.top;
+    if (Math.abs(d) > 1) {
+        const was = el.scrollTop;
+        el.scrollTop = was + d;
+        if (el.scrollTop !== was) scr.fixing = true;
+        scr.top = el.scrollTop;
+    }
+    anc.st = el.scrollTop;
+}
+
+function ancSoon() {
+    if (!anc.raf && anc.id) anc.raf = requestAnimationFrame(ancFix);
+}
+
 function scrNav(e) {
     const t = e?.target;
     if (!t || (t instanceof Element && (imeField(t) || t.closest?.('.mes_text')))) return;
@@ -13067,10 +13111,12 @@ function onChatScroll() {
     if (scr.fixing) {
         scr.fixing = false;
         scr.top = el.scrollTop;
+        anc.st = el.scrollTop;
         return;
     }
     const now = Date.now();
     if (scrJumped(el, now)) return jumpSoon();
+    ancTake(el);
     const d = distBottom(el);
     const byUser = scr.touch || now - scr.userAt < HOLD_FLING_MS;
     if (scr.held && !byUser && scr.anchor) {
@@ -14174,8 +14220,12 @@ jQuery(() => {
         chatBox.addEventListener('scroll', onChatScroll, { passive: true });
         ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'pointerdown', 'keydown']
             .forEach(t => chatBox.addEventListener(t, scrUser, { passive: true }));
-        new MutationObserver(scrAnchorSoon).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
+        new MutationObserver(() => {
+            scrAnchorSoon();
+            ancSoon();
+        }).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
     }
+    chatBox?.addEventListener('load', ancSoon, true);
     document.addEventListener('pointerdown', scrNav, { capture: true, passive: true });
     document.addEventListener('keydown', scrNav, { capture: true, passive: true });
     $(document).on('click', '#rs_jump [data-j]', function () { jumpAct(this.dataset.j); });
