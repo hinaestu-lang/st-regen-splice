@@ -54,6 +54,7 @@ const DEFAULTS = {
     personaFav: [],
     apiList: [],
     retryOn: false,
+    imeGuard: true,
     retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
@@ -12910,6 +12911,31 @@ function selRelease(chat) {
     chat?.classList.remove('rs_selecting');
 }
 
+const imeField = el => el instanceof HTMLElement && (el.matches('textarea, [contenteditable=""], [contenteditable="true"]')
+    || (el.matches('input') && /^(?:text|search|url|email|tel|number|password|)$/.test(el.type || '')));
+let imeTap = 0;
+
+function installImeGuard() {
+    if (HTMLElement.prototype.focus.rsIme) return;
+    const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    if (!touch) return;
+    const mark = () => { imeTap = Date.now(); };
+    ['pointerdown', 'touchstart', 'keydown'].forEach(t => document.addEventListener(t, mark, { capture: true, passive: true }));
+    const orig = HTMLElement.prototype.focus;
+    const guarded = function (...args) {
+        if (settings().imeGuard && imeField(this) && document.activeElement !== this && Date.now() - imeTap > 1200) return;
+        return orig.apply(this, args);
+    };
+    guarded.rsIme = true;
+    HTMLElement.prototype.focus = guarded;
+    const drop = () => {
+        const a = document.activeElement;
+        if (settings().imeGuard && imeField(a) && !a.getClientRects().length) a.blur();
+    };
+    document.addEventListener('pointerdown', drop, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) drop(); });
+}
+
 function guardSelection() {
     const chat = document.getElementById('chat');
     if (!chat) return;
@@ -13905,6 +13931,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_retry_on"> API 报错或者回空的时候自动重试</label>
       <label>重试几次（1–${RETRY_MAX}）<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"></label>
       <label>每次隔几秒（1–${RETRY_DELAY_MAX}）<input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"></label>
@@ -14004,6 +14031,10 @@ function renderSettings() {
         settings().versionChip = this.checked;
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
+    });
+    $('#rs_ime_on').prop('checked', s.imeGuard).on('change', function () {
+        settings().imeGuard = this.checked;
+        ctx().saveSettingsDebounced();
     });
     $('#rs_selguard_on').prop('checked', s.selectGuard).on('change', function () {
         settings().selectGuard = this.checked;
@@ -14160,6 +14191,7 @@ jQuery(() => {
     }
     updateAllVersionChips();
     refreshBranches();
+    installImeGuard();
     c.eventSource.on(ev.GENERATION_ENDED, onGenEnded);
     c.eventSource.on(ev.GENERATION_STOPPED, onGenEnded);
     c.eventSource.on(ev.GENERATION_ENDED, scrGenEnd);
