@@ -6542,6 +6542,48 @@ function fmtFuzzy(anchor) {
     try { return new RegExp(body, 'g'); } catch { return null; }
 }
 
+const FMT_L = '<【「『[{';
+const FMT_R = '>】」』]}';
+
+function fmtLoose(anchor) {
+    const L = FMT_L.includes(anchor[0]) ? anchor[0] : '';
+    const R = FMT_R.includes(anchor.at(-1)) ? anchor.at(-1) : '';
+    const core = anchor.slice(L ? 1 : 0, R ? -1 : undefined);
+    if (!core.trim() || (!L && !R)) return [];
+    const piece = t => [...t].map(ch => FMT_EQ[ch] && ch !== '<' && ch !== '>' ? FMT_EQ[ch] : (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+    const out = [];
+    const make = src => {
+        try { out.push(new RegExp(src, 'gm')); } catch { }
+    };
+    if (L) make(`(?<=^[ \\t]*)${piece(core)}${R ? '\\s*' + (FMT_EQ[R] || piece(R)) : ''}`);
+    if (R) make(`${L ? (FMT_EQ[L] || piece(L)) : ''}${piece(core)}(?![\\s]*[${R === ']' ? '\\]' : R}${R === '>' ? '＞' : ''}])(?=\\s|$|[<【「『\\[{])`);
+    return out;
+}
+
+function fmtPairs(t, anchors) {
+    for (const close of anchors) {
+        if (close.length < 4 || !FMT_L.includes(close[0]) || close[1] !== '/') continue;
+        const open = close[0] + close.slice(2);
+        if (!t.includes(open)) continue;
+        let depth = 0;
+        let out = '';
+        let pos = 0;
+        const re = new RegExp(`${open.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|${close.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g');
+        for (const m of t.matchAll(re)) {
+            let tok = m[0];
+            if (tok === open && depth > 0) {
+                tok = close;
+                depth = 0;
+            } else depth = tok === open ? 1 : 0;
+            out += t.slice(pos, m.index) + tok;
+            pos = m.index + m[0].length;
+        }
+        t = out + t.slice(pos);
+        if (depth > 0) t = t.replace(/\s*$/, '') + '\n' + close;
+    }
+    return t;
+}
+
 function fmtScripts() {
     const c = ctx();
     const es = c.extensionSettings || {};
@@ -6581,12 +6623,9 @@ function fmtFix(text, scripts = fmtScripts()) {
         }
         if (!fmtHits(re, t)) t = t.replace(/```[\w-]*\n?([\s\S]*?)```/g, (all, inner) => anchors.some(a => inner.includes(a)) ? inner : all);
         if (!fmtHits(re, t)) {
-            for (const close of anchors.filter(a => /^<\/[^<>\s]+>$/.test(a))) {
-                const open = `<${close.slice(2, -1)}`;
-                const opens = t.split(open).length - 1;
-                if (opens > t.split(close).length - 1) t = t.replace(/\s*$/, '') + '\n' + close;
-            }
+            for (const a of anchors) for (const lo of fmtLoose(a)) t = t.replace(lo, a);
         }
+        if (!fmtHits(re, t)) t = fmtPairs(t, anchors);
         if (t !== out && fmtHits(re, t)) {
             out = t;
             fixed.push(sc);
