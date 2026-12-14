@@ -56,6 +56,7 @@ const DEFAULTS = {
     retryOn: false,
     imeGuard: true,
     jumpGuard: true,
+    fmtFix: true,
     retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
@@ -3635,7 +3636,7 @@ function ensureShell() {
         <div class="menu_button rs_rx_save">保存</div>
       </div>
       <div class="rs_bar rs_rx_namebar"><div class="rs_pickbtn rs_rx_scope"></div></div>
-      <div class="rs_pz_filter"><input type="text" class="rs_rx_q" placeholder="搜索名称或表达式"><div class="rs_icon rs_rx_all fa-solid fa-check-double" title="全选列表里的"></div><label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入正则 json"><input type="file" class="rs_rx_file" accept=".json,application/json" multiple hidden></label><div class="rs_icon rs_rx_add fa-solid fa-plus" title="新建"></div></div>
+      <div class="rs_pz_filter"><input type="text" class="rs_rx_q" placeholder="搜索名称或表达式"><div class="rs_icon rs_rx_all fa-solid fa-check-double" title="全选列表里的"></div><label class="rs_icon rs_pz_import fa-solid fa-file-import" title="导入正则 json"><input type="file" class="rs_rx_file" accept=".json,application/json" multiple hidden></label><div class="rs_icon rs_rx_fix fa-solid fa-wand-magic-sparkles" title="把聊天里格式差一点的楼层修到能被已启用的正则匹配"></div><div class="rs_icon rs_rx_add fa-solid fa-plus" title="新建"></div></div>
       <div class="rs_bar rs_pz_act rs_rx_act">
         <span class="rs_pz_count rs_rx_count"></span>
         <div class="rs_pickbtn rs_rx_bmove">移到…</div>
@@ -6496,6 +6497,166 @@ async function rxLoad(scope) {
 function rxRegex(str) {
     const m = String(str).match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
     try { return m ? new RegExp(m[1], m[2]) : new RegExp(str); } catch { return null; }
+}
+
+const FMT_EQ = { '<': '(?:\\\\?<|&lt;|＜)\\s*', '>': '\\s*(?:>|&gt;|＞)', '/': '\\s*[/／]\\s*', '(': '[(（]', ')': '[)）]', ':': '[:：]', '[': '[\\[［]', ']': '[\\]］]', '|': '[|｜]', ',': '[,，]' };
+
+function fmtAnchors(src) {
+    const m = String(src || '').match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
+    const p = m ? m[1] : String(src || '');
+    const out = new Set();
+    let cur = '';
+    const flush = () => {
+        if (cur.trim().length >= 2 && /[<>【】「」『』[\]{}]/.test(cur)) out.add(cur.trim());
+        cur = '';
+    };
+    for (let i = 0; i < p.length; i++) {
+        const ch = p[i];
+        if (ch === '\\') {
+            const nx = p[++i] ?? '';
+            if (/[dDwWsSbBnrtfv0-9kpPuxc]/.test(nx)) flush();
+            else cur += nx;
+        } else if (ch === '[') {
+            flush();
+            for (i++; i < p.length && p[i] !== ']'; i++) if (p[i] === '\\') i++;
+        } else if ('*+?{'.includes(ch)) {
+            cur = cur.slice(0, -1);
+            flush();
+            if (ch === '{') while (i < p.length && p[i] !== '}') i++;
+        } else if ('()|^$.'.includes(ch)) {
+            flush();
+            if (ch === '(' && p[i + 1] === '?') {
+                i++;
+                if (p[i + 1] === '<' && /[=!]/.test(p[i + 2] ?? '')) i += 2;
+                else if (p[i + 1] === '<') while (i < p.length && p[i] !== '>') i++;
+                else i++;
+            }
+        } else cur += ch;
+    }
+    flush();
+    return [...out];
+}
+
+function fmtFuzzy(anchor) {
+    const body = [...anchor].map(ch => FMT_EQ[ch] ?? (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+    try { return new RegExp(body, 'g'); } catch { return null; }
+}
+
+function fmtScripts() {
+    const c = ctx();
+    const es = c.extensionSettings || {};
+    const ch = currentChar();
+    const list = [...(Array.isArray(es.regex) ? es.regex : [])];
+    if (ch && (es.character_allowed_regex || []).includes(ch.avatar)) list.push(...(ch.data?.extensions?.regex_scripts || []));
+    return list.filter(x => x && !x.disabled && x.findRegex && (x.placement || []).includes(2) && !x.promptOnly);
+}
+
+function fmtRe(script) {
+    let src = script.findRegex;
+    if (Number(script.substituteRegex) > 0) {
+        try { src = String(ctx().substituteParams?.(src) ?? src); } catch { }
+    }
+    return rxRegex(src);
+}
+
+function fmtHits(re, text) {
+    re.lastIndex = 0;
+    const ok = re.test(text);
+    re.lastIndex = 0;
+    return ok;
+}
+
+function fmtFix(text, scripts = fmtScripts()) {
+    let out = text;
+    const fixed = [];
+    for (const sc of scripts) {
+        const re = fmtRe(sc);
+        if (!re || fmtHits(re, out)) continue;
+        const anchors = fmtAnchors(sc.findRegex);
+        if (!anchors.length) continue;
+        let t = out;
+        for (const a of anchors) {
+            const fz = fmtFuzzy(a);
+            if (fz) t = t.replace(fz, a);
+        }
+        if (!fmtHits(re, t)) t = t.replace(/```[\w-]*\n?([\s\S]*?)```/g, (all, inner) => anchors.some(a => inner.includes(a)) ? inner : all);
+        if (!fmtHits(re, t)) {
+            for (const close of anchors.filter(a => /^<\/[^<>\s]+>$/.test(a))) {
+                const open = `<${close.slice(2, -1)}`;
+                const opens = t.split(open).length - 1;
+                if (opens > t.split(close).length - 1) t = t.replace(/\s*$/, '') + '\n' + close;
+            }
+        }
+        if (t !== out && fmtHits(re, t)) {
+            out = t;
+            fixed.push(sc);
+        }
+    }
+    return { text: out, fixed };
+}
+
+let fmtEngine;
+
+async function fmtApplyScripts(text, scripts) {
+    if (fmtEngine === undefined) {
+        try { fmtEngine = await import('/scripts/extensions/regex/engine.js'); } catch { fmtEngine = null; }
+    }
+    let out = text;
+    for (const sc of scripts.filter(x => !x.markdownOnly)) {
+        try { out = fmtEngine?.runRegexScript ? fmtEngine.runRegexScript(sc, out) : rxRun(sc, out) ?? out; } catch { }
+    }
+    return out;
+}
+
+async function fmtFixFloor(id) {
+    const c = ctx();
+    const m = c.chat[id];
+    if (!m || m.is_user || m.is_system || typeof m.mes !== 'string') return null;
+    const { text, fixed } = fmtFix(m.mes);
+    if (!fixed.length) return null;
+    return { id, m, before: m.mes, after: await fmtApplyScripts(text, fixed), names: fixed.map(x => x.scriptName || '未命名') };
+}
+
+async function fmtAuto() {
+    if (!settings().fmtFix) return;
+    const c = ctx();
+    const id = c.chat.length - 1;
+    const r = await fmtFixFloor(id);
+    if (!r || !await writeInlineFloor(r.id, r.m, r.before, r.after)) return;
+    toastr.info(`第 ${id} 楼格式对上了「${r.names.join('」「')}」，点这里撤回`, '', {
+        timeOut: 8000,
+        onclick: async () => {
+            if (await writeInlineFloor(r.id, r.m, r.after, r.before)) toastr.info('已撤回');
+        },
+    });
+}
+
+async function fmtScanChat() {
+    const c = ctx();
+    const hits = [];
+    for (let i = 0; i < c.chat.length; i++) {
+        const r = await fmtFixFloor(i);
+        if (r) hits.push(r);
+    }
+    if (!hits.length) return toastr.info('没有找到能修的格式：已启用的正则在每楼都对得上，或者差得太多认不出来');
+    const names = [...new Set(hits.flatMap(r => r.names))];
+    if (!await askConfirm(`有 ${hits.length} 楼的格式和正则「${names.join('」「')}」差一点对不上（比如全角括号、标签里多了空格、少了结尾标签、被代码块包住）。要修好这些楼吗？修完可以撤回。`)) return;
+    for (const r of hits) setFloorText(r.id, r.after);
+    try {
+        if (await c.saveChat() === false) throw new Error('聊天保存失败');
+    } catch (error) {
+        for (const r of hits) if (c.chat[r.id] === r.m) setFloorText(r.id, r.before);
+        console.error('[重生成拼接] 格式修复失败', error);
+        return toastr.error('保存失败，没有改动');
+    }
+    toastr.success(`修好了 ${hits.length} 楼，点这里撤回`, '', {
+        timeOut: 10000,
+        onclick: async () => {
+            const live = ctx();
+            for (const r of hits) if (live.chat[r.id] === r.m && r.m.mes === r.after) setFloorText(r.id, r.before);
+            if (await live.saveChat() !== false) toastr.info('已撤回');
+        },
+    });
 }
 
 function rxRun(script, text) {
@@ -12122,6 +12283,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_rx_undo', () => rxStep(true))
         .on('click', '#rs_panel .rs_rx_redo', () => rxStep(false))
         .on('click', '#rs_panel .rs_rx_save', rxSave)
+        .on('click', '#rs_panel .rs_rx_fix', fmtScanChat)
         .on('click', '#rs_panel .rs_rx_list .rs_pz_row', function (e) {
             if ($(e.target).closest('.rs_drag').length) return;
             if ($(e.target).closest('.rs_cb_hit').length) return rxToggleSel(this.dataset.k);
@@ -14090,6 +14252,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_retry_on"> API 报错或者回空的时候自动重试</label>
@@ -14191,6 +14354,10 @@ function renderSettings() {
         settings().versionChip = this.checked;
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
+    });
+    $('#rs_fmt_on').prop('checked', s.fmtFix).on('change', function () {
+        settings().fmtFix = this.checked;
+        ctx().saveSettingsDebounced();
     });
     $('#rs_jumpguard_on').prop('checked', s.jumpGuard).on('change', function () {
         settings().jumpGuard = this.checked;
@@ -14366,6 +14533,7 @@ jQuery(() => {
     refreshBranches();
     installImeGuard();
     c.eventSource.on(ev.GENERATION_ENDED, onGenEnded);
+    c.eventSource.on(ev.GENERATION_ENDED, () => setTimeout(fmtAuto, 900));
     c.eventSource.on(ev.GENERATION_STOPPED, onGenEnded);
     c.eventSource.on(ev.GENERATION_ENDED, scrGenEnd);
     c.eventSource.on(ev.GENERATION_STOPPED, scrGenEnd);
