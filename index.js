@@ -9555,7 +9555,11 @@ function genSub(text) {
 
 function genExtInfo(id) {
     if (GEN_EXT_NAMES[id]) return { id, name: GEN_EXT_NAMES[id][0], src: GEN_EXT_NAMES[id][1] };
-    if (/^custom(?:DepthWI|WIOutlet)/i.test(id)) return { id, name: id, src: '世界书' };
+    const depth = /^customDepthWI_(\d+)_(\d+)$/i.exec(id);
+    if (depth) return { id, name: `世界书 @深度 ${depth[1]}`, src: '世界书' };
+    const outlet = /^customWIOutlet_(.+)$/i.exec(id);
+    if (outlet) return { id, name: `世界书出口 · ${outlet[1]}`, src: '世界书' };
+    if (/^custom(?:DepthWI|WIOutlet)/i.test(id)) return { id, name: '世界书注入', src: '世界书' };
     if (/^DEPTH_PROMPT/i.test(id)) return { id, name: '角色卡深度提示', src: '角色卡' };
     return { id, name: id, src: '插件注入' };
 }
@@ -9580,9 +9584,11 @@ function genStart(type, _opts, dryRun) {
     if (last) genLastBefore.set(gen.cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
 }
 
+let genLastWi = { at: 0, chat: null, wi: [] };
+
 function genWi(list) {
-    if (!gen.cur || !Array.isArray(list)) return;
-    gen.cur.wi = list.map(e => ({
+    if (!Array.isArray(list)) return;
+    const wi = list.map(e => ({
         world: String(e?.world ?? ''),
         uid: e?.uid,
         name: String(e?.comment || ''),
@@ -9594,6 +9600,8 @@ function genWi(list) {
         order: e?.order,
         content: String(e?.content ?? ''),
     }));
+    genLastWi = { at: Date.now(), chat: favChatId(), wi };
+    if (gen.cur && !gen.cur.parts) gen.cur.wi = wi;
 }
 
 function genSource(src) {
@@ -9660,6 +9668,7 @@ async function genParts(msgs, cur) {
         if (ext.raw !== ext.value) addCandidate(ext.role, ext.raw, info, 0, 3);
     }
 
+    const wiTexts = [];
     for (const entry of cur?.wi || []) {
         if (!entry.content?.trim()) continue;
         const label = [entry.world, entry.name || `条目 ${entry.uid ?? ''}`].filter(Boolean).join(' · ');
@@ -9667,8 +9676,9 @@ async function genParts(msgs, cur) {
         const subbed = genSub(entry.content);
         registerText('system', entry.content, info);
         registerText('system', subbed, info);
-        addCandidate('system', subbed, info, 0, 3);
-        if (subbed !== entry.content) addCandidate('system', entry.content, info, 0, 3);
+        addCandidate('system', subbed, info, 0, 5);
+        if (subbed !== entry.content) addCandidate('system', entry.content, info, 0, 5);
+        if (subbed.trim().length >= GEN_MIN_PIECE) wiTexts.push(subbed.trim());
     }
 
     for (const p of pm?.serviceSettings?.prompts || []) {
@@ -9778,48 +9788,55 @@ async function genParts(msgs, cur) {
         if (!text.trim()) continue;
         const k = key(role, text);
         const exact = (assembled.has(k) ? assembled.get(k) : null) || byText.get(k) || byLooseText.get(looseKey(text));
-        const isWiBlob = exact && (exact.id === 'worldInfoBefore' || exact.id === 'worldInfoAfter') && (cur?.wi?.length > 0);
-        if (exact && !isWiBlob) {
+        const hasWi = exact && !String(exact.id).startsWith('wi:') && wiTexts.some(t => text.includes(t));
+        if (exact && !hasWi) {
             pushPart(exact, role, text, tokens.get(k) || 0);
             continue;
         }
-        let pos = 0;
-        let matchedAny = false;
-        while (pos < text.length) {
-            let best = null;
-            for (let i = 0; i < candidates.length; i++) {
-                if (usedCand.has(i)) continue;
-                const item = candidates[i];
-                let needle = item.text;
-                let idx = text.indexOf(needle, pos);
-                if (idx < 0 && item.trimmed !== needle) {
-                    needle = item.trimmed;
-                    idx = text.indexOf(needle, pos);
-                }
-                if (idx < 0) continue;
-                if (!best || idx < best.idx || (idx === best.idx && (needle.length > best.needle.length || (needle.length === best.needle.length && item.priority > best.item.priority)))) {
-                    best = { i, idx, needle, item };
-                    if (idx === pos && item.priority >= 4 && needle.length === text.length - pos) break;
-                }
-            }
-            if (!best) break;
-            if (best.idx > pos) {
-                const gap = text.slice(pos, best.idx).trim();
-                if (gap) pushPart(unknown, role, gap, 0);
-            }
-            pushPart(best.item.info, role, best.needle, best.item.tokens);
-            usedCand.add(best.i);
-            pos = best.idx + best.needle.length;
-            matchedAny = true;
-        }
-        if (!matchedAny) {
+        const pieces = genSplit(text, candidates, usedCand, exact);
+        if (!pieces.some(x => x.item)) {
             pushPart(exact || unknown, role, text, tokens.get(k) || 0);
-        } else if (pos < text.length) {
-            const rest = text.slice(pos).trim();
-            if (rest) pushPart(unknown, role, rest, 0);
+            continue;
+        }
+        for (const x of pieces) {
+            if (x.item) pushPart(x.item.info, role, x.text, x.item.tokens);
+            else if (x.text.trim()) pushPart(exact || unknown, role, x.text.trim(), 0);
         }
     }
     return parts;
+}
+
+const GEN_MIN_PIECE = 12;
+
+function genSplit(text, candidates, used, skip = null) {
+    const hits = [];
+    candidates.forEach((item, i) => {
+        if (used.has(i) || (skip && item.info.id === skip.id && item.info.name === skip.name)) return;
+        for (const needle of item.trimmed !== item.text ? [item.text, item.trimmed] : [item.text]) {
+            if (needle.length < GEN_MIN_PIECE && needle.trim() !== text.trim()) continue;
+            const idx = text.indexOf(needle);
+            if (idx < 0) continue;
+            hits.push({ i, idx, end: idx + needle.length, needle, item });
+            break;
+        }
+    });
+    hits.sort((a, b) => (b.end - b.idx) - (a.end - a.idx) || b.item.priority - a.item.priority || a.idx - b.idx);
+    const taken = [];
+    for (const h of hits) {
+        if (used.has(h.i) || taken.some(t => h.idx < t.end && t.idx < h.end)) continue;
+        taken.push(h);
+        used.add(h.i);
+    }
+    taken.sort((a, b) => a.idx - b.idx);
+    const out = [];
+    let pos = 0;
+    for (const h of taken) {
+        if (h.idx > pos) out.push({ text: text.slice(pos, h.idx) });
+        out.push({ text: h.needle, item: h.item });
+        pos = h.end;
+    }
+    if (pos < text.length) out.push({ text: text.slice(pos) });
+    return out;
 }
 
 function genPromptOf(data) {
@@ -9886,7 +9903,8 @@ function bindGenRequestCapture() {
             if (prompt) {
                 let cur = gen.cur;
                 if (!cur || genWrites.has(cur) || cur.chat !== favChatId()) {
-                    cur = { id: pzUid(), at: Date.now(), type: 'normal', chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
+                    const lastWi = genLastWi.chat === favChatId() && Date.now() - genLastWi.at < 120000 ? genLastWi.wi : [];
+                    cur = { id: pzUid(), at: Date.now(), type: 'normal', chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: lastWi, ext: [], parts: null, mesid: null };
                     genSnapExt(cur);
                     const last = ctx().chat?.at(-1);
                     if (last) genLastBefore.set(cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
