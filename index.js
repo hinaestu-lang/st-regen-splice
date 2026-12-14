@@ -12914,6 +12914,7 @@ function selRelease(chat) {
 const imeField = el => el instanceof HTMLElement && (el.matches('textarea, [contenteditable=""], [contenteditable="true"]')
     || (el.matches('input') && /^(?:text|search|url|email|tel|number|password|)$/.test(el.type || '')));
 let imeTap = 0;
+let imeFocusAt = 0;
 
 function installImeGuard() {
     if (HTMLElement.prototype.focus.rsIme) return;
@@ -12928,6 +12929,13 @@ function installImeGuard() {
     };
     guarded.rsIme = true;
     HTMLElement.prototype.focus = guarded;
+    document.addEventListener('focusin', e => { if (imeField(e.target)) imeFocusAt = Date.now(); }, true);
+    const origBlur = HTMLElement.prototype.blur;
+    HTMLElement.prototype.blur = function (...args) {
+        if (settings().imeGuard && imeField(this) && document.activeElement === this && this.getClientRects().length
+            && Date.now() - imeFocusAt < 1000 && imeTap <= imeFocusAt) return;
+        return origBlur.apply(this, args);
+    };
     const drop = () => {
         const a = document.activeElement;
         if (settings().imeGuard && imeField(a) && !a.getClientRects().length) a.blur();
