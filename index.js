@@ -2961,47 +2961,58 @@ function renderBack() {
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
     $back.html(backHtml(text, ranges, cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : ''));
-    markCache.set($back[0], { text, ranges, dels, cls });
+    markCache.set($back[0], { text });
     syncBackScroll();
 }
 
 const markCache = new WeakMap();
+const MARKS_LONG = 12000;
+const MARKS_GAP = 90;
 
-function marksShift(c, text) {
+function marksQuick(box, text) {
+    const c = box && markCache.get(box);
+    if (!c || c.text === text) return;
+    const now = performance.now();
+    if (text.length > MARKS_LONG && now - (c.at || 0) < MARKS_GAP) {
+        c.next = text;
+        if (!c.timer) c.timer = setTimeout(() => {
+            c.timer = 0;
+            if (markCache.get(box) === c && box.isConnected) marksQuick(box, c.next);
+        }, MARKS_GAP);
+        return;
+    }
+    c.at = now;
     const old = c.text;
     let p = 0;
     const min = Math.min(old.length, text.length);
-    while (p < min && old[p] === text[p]) p++;
+    while (p < min && old.charCodeAt(p) === text.charCodeAt(p)) p++;
     let q = 0;
-    while (q < min - p && old[old.length - 1 - q] === text[text.length - 1 - q]) q++;
-    const oldEnd = old.length - q;
-    const newEnd = text.length - q;
-    const delta = newEnd - oldEnd;
-    const at = x => x <= p ? x : x >= oldEnd ? x + delta : p;
-    const ranges = [];
-    for (const r of c.ranges) {
-        const [a, b, ...rest] = r;
-        if (b <= p || a >= oldEnd) ranges.push([at(a), at(b), ...rest]);
-        else ranges.push([Math.min(a, p), Math.max(b + delta, newEnd), ...rest]);
+    while (q < min - p && old.charCodeAt(old.length - 1 - q) === text.charCodeAt(text.length - 1 - q)) q++;
+    const nodes = [];
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n);
+    let pos = 0;
+    let cut = old.length - q - p;
+    let put = text.slice(p, text.length - q);
+    for (const n of nodes) {
+        const len = n.nodeValue.length;
+        if (pos + len < p) {
+            pos += len;
+            continue;
+        }
+        const off = Math.max(0, p - pos);
+        const take = Math.min(cut, len - off);
+        if (take > 0 || put) {
+            n.nodeValue = n.nodeValue.slice(0, off) + put + n.nodeValue.slice(off + take);
+            cut -= take;
+            put = '';
+        }
+        pos += len;
+        if (!cut && !put) break;
+        p = pos;
     }
-    if (c.cls === 'rs_changed' && newEnd > p && !ranges.some(([a, b]) => a <= p && b >= newEnd)) ranges.push([p, newEnd]);
-    ranges.sort((x, y) => x[0] - y[0]);
-    const merged = [];
-    for (const r of ranges) {
-        const last = merged.at(-1);
-        if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-        else if (r[1] > r[0]) merged.push(r);
-    }
-    const dels = c.dels.map(d => ({ ...d, at: at(d.at) }));
-    return { ranges: merged, dels };
-}
-
-function marksQuick(box, text, caret = -1) {
-    const c = box && markCache.get(box);
-    if (!c || c.text === text) return;
-    const { ranges, dels } = marksShift(c, text);
-    box.innerHTML = backHtml(text, ranges, c.cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : '');
-    markCache.set(box, { ...c, text, ranges, dels });
+    if (put) box.append(put);
+    c.text = text;
 }
 
 const CARET_HTML = '<span class="rs_caret"></span>';
@@ -4054,7 +4065,7 @@ function onBodyInput(event) {
     state.caret = { s: ta.selectionStart, e: ta.selectionEnd };
     state.last = snap();
     const back = $('#rs_panel .rs_body_back')[0];
-    marksQuick(back, ta.value, ta.selectionStart);
+    marksQuick(back, ta.value);
     syncBackScroll();
     if (composingFields.has(ta) || event?.originalEvent?.isComposing) return;
     saveDraftSoon();
@@ -4910,7 +4921,7 @@ function pzInlineChanges(e, side) {
     const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, end, h, o]) => ({ at: start, end, text: o, h }));
     const pin = pzEntryPin(e, side);
     const dels = [...(pin ? [pin] : []), ...notes.dels, ...lost].sort((x, y) => x.at - y.at);
-    pzMarkData.set(side + e.key, { text: content, ranges, dels, cls: 'rs_changed' });
+    pzMarkData.set(side + e.key, { text: content });
     return backHtml(content, ranges, 'rs_changed', -1, dels) + (content.endsWith('\n') ? '\u200b' : '');
 }
 
@@ -5157,7 +5168,7 @@ function pzCardInput(el, event) {
     if (f === 'content') {
         const marks = el.parentElement.querySelector('.rs_pz_text_marks');
         const data = pzMarkData.get(side + e.key);
-        if (marks && data && !markCache.has(marks)) markCache.set(marks, data);
+        if (marks && data && !markCache.has(marks)) markCache.set(marks, { ...data });
         marksQuick(marks, lf(el.value));
         if (marks) syncPresetMarks(el);
     }
@@ -5408,7 +5419,7 @@ function pzRefreshCmp(item, side, e) {
     const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
     if (marks) {
         marks.innerHTML = pzInlineChanges(e, side);
-        markCache.set(marks, pzMarkData.get(side + e.key));
+        markCache.set(marks, { ...pzMarkData.get(side + e.key) });
         syncPresetMarks(field);
     }
     const rowDetail = item.querySelector('.rs_pz_row_detail');
