@@ -55,6 +55,7 @@ const DEFAULTS = {
     apiList: [],
     retryOn: false,
     imeGuard: true,
+    jumpGuard: true,
     retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
@@ -12982,7 +12983,27 @@ const HOLD_AFTER_END_MS = 1500;
 const LOCK_PROBE = 16;
 const LOCK_PROBE_MIN = 4;
 const LOCK_AT_PX = 60;
-const scr = { gen: false, held: false, touch: false, userAt: 0, liftAt: 0, top: 0, raf: 0, endTimer: 0, anchor: null, fixRaf: 0, fixing: false };
+const scr = { gen: false, held: false, touch: false, userAt: 0, liftAt: 0, top: 0, raf: 0, endTimer: 0, anchor: null, fixRaf: 0, fixing: false, navAt: 0, backAt: 0, backN: 0 };
+
+function scrNav(e) {
+    const t = e?.target;
+    if (!t || (t instanceof Element && (imeField(t) || t.closest?.('.mes_text')))) return;
+    scr.navAt = Date.now();
+}
+
+function scrJumped(el, now) {
+    if (!settings().jumpGuard || scr.touch || now - scr.navAt < 1500) return false;
+    const up = scr.top - el.scrollTop;
+    if (up < Math.max(el.clientHeight * 1.5, 1200)) return false;
+    if (now - scr.backAt > 2000) scr.backN = 0;
+    if (scr.backN >= 3) return false;
+    scr.backN++;
+    scr.backAt = now;
+    const want = scr.top;
+    scr.fixing = true;
+    el.scrollTop = want;
+    return true;
+}
 
 function scrAnchorTake() {
     const el = chatEl();
@@ -13049,6 +13070,7 @@ function onChatScroll() {
         return;
     }
     const now = Date.now();
+    if (scrJumped(el, now)) return jumpSoon();
     const d = distBottom(el);
     const byUser = scr.touch || now - scr.userAt < HOLD_FLING_MS;
     if (scr.held && !byUser && scr.anchor) {
@@ -13939,6 +13961,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_retry_on"> API 报错或者回空的时候自动重试</label>
       <label>重试几次（1–${RETRY_MAX}）<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"></label>
@@ -14039,6 +14062,10 @@ function renderSettings() {
         settings().versionChip = this.checked;
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
+    });
+    $('#rs_jumpguard_on').prop('checked', s.jumpGuard).on('change', function () {
+        settings().jumpGuard = this.checked;
+        ctx().saveSettingsDebounced();
     });
     $('#rs_ime_on').prop('checked', s.imeGuard).on('change', function () {
         settings().imeGuard = this.checked;
@@ -14149,6 +14176,8 @@ jQuery(() => {
             .forEach(t => chatBox.addEventListener(t, scrUser, { passive: true }));
         new MutationObserver(scrAnchorSoon).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
     }
+    document.addEventListener('pointerdown', scrNav, { capture: true, passive: true });
+    document.addEventListener('keydown', scrNav, { capture: true, passive: true });
     $(document).on('click', '#rs_jump [data-j]', function () { jumpAct(this.dataset.j); });
     window.visualViewport?.addEventListener('resize', jumpSoon);
     window.visualViewport?.addEventListener('resize', () => { if (tap) keepInView(); });
@@ -14191,6 +14220,9 @@ jQuery(() => {
     [ev.MESSAGE_DELETED, ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, () => setTimeout(updateAllVersionChips, 0)));
+    [ev.MESSAGE_DELETED, ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED, ev.CHAT_LOADED]
+        .filter(Boolean)
+        .forEach(e => c.eventSource.on(e, () => { scr.navAt = Date.now(); }));
     if (ev.CHAT_CHANGED) {
         c.eventSource.on(ev.CHAT_CHANGED, () => {
             branchInfo = null;
