@@ -2961,7 +2961,47 @@ function renderBack() {
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
     $back.html(backHtml(text, ranges, cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : ''));
+    markCache.set($back[0], { text, ranges, dels, cls });
     syncBackScroll();
+}
+
+const markCache = new WeakMap();
+
+function marksShift(c, text) {
+    const old = c.text;
+    let p = 0;
+    const min = Math.min(old.length, text.length);
+    while (p < min && old[p] === text[p]) p++;
+    let q = 0;
+    while (q < min - p && old[old.length - 1 - q] === text[text.length - 1 - q]) q++;
+    const oldEnd = old.length - q;
+    const newEnd = text.length - q;
+    const delta = newEnd - oldEnd;
+    const at = x => x <= p ? x : x >= oldEnd ? x + delta : p;
+    const ranges = [];
+    for (const r of c.ranges) {
+        const [a, b, ...rest] = r;
+        if (b <= p || a >= oldEnd) ranges.push([at(a), at(b), ...rest]);
+        else ranges.push([Math.min(a, p), Math.max(b + delta, newEnd), ...rest]);
+    }
+    if (c.cls === 'rs_changed' && newEnd > p && !ranges.some(([a, b]) => a <= p && b >= newEnd)) ranges.push([p, newEnd]);
+    ranges.sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    for (const r of ranges) {
+        const last = merged.at(-1);
+        if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+        else if (r[1] > r[0]) merged.push(r);
+    }
+    const dels = c.dels.map(d => ({ ...d, at: at(d.at) }));
+    return { ranges: merged, dels };
+}
+
+function marksQuick(box, text, caret = -1) {
+    const c = box && markCache.get(box);
+    if (!c || c.text === text) return;
+    const { ranges, dels } = marksShift(c, text);
+    box.innerHTML = backHtml(text, ranges, c.cls, caret, dels) + (text.endsWith('\n') ? '\u200b' : '');
+    markCache.set(box, { ...c, text, ranges, dels });
 }
 
 const CARET_HTML = '<span class="rs_caret"></span>';
@@ -4013,6 +4053,9 @@ function onBodyInput(event) {
     state.typingTimer = setTimeout(() => { state.typing = false; }, TYPING_PAUSE);
     state.caret = { s: ta.selectionStart, e: ta.selectionEnd };
     state.last = snap();
+    const back = $('#rs_panel .rs_body_back')[0];
+    marksQuick(back, ta.value, ta.selectionStart);
+    syncBackScroll();
     if (composingFields.has(ta) || event?.originalEvent?.isComposing) return;
     saveDraftSoon();
     scheduleBack();
@@ -4867,8 +4910,11 @@ function pzInlineChanges(e, side) {
     const lost = notes.ranges.filter(([start, end, , o]) => o.trim() && !content.slice(start, end).trim()).map(([start, end, h, o]) => ({ at: start, end, text: o, h }));
     const pin = pzEntryPin(e, side);
     const dels = [...(pin ? [pin] : []), ...notes.dels, ...lost].sort((x, y) => x.at - y.at);
+    pzMarkData.set(side + e.key, { text: content, ranges, dels, cls: 'rs_changed' });
     return backHtml(content, ranges, 'rs_changed', -1, dels) + (content.endsWith('\n') ? '\u200b' : '');
 }
+
+const pzMarkData = new Map();
 
 function syncPresetMarks(field) {
     const marks = field.parentElement.querySelector('.rs_pz_text_marks');
@@ -5108,6 +5154,13 @@ function pzCardInput(el, event) {
     pzTextEdits.delete(el);
     const edit = candidate?.inputType === event?.inputType ? candidate : null;
     pzSetField(side, e, f, el.value, true, edit);
+    if (f === 'content') {
+        const marks = el.parentElement.querySelector('.rs_pz_text_marks');
+        const data = pzMarkData.get(side + e.key);
+        if (marks && data && !markCache.has(marks)) markCache.set(marks, data);
+        marksQuick(marks, lf(el.value));
+        if (marks) syncPresetMarks(el);
+    }
     if (!composingFields.has(el) && !event?.isComposing) pzScheduleCard(el);
 }
 
@@ -5355,6 +5408,7 @@ function pzRefreshCmp(item, side, e) {
     const marks = field?.parentElement.querySelector('.rs_pz_text_marks');
     if (marks) {
         marks.innerHTML = pzInlineChanges(e, side);
+        markCache.set(marks, pzMarkData.get(side + e.key));
         syncPresetMarks(field);
     }
     const rowDetail = item.querySelector('.rs_pz_row_detail');
