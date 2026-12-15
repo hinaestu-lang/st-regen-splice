@@ -8978,17 +8978,23 @@ async function tfUpload(file) {
     } catch (e) {
         console.error('[重生成拼接] 字体上传失败', e);
     }
-    if (path) return tfAdd(path.startsWith('/') ? path : `/${path}`, name);
+    let url = '';
+    if (path && !/^[a-z]:[\\/]/i.test(path)) {
+        url = /^https?:\/\//i.test(path) ? path : '/' + path.replace(/\\/g, '/').replace(/^\/+/, '');
+        const ok = await fetch(url, { method: 'HEAD', cache: 'no-cache' }).then(r => r.ok).catch(() => false);
+        if (!ok) url = '';
+    }
     let buf;
     try { buf = await file.arrayBuffer(); } catch { return toastr.error('读不了这个文件'); }
-    if (!await tfLocalPut(name, buf)) return toastr.error('这个字体文件用不了，可能已损坏或格式不对');
-    if (!tfFonts().some(f => f.name === name)) {
-        bzPush();
-        tfPutBlock(TFF_BLOCK, `@font-face {\n  font-family: "${name}";\n  src: local("${name}");\n  font-display: swap;\n}`);
-        bzChanged();
-        tfRender();
-    }
-    toastr.success(`酒馆服务器存不了这个文件，已存在这台设备的浏览器里。「${name}」只在这台设备上显示，换设备要再传一次`, '', { timeOut: 8000 });
+    if (!url && !await tfLocalPut(name, buf)) return toastr.error('这个字体文件用不了，可能已损坏或格式不对');
+    if (tfFonts().some(f => f.name === name)) return toastr.info(`已经有「${name}」了`);
+    const fmt = { ttf: 'truetype', otf: 'opentype', woff: 'woff', woff2: 'woff2' }[ext];
+    bzPush();
+    tfPutBlock(TFF_BLOCK, `@font-face {\n  font-family: "${name}";\n  src: ${url ? `url("${url.replace(/"/g, '%22')}") format("${fmt}")` : `local("${name}")`};\n  font-display: swap;\n}`);
+    bzChanged();
+    tfRender();
+    if (url) toastr.success(`加上了「${name}」，在上面选用在哪`);
+    else toastr.success(`酒馆服务器存不了这个文件，已存在这台设备的浏览器里。「${name}」只在这台设备上显示，换设备要再传一次`, '', { timeOut: 8000 });
 }
 
 async function tfLocalPut(name, buf) {
