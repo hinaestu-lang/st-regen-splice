@@ -8947,6 +8947,7 @@ function tfAdd(input, fallbackName) {
 }
 
 function tfDel(name) {
+    idbUpdate('localFonts', list => list.filter(x => x?.name !== name)).catch(() => { });
     const hit = it => (/^@import/i.test(it.head)
         ? tfFamilyFromUrl(it.head.match(/url\(\s*["']?([^"')]+)/i)?.[1] || '').includes(name)
         : new RegExp(`font-family\\s*:\\s*["']?${tyEsc(name)}["']?\\s*;`, 'i').test(it.text));
@@ -8977,8 +8978,42 @@ async function tfUpload(file) {
     } catch (e) {
         console.error('[重生成拼接] 字体上传失败', e);
     }
-    if (!path) return toastr.error('上传失败，可以换成字体链接');
-    tfAdd(path.startsWith('/') ? path : `/${path}`, name);
+    if (path) return tfAdd(path.startsWith('/') ? path : `/${path}`, name);
+    let buf;
+    try { buf = await file.arrayBuffer(); } catch { return toastr.error('读不了这个文件'); }
+    if (!await tfLocalPut(name, buf)) return toastr.error('这个字体文件用不了，可能已损坏或格式不对');
+    if (!tfFonts().some(f => f.name === name)) {
+        bzPush();
+        tfPutBlock(TFF_BLOCK, `@font-face {\n  font-family: "${name}";\n  src: local("${name}");\n  font-display: swap;\n}`);
+        bzChanged();
+        tfRender();
+    }
+    toastr.success(`酒馆服务器存不了这个文件，已存在这台设备的浏览器里。「${name}」只在这台设备上显示，换设备要再传一次`, '', { timeOut: 8000 });
+}
+
+async function tfLocalPut(name, buf) {
+    try {
+        const face = new FontFace(name, buf);
+        await face.load();
+        document.fonts.add(face);
+    } catch (e) {
+        console.error('[重生成拼接] 字体加载失败', e);
+        return false;
+    }
+    return !!await idbUpdate('localFonts', list => [...list.filter(x => x?.name !== name), { name, buf }]);
+}
+
+async function tfLocalLoad() {
+    let list = [];
+    try { list = await idbGet('localFonts'); } catch { return; }
+    for (const f of list) {
+        if (!f?.name || !f.buf) continue;
+        try {
+            const face = new FontFace(f.name, f.buf);
+            await face.load();
+            document.fonts.add(face);
+        } catch { }
+    }
 }
 
 const LIB_PREVIEW = 60;
@@ -14618,6 +14653,7 @@ jQuery(() => {
     updateAllVersionChips();
     refreshBranches();
     installImeGuard();
+    tfLocalLoad();
     c.eventSource.on(ev.GENERATION_ENDED, onGenEnded);
     c.eventSource.on(ev.GENERATION_ENDED, () => setTimeout(fmtAuto, 900));
     c.eventSource.on(ev.GENERATION_STOPPED, onGenEnded);
