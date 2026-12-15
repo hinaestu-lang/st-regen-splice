@@ -4386,3 +4386,16 @@ body > #rs_cp {
 #rs_panel .rs_pz_act .rs_pz_replace:not([style*="none"]) + .rs_pz_insert {
     margin-left: 6px;
 }
+
+#rs_panel button.rs_gen_group {
+    width: 100%;
+    text-align: left;
+    color: inherit;
+    background: rgba(127, 127, 127, .14);
+    border: 0;
+    border-bottom: 1px solid rgba(127, 127, 127, .2);
+    border-radius: 0;
+    font: inherit;
+    -webkit-appearance: none;
+    appearance: none;
+}

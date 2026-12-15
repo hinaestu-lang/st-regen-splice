@@ -10314,6 +10314,7 @@ async function genCount(cur) {
         return cache.get(text);
     };
     for (const p of cur.parts) for (const m of p.msgs) if (typeof m.text === 'string' && m.text) m.tokens = await of(m.text);
+    for (const e of cur.wi || []) if (e?.content) e.tokens = await of(e.content);
     let total = 0;
     for (const m of cur.rawMsgs || []) if (m.text) total += await of(m.text);
     cur.tokTotal = total || null;
@@ -10439,7 +10440,8 @@ function genGroupHtml(r) {
                 rows += entries.map(([entry, index, found]) => {
                     const id = `${r.id}:w${index}`;
                     const text = found.parts.length ? found.parts.map(part => part.text).join('\n\n') : entry.content;
-                    const status = found.parts.length ? '已对应发送原文' : found.matchingText ? '发送中找到相同正文' : '未定位发送原文';
+                    const tok = wiTok(entry, found);
+                    const status = (tok ? `约 ${tok} token · ` : '') + (found.parts.length ? '已对应发送原文' : found.matchingText ? '发送中找到相同正文' : '未定位发送原文');
                     const inner = gen.exp.has(id) ? `<pre class="rs_fav_raw">${escapeHtml(text)}</pre>` : '';
                     return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || ('条目 ' + (entry.uid ?? index + 1)))} ${genWiTag(entry)}</div><div class="rs_pz_pv">${status}</div>${expanded(id, inner)}</div></div>`;
                 }).join('');
@@ -10449,9 +10451,15 @@ function genGroupHtml(r) {
         if (open) rows += parts.map(([i, p]) => renderPart(src, i, p)).join('');
         const total = [...books.values()].reduce((sum, entries) => sum + entries.length, 0);
         const count = isWorld && total ? `${total} 条` : `${parts.length} 段`;
-        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" style="width:100%;text-align:left;color:inherit" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${escapeHtml(src)}</strong> · ${count}</button>${rows}</section>`);
+        const tokens = parts.reduce((sum, [, p]) => sum + genTok(p.msgs), 0)
+            + (isWorld ? [...books.values()].flat().reduce((sum, [entry, , found]) => sum + wiTok(entry, found), 0) : 0);
+        sections.push(`<section><button type="button" class="rs_pz_row rs_gen_group" aria-expanded="${open}" data-source="${escapeHtml(src)}"><span aria-hidden="true" class="fa-solid fa-chevron-${open ? 'down' : 'right'}"></span> <strong>${escapeHtml(src)}</strong> · ${count}${tokens ? ` · 约 ${tokens} token` : ''}</button>${rows}</section>`);
     }
     return sections.join('') || '<div class="rs_empty">没有匹配的提示词</div>';
+
+    function wiTok(entry, found) {
+        return found.parts.length ? found.parts.reduce((sum, part) => sum + genTok(r.parts[part.index]?.msgs || []), 0) : Number(entry.tokens) || 0;
+    }
 
     function renderPart(src, i, p) {
         const k = `${r.id}:p${i}`;
