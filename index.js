@@ -90,7 +90,7 @@ function pruneSettings() {
 let pending = null;
 
 function onGenStarted(type, _opts, dryRun) {
-    if (dryRun) return;
+    if (dryRun || type === 'quiet') return;
     pending = null;
     if (type !== 'regenerate' || !settings().enabled) return;
 
