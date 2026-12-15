@@ -6537,8 +6537,12 @@ function fmtAnchors(src) {
     return [...out];
 }
 
+const fmtWide = ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0);
+const fmtChar = ch => /[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}${fmtWide(ch.toLowerCase())}${fmtWide(ch.toUpperCase())}]`
+    : /[0-9_=\-]/.test(ch) ? `[${ch === '-' ? '\\-' : ch}${fmtWide(ch)}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 function fmtFuzzy(anchor) {
-    const body = [...anchor].map(ch => FMT_EQ[ch] ?? (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+    const body = [...anchor].map(ch => FMT_EQ[ch] ?? fmtChar(ch)).join('');
     try { return new RegExp(body, 'g'); } catch { return null; }
 }
 
@@ -6550,7 +6554,7 @@ function fmtLoose(anchor) {
     const R = FMT_R.includes(anchor.at(-1)) ? anchor.at(-1) : '';
     const core = anchor.slice(L ? 1 : 0, R ? -1 : undefined);
     if (!core.trim() || (!L && !R)) return [];
-    const piece = t => [...t].map(ch => FMT_EQ[ch] && ch !== '<' && ch !== '>' ? FMT_EQ[ch] : (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+    const piece = t => [...t].map(ch => FMT_EQ[ch] && ch !== '<' && ch !== '>' ? FMT_EQ[ch] : fmtChar(ch)).join('');
     const out = [];
     const make = src => {
         try { out.push(new RegExp(src, 'gm')); } catch { }
@@ -6558,6 +6562,49 @@ function fmtLoose(anchor) {
     if (L) make(`(?<=^[ \\t]*)${piece(core)}${R ? '\\s*' + (FMT_EQ[R] || piece(R)) : ''}`);
     if (R) make(`${L ? (FMT_EQ[L] || piece(L)) : ''}${piece(core)}(?![\\s]*[${R === ']' ? '\\]' : R}${R === '>' ? '＞' : ''}])(?=\\s|$|[<【「『\\[{])`);
     return out;
+}
+
+const FMT_WIDE_SYM = { '|': '｜', ':': '：', ',': '，', ';': '；', '(': '（', ')': '）', '[': '［', ']': '］', '!': '！', '?': '？', '=': '＝', '-': '－', '~': '～', '/': '／', '"': '＂', '#': '＃', '+': '＋', '*': '＊', '&': '＆', '%': '％', '@': '＠' };
+
+function fmtSyms(src) {
+    const m = String(src || '').match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
+    const p = m ? m[1] : String(src || '');
+    const out = new Set();
+    for (let i = 0; i < p.length; i++) {
+        let ch = p[i];
+        if (ch === '\\') ch = p[++i] ?? '';
+        else if (ch === '[') {
+            for (i++; i < p.length && p[i] !== ']'; i++) {
+                const c2 = p[i] === '\\' ? p[++i] : p[i];
+                if (FMT_WIDE_SYM[c2]) out.add(c2);
+            }
+            continue;
+        } else if ('|()?*+.^$'.includes(ch)) continue;
+        if (FMT_WIDE_SYM[ch]) out.add(ch);
+    }
+    return [...out];
+}
+
+function fmtInside(t, anchors, syms) {
+    if (!syms.length) return t;
+    const pairs = anchors.filter(a => a.length >= 4 && FMT_L.includes(a[0]) && a[1] === '/').map(close => [close[0] + close.slice(2), close]);
+    const wide = new RegExp(`[${syms.map(x => FMT_WIDE_SYM[x]).join('')}]`, 'g');
+    const back = Object.fromEntries(syms.map(x => [FMT_WIDE_SYM[x], x]));
+    const fix = part => part.replace(wide, ch => back[ch]).replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    if (!pairs.length) return t;
+    for (const [open, close] of pairs) {
+        let pos = 0;
+        let out = '';
+        while (true) {
+            const a = t.indexOf(open, pos);
+            const b = a < 0 ? -1 : t.indexOf(close, a + open.length);
+            if (a < 0 || b < 0) break;
+            out += t.slice(pos, a + open.length) + fix(t.slice(a + open.length, b));
+            pos = b;
+        }
+        t = out + t.slice(pos);
+    }
+    return t;
 }
 
 function fmtPairs(t, anchors) {
@@ -6626,6 +6673,7 @@ function fmtFix(text, scripts = fmtScripts()) {
             for (const a of anchors) for (const lo of fmtLoose(a)) t = t.replace(lo, a);
         }
         if (!fmtHits(re, t)) t = fmtPairs(t, anchors);
+        if (!fmtHits(re, t)) t = fmtInside(t, anchors, fmtSyms(sc.findRegex));
         if (t !== out && fmtHits(re, t)) {
             out = t;
             fixed.push(sc);
@@ -8839,7 +8887,7 @@ function tfRender() {
   <details class="rs_ty_role rs_tf_assign"><summary>添加或管理字体${fonts.length ? ` · ${fonts.length}` : ''}</summary>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
-    <div class="rs_bz_foot rs_tf_add"><span class="rs_pz_card_btn rs_tf_up">上传字体文件</span><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span><input type="file" class="rs_tf_file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
+    <div class="rs_bz_foot rs_tf_add"><label class="rs_pz_card_btn rs_tf_up">上传字体文件<input type="file" class="rs_tf_file" hidden></label><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span></div>
   </details>
 </div>`);
     tyCssRulePreviews($m[0]);
@@ -12560,7 +12608,6 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_tf_del', async function () {
             if (await askConfirm(`删掉字体「${this.dataset.n}」？保存之前都能撤回`)) tfDel(this.dataset.n);
         })
-        .on('click', '#rs_panel .rs_tf_up', () => $('#rs_panel .rs_tf_file').trigger('click'))
         .on('change', '#rs_panel .rs_tf_file', function () {
             tfUpload(this.files?.[0]);
             this.value = '';
