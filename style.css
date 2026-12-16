@@ -5036,3 +5036,18 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     padding: 2px 8px;
     font-size: 13px;
 }
+
+#rs_panel .rs_bz_sec {
+    gap: 8px;
+}
+
+#rs_panel .rs_bz_secfold {
+    flex: none;
+    width: 16px;
+    font-size: 12px;
+    opacity: 0.5;
+}
+
+#rs_panel .rs_bz_secbody > .rs_bz_row {
+    padding-left: 36px;
+}

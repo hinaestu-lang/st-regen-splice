@@ -7725,7 +7725,7 @@ const BZ_PARTS = [
     [/(?:^|[\s,>+~])(?:pre|code)(?![\w-])/, '代码块'],
     [/(?:^|[\s,>+~])(?:select|option|input|textarea|button|label)(?![\w-])|\.menu_button|\.text_pole|checkbox/, '控件'],
 ];
-const bz = { tab: 'seg', blocks: [], base: '', orig: '', undo: [], redo: [], open: null, part: 0, q: '', rq: '', typing: false, tt: 0, raf: 0, half: false, live: false, merging: false, themeAdd: false, qt: 0, varLive: false };
+const bz = { secOpen: new Set(), tab: 'seg', blocks: [], base: '', orig: '', undo: [], redo: [], open: null, part: 0, q: '', rq: '', typing: false, tt: 0, raf: 0, half: false, live: false, merging: false, themeAdd: false, qt: 0, varLive: false };
 
 function bzItems(css) {
     const out = [];
@@ -7788,8 +7788,11 @@ function bzItems(css) {
 function bzTitle(it) {
     if (it.t !== 'c' || !it.nl) return null;
     const inner = it.text.slice(2, it.text.endsWith('*/') ? -2 : undefined);
-    if (inner.startsWith('@off') || /[{};\n]/.test(inner)) return null;
-    let name = inner.trim().replace(/^[\s=\-─━*#~_+|<>·•.:：]+|[\s=\-─━*#~_+|<>·•.:：]+$/g, '');
+    if (inner.startsWith('@off') || /[{};]/.test(inner)) return null;
+    const deco = /^[\s=\-─━*#~_+|<>·•.:：]+|[\s=\-─━*#~_+|<>·•.:：]+$/g;
+    const lines = inner.split('\n').map(l => l.replace(deco, '')).filter(Boolean);
+    if (lines.length !== 1) return null;
+    let name = lines[0];
     const off = /\s*\[关\]$/.test(name);
     name = name.replace(/\s*\[关\]$/, '').trim();
     return name && name.length <= BZ_TITLE_MAX ? { name, off } : null;
@@ -8055,9 +8058,23 @@ function bzSnip(text, q) {
     return `${a ? '…' : ''}${escapeHtml(text.slice(a, i))}<mark>${escapeHtml(text.slice(i, i + q.length))}</mark>${escapeHtml(text.slice(i + q.length, i + q.length + BZ_SNIP))}`;
 }
 
+function bzSections(groups) {
+    const out = [];
+    let sec = null;
+    groups.forEach((g, i) => {
+        const head = g.list.length === 1 && g.list[0].title && !g.list[0].text.trim() && !g.list[0].off && i + 1 < groups.length;
+        if (head) {
+            sec = { name: g.name, list: [], g };
+            out.push(sec);
+        } else if (sec) sec.list.push(g);
+        else out.push({ name: null, list: [g] });
+    });
+    return out;
+}
+
 function bzListRender() {
     const q = bz.q.trim().toLowerCase();
-    const rows = bzGroups().map(g => {
+    const row = g => {
         const text = g.list.map(b => b.text).join('\n');
         const on = g.list.some(b => !b.off);
         let pv = '';
@@ -8073,8 +8090,29 @@ function bzListRender() {
         }
         const tags = `${g.list.length > 1 ? `<span class="rs_pz_cat_tag">${g.list.length} 处</span>` : ''}${hits ? `<span class="rs_pz_cat_tag">${hits} 处命中</span>` : ''}`;
         return `<div class="rs_pz_row rs_bz_row${on ? '' : ' rs_pz_off'}" data-g="${escapeHtml(g.name)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(g.name)}</span>${tags}</div><div class="rs_pz_pv">${pv}</div></div><span class="rs_icon rs_pz_toggle rs_bz_tog fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}" title="开关这段"></span></div>`;
+    };
+    const rows = bzSections(bzGroups()).map(sec => {
+        if (!sec.name) return sec.list.map(row).join('');
+        if (!sec.list.length) return row(sec.g);
+        const inner = sec.list.map(row).join('');
+        if (q && !inner && !sec.name.toLowerCase().includes(q)) return '';
+        const open = !!q || bz.secOpen.has(sec.name);
+        const blocks = sec.list.flatMap(g => g.list);
+        const on = blocks.some(b => !b.off);
+        return `<div class="rs_pz_row rs_bz_sec${on || !blocks.length ? '' : ' rs_pz_off'}" data-s="${escapeHtml(sec.name)}"><span class="rs_icon fa-solid fa-chevron-${open ? 'down' : 'right'} rs_bz_secfold"></span><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(sec.name)}</span><span class="rs_pz_cat_tag">${sec.list.length} 段</span></div></div>${blocks.length ? `<span class="rs_icon rs_pz_toggle rs_bz_sectog fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}" title="整组开关"></span>` : ''}</div>${open ? `<div class="rs_bz_secbody">${inner}</div>` : ''}`;
     }).join('');
     $('#rs_panel .rs_bz_list').html(rows || `<div class="rs_empty">${q ? '没找到' : '自定义 CSS 是空的，点下面「新建一段」开始写'}</div>`);
+}
+
+function bzSecToggle(name) {
+    const sec = bzSections(bzGroups()).find(x => x.name === name);
+    const list = sec ? sec.list.flatMap(g => g.list) : [];
+    if (!list.length) return;
+    bzPush();
+    const anyOn = list.some(b => !b.off);
+    list.forEach(b => { b.off = anyOn; });
+    bzChanged();
+    bzRender();
 }
 
 function bzToggle(name) {
@@ -13085,6 +13123,12 @@ function bindPanelEvents() {
             bz.q = this.value;
             clearTimeout(bz.qt);
             bz.qt = setTimeout(bzListRender, 150);
+        })
+        .on('click', '#rs_panel .rs_bz_sec', function (e) {
+            const name = this.dataset.s;
+            if ($(e.target).closest('.rs_bz_sectog').length) return bzSecToggle(name);
+            flip(bz.secOpen, name);
+            bzListRender();
         })
         .on('click', '#rs_panel .rs_bz_row', function (e) {
             if ($(e.target).closest('.rs_bz_tog').length) return bzToggle(this.dataset.g);
