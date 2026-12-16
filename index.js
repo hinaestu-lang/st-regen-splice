@@ -8886,7 +8886,8 @@ function tyMark(el) {
     tyRender();
 }
 
-const wlOpen = new Set();
+let wlBypass = false;
+const WL_ACTS = '.pinChat, .renameChat, .deleteChat';
 
 function welcomeSortPanel(panel) {
     if (!settings().welcomeSort || !panel) return;
@@ -8921,7 +8922,7 @@ function welcomeSortPanel(panel) {
             ents.forEach((e, idx) => e.rows.forEach((r, k) => {
                 r.no = ents.length > 1 ? idx + 1 : 0;
                 r.child = k > 0;
-                r.count = e.rows.length;
+                r.ent = e;
                 out.push(r);
             }));
         }
@@ -8945,30 +8946,52 @@ function welcomeSortPanel(panel) {
                 dash.replaceWith(span);
             }
         }
-        el.dataset.rsKey = r.key;
-        el.classList.toggle('rs_wl_child', r.child);
-        el.classList.toggle('rs_wl_fold', r.child && !wlOpen.has(r.key));
+        el.classList.toggle('rs_wl_fold', r.child);
+        el.wlRows = r.child ? null : r.ent.rows.map(x => x.el);
+        el.wlName = r.name + (r.no ? ` #${r.no}` : '');
         if (nameEl && r.no) nameEl.insertAdjacentHTML('beforeend', `<small class="rs_wl_no">#${r.no}</small>`);
-        if (!r.child && r.count > 1 && nameEl) {
-            const open = wlOpen.has(r.key);
-            const btn = document.createElement('span');
-            btn.className = 'rs_wl_more';
-            btn.setAttribute('role', 'button');
-            btn.textContent = open ? '收起 ▴' : `+${r.count - 1} ▾`;
-            btn.title = open ? '收起' : `还有 ${r.count - 1} 个聊天`;
-            btn.addEventListener('click', e => {
-                e.stopPropagation();
+        if (!r.child && r.ent.rows.length > 1 && nameEl) nameEl.insertAdjacentHTML('afterend', `<small class="rs_wl_more">${r.ent.rows.length} 个聊天</small>`);
+        if (!el.dataset.rsWl) {
+            el.dataset.rsWl = '1';
+            el.addEventListener('click', e => {
+                if (wlBypass || !settings().welcomeSort || e.target.closest(WL_ACTS) || !(el.wlRows?.length > 1)) return;
+                e.stopImmediatePropagation();
                 e.preventDefault();
-                if (wlOpen.has(r.key)) wlOpen.delete(r.key);
-                else wlOpen.add(r.key);
-                list.dataset.rsSorted = '';
-                welcomeSortPanel(panel);
-            });
-            nameEl.after(btn);
+                wlSheet(el);
+            }, true);
         }
     }
     panel.querySelectorAll('button.showMoreChats').forEach(b => { b.style.display = 'none'; });
     list.dataset.rsSorted = String(items.length);
+}
+
+function wlSheet(head) {
+    document.getElementById('rs_wl_sheet')?.remove();
+    const rows = head.wlRows || [head];
+    const img = head.querySelector('img')?.getAttribute('src') || '';
+    const $s = $(`<div id="rs_wl_sheet"><div class="rs_wl_in"><div class="rs_wl_top">${img ? `<img src="${escapeHtml(img)}" alt="">` : ''}<div><b>${escapeHtml(head.wlName || '')}</b><span>${rows.length} 个聊天</span></div><span class="rs_wl_x fa-solid fa-xmark" role="button" title="关闭"></span></div><div class="rs_wl_list"></div></div></div>`);
+    const close = () => $s.remove();
+    for (const orig of rows) {
+        const cl = orig.cloneNode(true);
+        cl.classList.remove('hidden', 'rs_wl_fold');
+        cl.removeAttribute('data-rs-wl');
+        cl.querySelectorAll('img, .avatar, .rs_wl_name, .rs_wl_dash, .rs_wl_no, .rs_wl_more').forEach(x => x.remove());
+        cl.addEventListener('click', e => {
+            e.stopPropagation();
+            const act = e.target.closest(WL_ACTS);
+            close();
+            if (act) {
+                const sel = WL_ACTS.split(', ').find(x => act.matches(x));
+                orig.querySelector(sel)?.click();
+                return;
+            }
+            wlBypass = true;
+            try { orig.click(); } finally { wlBypass = false; }
+        });
+        $s.find('.rs_wl_list').append(cl);
+    }
+    $s.on('click', e => { if (e.target === $s[0] || e.target.closest('.rs_wl_x')) close(); });
+    $('body').append($s);
 }
 
 function welcomeSortAll() {

@@ -4501,27 +4501,89 @@ body > #rs_cp {
     display: none !important;
 }
 
-.recentChat.rs_wl_child {
-    margin-left: 18px;
-}
-
-.recentChat.rs_wl_child .rs_wl_name,
-.recentChat.rs_wl_child .rs_wl_dash,
-.recentChat.rs_wl_child .avatar {
-    display: none !important;
-}
-
 .recentChat .rs_wl_more {
     display: inline-block;
-    flex: none;
     margin: 0 4px;
     padding: 0 7px;
     vertical-align: middle;
     line-height: 1.6;
     border-radius: 10px;
-    font-size: .75em;
+    font-size: .72em;
     font-weight: normal;
     white-space: nowrap;
     background: rgba(127, 127, 127, .18);
+}
+
+#rs_wl_sheet {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    background: rgba(0, 0, 0, .35);
+}
+
+#rs_wl_sheet .rs_wl_in {
+    width: min(560px, 100%);
+    max-height: 82vh;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0;
+    background: var(--SmartThemeBlurTintColor, #fff);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    color: var(--SmartThemeBodyColor, inherit);
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, .2);
+}
+
+#rs_wl_sheet .rs_wl_top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 4px 8px;
+}
+
+#rs_wl_sheet .rs_wl_top img {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+    object-fit: cover;
+}
+
+#rs_wl_sheet .rs_wl_top > div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+#rs_wl_sheet .rs_wl_top b {
+    font-size: 1.15em;
+}
+
+#rs_wl_sheet .rs_wl_top span {
+    font-size: .85em;
+    opacity: .6;
+}
+
+#rs_wl_sheet .rs_wl_x {
+    padding: 8px;
+    cursor: pointer;
+    opacity: .7;
+}
+
+#rs_wl_sheet .rs_wl_list {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#rs_wl_sheet .recentChat {
+    margin: 0 !important;
     cursor: pointer;
 }
