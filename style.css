@@ -5022,3 +5022,17 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     align-self: flex-start;
     margin: 0;
 }
+
+#rs_panel .rs_tf_group > .rs_tf_marks {
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 10px;
+    border-top: 0;
+}
+
+#rs_panel .rs_tf_marks .rs_chip {
+    padding: 2px 8px;
+    font-size: 13px;
+}

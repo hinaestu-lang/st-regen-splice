@@ -8463,7 +8463,7 @@ const TY_BLOCK = '插件·排版';
 const TF_BLOCK = '插件·字体';
 const TFF_BLOCK = '插件·字体文件';
 const TF_OWN = new Set([TF_BLOCK, TFF_BLOCK]);
-const TY_ROLES = [['say', '对话', '“引号”里的话'], ['think', '心理', '括号里的心理描写']];
+const TY_ROLES = [['say', '“对话”', '引号里的话'], ['think', '（括号）', '括号里的字，比如心理描写']];
 const TY_MD = [['act', '斜体', '*星号*包着的字', ':is(em, i)'], ['bold', '粗体', '**两个星号**包着的字', ':is(strong, b)'], ['title', '标题', '# 开头的行', ':is(h1, h2, h3, h4, h5, h6)'], ['u', '下划线', '__两个下划线__', 'u'], ['del', '删除线', '~~两个波浪号~~', ':is(del, s)'], ['quote', '引用块', '> 开头的行', 'blockquote'], ['code', '代码', '`反引号`包着的字', 'code']];
 const tyFontKey = r => r === 'title' ? 'font-title' : `${r}-font`;
 const TY_THINK_MARKS = ['（）', '()', '【】', '[]', '〈〉', '《》'];
@@ -8627,37 +8627,24 @@ function tyMdRowHtml(st, [r, label, hint], fonts) {
         const tip = `${txt}：${cur === on ? '加' : cur === 'normal' ? '去掉' : '跟随主题'}（点一下切换）`;
         return `<button type="button" class="rs_tf_tri rs_ty_tri${cls}" data-k="${r}-${k}" data-on="${on}" title="${tip}" aria-label="${tip}">${k === 'weight' ? 'B' : 'I'}</button>`;
     };
-    const tag = { act: 'em', bold: 'strong', title: 'b', u: 'u', del: 'del', quote: 'span', code: 'code' }[r];
-    return `<div class="rs_tf_li rs_tf_md" data-r="${r}" title="${escapeHtml(hint)}"><span class="rs_tf_lab"><${tag} class="rs_tf_mdname">${label}</${tag}></span><span class="rs_tf_mdctl"><span class="rs_tf_swbox"><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}" aria-label="${label}颜色"></button>${color ? `<button type="button" class="rs_tf_swclr rs_ty_clr" data-k="${r}-color" aria-label="颜色跟随主题">×</button>` : ''}</span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}${tyFontPick(st, tyFontKey(r), fonts, '默认', ' rs_tf_mdfont')}</span></div>`;
-}
-
-function tyRoleHtml(st, [r, label, hint]) {
-    const color = tyOf(st, `${r}-color`);
-    const tri = (k, on, name) => {
-        const cur = tyOf(st, `${r}-${k}`);
-        const txt = cur === on ? '是' : cur === 'normal' ? '否' : '默认';
-        return `<span class="rs_chip rs_ty_tri${cur ? ' rs_on' : ''}" data-k="${r}-${k}" data-on="${on}">${name}：${txt}</span>`;
-    };
+    const tag = { act: 'em', bold: 'strong', title: 'b', u: 'u', del: 'del', code: 'code' }[r] || 'span';
     const marks = r === 'think' ? TY_THINK_MARKS : r === 'say' ? TY_SAY_MARKS : [];
     const curMarks = tyOf(st, `${r}-marks`).replace(/^["']|["']$/g, '');
     const has = m => {
         for (let i = 0; i + 1 < curMarks.length; i += 2) if (curMarks.slice(i, i + 2) === m) return true;
         return false;
     };
-    return `<div class="rs_ty_role" data-r="${r}">
-  <div class="rs_ty_rh"><b>${label}</b><span class="rs_ty_hint">${hint}</span></div>
-  <div class="rs_ty_rc"><span class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}"></span>${color ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${r}-color" title="跟随主题"></span>` : '<span class="rs_ty_hint">跟随主题</span>'}<span class="rs_bar_spacer"></span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}</div>
-  ${marks.length ? `<div class="rs_ty_rc"><span class="rs_ty_hint">${r === 'think' ? '这些括号里算心理' : '这些也算对话'}</span>${marks.map(m => `<span class="rs_chip rs_ty_mark${has(m) ? ' rs_on' : ''}" data-m="${escapeHtml(m)}">${escapeHtml(m)}</span>`).join('')}</div>` : ''}
-</div>`;
+    const markRow = marks.length ? `<div class="rs_tf_li rs_tf_marks" data-r="${r}"><span class="rs_tf_hint">${r === 'think' ? '算作括号的' : '也算对话的'}</span>${marks.map(m => `<span class="rs_chip rs_ty_mark${has(m) ? ' rs_on' : ''}" data-m="${escapeHtml(m)}">${escapeHtml(m)}</span>`).join('')}</div>` : '';
+    return `<div class="rs_tf_li rs_tf_md" data-r="${r}" title="${escapeHtml(hint)}"><span class="rs_tf_lab"><${tag} class="rs_tf_mdname">${label}</${tag}></span><span class="rs_tf_mdctl"><span class="rs_tf_swbox"><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}" aria-label="${label}颜色"></button>${color ? `<button type="button" class="rs_tf_swclr rs_ty_clr" data-k="${r}-color" aria-label="颜色跟随主题">×</button>` : ''}</span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}${tyFontPick(st, tyFontKey(r), fonts, '默认', ' rs_tf_mdfont')}</span></div>${markRow}`;
 }
 
 function tyAppearanceHtml(st) {
-    const colors = [['body-color', '正文'], ['paper-color', '底色']];
+    const colors = [['paper-color', '底色']];
     const image = tyOf(st, 'paper-image');
     const source = image.match(/^url\("([^"]+)"\)$/i)?.[1] || '';
     const url = source.startsWith('data:') ? '' : source;
     return `<div class="rs_ty_role">
-      <div class="rs_ty_rh"><b>颜色</b></div>
+      <div class="rs_ty_rh"><b>底色</b></div>
       <div class="rs_ty_look">${colors.map(([key, label]) => {
           const value = tyOf(st, key);
           return `<div><span>${label}</span><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${key}" aria-label="调整${label}颜色" style="--c:${escapeHtml(value || 'transparent')}"></button>${value ? `<button type="button" class="rs_plain_action rs_ty_clr" data-k="${key}" aria-label="恢复默认${label}颜色">×</button>` : ''}</div>`;
@@ -8905,7 +8892,7 @@ function tyRender() {
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
   <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色、图片和文字样式</summary><div class="rs_ty_asset_list"></div>
-    <details class="rs_ty_extra"${layoutOpen ? ' open' : ''}><summary>聊天样式覆盖</summary>${tyAppearanceHtml(st)}${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}</details>
+    <details class="rs_ty_extra"${layoutOpen ? ' open' : ''}><summary>正文底色和底图</summary>${tyAppearanceHtml(st)}</details>
   </details>
 </div>`);
     const assets = $m.find('.rs_ty_assets')[0];
@@ -8929,7 +8916,7 @@ function tyTri(el) {
 }
 
 function tyMark(el) {
-    const r = el.closest('.rs_ty_role').dataset.r;
+    const r = el.closest('[data-r]').dataset.r;
     const m = el.dataset.m;
     const cur = tyOf(tyState(), `${r}-marks`).replace(/^["']|["']$/g, '');
     const pairs = [];
@@ -9265,6 +9252,11 @@ function tfRender() {
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
     <div class="rs_bz_foot rs_tf_add"><label class="rs_pz_card_btn rs_tf_up">上传字体文件<input type="file" class="rs_tf_file" hidden></label><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span></div>
     </details>
+  </div>
+  <div class="rs_tf_h">颜色<span class="rs_tf_hint">点色块改颜色</span></div>
+  <div class="rs_tf_group">
+    <div class="rs_tf_li"><span class="rs_tf_lab">正文</span><span class="rs_tf_mdctl"><span class="rs_tf_swbox"><button type="button" class="rs_rx_sw rs_ty_sw" data-k="body-color" style="--c:${escapeHtml(tyOf(st, 'body-color') || 'transparent')}" aria-label="正文颜色"></button>${tyOf(st, 'body-color') ? '<button type="button" class="rs_tf_swclr rs_ty_clr" data-k="body-color" aria-label="颜色跟随主题">×</button>' : ''}</span></span></div>
+    ${TY_ROLES.map(x => tyMdRowHtml(st, x, fonts)).join('')}
   </div>
   <div class="rs_tf_h">段落</div>
   <div class="rs_tf_group">${TY_STEPS.map(x => tyStepHtml(st, x)).join('')}</div>
