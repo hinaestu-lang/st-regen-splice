@@ -357,7 +357,7 @@ const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
 const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
-const BIN_TYPES = { preset: '预设', extset: '插件设置', ls: '本地存储', api: 'API', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
+const BIN_TYPES = { preset: '预设', extset: '插件设置', ls: '本地存储', api: 'API', ext: '插件', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
 const activeBinItems = list => list.filter(item => item.time >= Date.now() - BIN_DAYS * 864e5);
 
@@ -3503,7 +3503,7 @@ const isDirty = () => {
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -3519,6 +3519,7 @@ const PANEL_LABELS = {
     "gen": "生成记录",
     "tree": "分支管理",
     "api": "API",
+    "ext": "插件管理",
     "bin": "回收站",
     "set": "设置"
 };
@@ -3654,6 +3655,7 @@ function ensureShell() {
     <div class="rs_fav"></div>
     <div class="rs_gen"></div>
     <div class="rs_api"></div>
+    <div class="rs_ext"></div>
     <div class="rs_tree"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
@@ -3778,8 +3780,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'tree') {
+        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'tree') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -3795,7 +3797,8 @@ function showTarget(t) {
             api.ed = null;
             api.draft = null;
             apiRender();
-        } else binRender();
+        } else if (t.kind === 'ext') extLoad();
+        else binRender();
         return;
     }
     if (t.kind === 'preset' || t.kind === 'regex' || t.kind === 'css') {
@@ -9773,10 +9776,162 @@ ${types.length > 1 ? `<div class="rs_pz_cats rs_on">${['', ...types].map(t => `<
     || '<div class="rs_empty">回收站是空的。插件里删掉的聊天文件、预设和世界书条目、正则、楼层版本、存档都会先放在这里。</div>'}</div>`);
 }
 
+const EXT_CHECK_AT_ONCE = 3;
+const ext = { list: [], info: {}, busy: {}, q: '', reload: false, gen: 0 };
+
+function extRepo(url) {
+    const u = String(url || '').trim().replace(/\.git\/?$/, '').replace(/\/$/, '');
+    if (!u) return '';
+    const m = u.match(/^(?:https?:\/\/|git@)[^/:]+[/:](.+)$/);
+    return m ? m[1] : u;
+}
+
+function extWeb(url) {
+    const u = String(url || '').trim().replace(/\.git\/?$/, '');
+    const m = u.match(/^git@([^:]+):(.+)$/);
+    if (m) return `https://${m[1]}/${m[2]}`;
+    return /^https?:\/\//.test(u) ? u : '';
+}
+
+async function extLoad() {
+    const gen = ++ext.gen;
+    $('#rs_panel .rs_ext').html('<div class="rs_empty">正在读插件列表…</div>');
+    let list = [];
+    try {
+        const r = await fetch('/api/extensions/discover', { headers: ctx().getRequestHeaders() });
+        if (r.ok) list = await r.json();
+    } catch { }
+    const items = await Promise.all((Array.isArray(list) ? list : [])
+        .filter(x => x && x.type !== 'system' && String(x.name || '').startsWith('third-party/'))
+        .map(async x => {
+            const folder = String(x.name).slice('third-party/'.length);
+            let man = null;
+            try { man = JSON.parse(await loText(`/scripts/extensions/${x.name}/manifest.json`)); } catch { }
+            return { folder, global: x.type === 'global', title: String(man?.display_name || folder), ver: String(man?.version || ''), author: String(man?.author || '') };
+        }));
+    if (gen !== ext.gen) return;
+    ext.list = items.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+    extRender();
+    extCheck(false);
+}
+
+async function extCheck(force) {
+    const gen = ext.gen;
+    const todo = ext.list.filter(x => force || !ext.info[x.folder]);
+    todo.forEach(x => { ext.info[x.folder] = { ...ext.info[x.folder], checking: true }; });
+    extRenderList();
+    let i = 0;
+    const one = async () => {
+        while (i < todo.length) {
+            const x = todo[i++];
+            const r = await apiPost('/api/extensions/version', { extensionName: x.folder, global: x.global });
+            let d = null;
+            try { d = r?.ok ? await r.json() : null; } catch { }
+            ext.info[x.folder] = d ? { url: d.remoteUrl || '', branch: d.currentBranchName || '', hash: d.currentCommitHash || '', up: !!d.isUpToDate } : { failed: true };
+            if (gen === ext.gen) extRenderList();
+        }
+    };
+    await Promise.all(Array.from({ length: EXT_CHECK_AT_ONCE }, one));
+}
+
+function extRender() {
+    $('#rs_panel .rs_ext').html(`
+<div class="rs_bar rs_ext_head"><input type="search" class="text_pole rs_ext_q" placeholder="搜插件名或仓库名" value="${escapeHtml(ext.q)}"><span class="rs_icon rs_ext_check fa-solid fa-rotate" title="重新检查更新"></span></div>
+<div class="rs_ext_top"></div>
+<div class="rs_pz_list rs_ext_list"></div>`);
+    extRenderList();
+}
+
+function extRenderList() {
+    const $box = $('#rs_panel .rs_ext');
+    if (!$box.length) return;
+    const news = ext.list.filter(x => ext.info[x.folder]?.up === false);
+    $box.find('.rs_ext_top').html(`${ext.reload ? '<div class="rs_ext_reload">改动要刷新页面才生效<span class="rs_pz_card_btn rs_ext_reload_btn">刷新</span></div>' : ''}${news.length ? `<div class="rs_ext_reload">${news.length} 个插件有更新<span class="rs_pz_card_btn rs_ext_all">全部更新</span></div>` : ''}`);
+    const q = ext.q.trim().toLowerCase();
+    const shown = ext.list.filter(x => !q || [x.title, x.folder, extRepo(ext.info[x.folder]?.url)].some(t => t.toLowerCase().includes(q)));
+    $box.find('.rs_ext_list').html(shown.map(x => {
+        const f = ext.info[x.folder] || {};
+        const repo = extRepo(f.url);
+        const web = extWeb(f.url);
+        const base = repo.split('/').pop();
+        const state = ext.busy[x.folder] || (f.checking ? '检查中…' : f.failed ? '查不到版本' : f.up === false ? '有更新' : f.up ? '已最新' : '');
+        const sub = [
+            repo ? (web ? `<a href="${escapeHtml(web)}" target="_blank" rel="noopener">${escapeHtml(repo)}</a>` : escapeHtml(repo)) : '',
+            !repo || base !== x.folder ? `文件夹 ${escapeHtml(x.folder)}` : '',
+            x.ver ? `v${escapeHtml(x.ver)}` : '',
+            x.global ? '全局' : '',
+        ].filter(Boolean).join(' · ');
+        return `<div class="rs_pz_row rs_ext_row" data-n="${escapeHtml(x.folder)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.title)}</span>${state ? `<span class="rs_pz_cat_tag${f.up === false && !ext.busy[x.folder] ? ' rs_ext_new' : ''}">${state}</span>` : ''}</div><div class="rs_pz_pv">${sub}</div></div>${f.up === true || ext.busy[x.folder] ? '' : '<span class="rs_pz_card_btn" data-a="up">更新</span>'}<span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
+    }).join('') || `<div class="rs_empty">${ext.list.length ? '没有搜到' : '没有装第三方插件，或者读不到插件列表'}</div>`);
+}
+
+async function extUpdate(x) {
+    ext.busy[x.folder] = '正在更新…';
+    extRenderList();
+    const r = await apiPost('/api/extensions/update', { extensionName: x.folder, global: x.global });
+    let d = null;
+    try { d = r?.ok ? await r.json() : null; } catch { }
+    delete ext.busy[x.folder];
+    if (!d) {
+        extRenderList();
+        toastr.error(`「${x.title}」更新失败${r ? `（${r.status}）` : ''}`);
+        return false;
+    }
+    ext.info[x.folder] = { ...ext.info[x.folder], up: true, hash: d.shortCommitHash || ext.info[x.folder]?.hash };
+    if (!d.isUpToDate) ext.reload = true;
+    extRenderList();
+    return true;
+}
+
+async function extUpdateAll() {
+    const todo = ext.list.filter(x => ext.info[x.folder]?.up === false && !ext.busy[x.folder]);
+    let n = 0;
+    for (const x of todo) if (await extUpdate(x)) n++;
+    if (n) toastr.success(`更新了 ${n} 个插件，刷新页面后生效`);
+}
+
+async function extInstall(d) {
+    if (!d?.url) return false;
+    const r = await apiPost('/api/extensions/install', { url: d.url, global: !!d.global, branch: d.branch || undefined });
+    if (!r?.ok) return false;
+    ext.reload = true;
+    toastr.info('装回来了，刷新页面后生效');
+    return true;
+}
+
+async function extAct(folder, a) {
+    const x = ext.list.find(y => y.folder === folder);
+    if (!x || ext.busy[folder]) return;
+    if (a === 'up') {
+        if (await extUpdate(x)) toastr.success(`「${x.title}」已更新，刷新页面后生效`);
+        return;
+    }
+    const f = ext.info[folder] || {};
+    const msg = f.url
+        ? `删除插件「${x.title}」？仓库地址会先放进回收站，在回收站点恢复会重新安装（插件自己的设置不会删）。`
+        : `删除插件「${x.title}」？它读不到仓库地址，删了没法从回收站装回来。`;
+    if (!(await askConfirm(msg))) return;
+    if (f.url && !(await binAdd({ type: 'ext', label: x.title, sub: extRepo(f.url), data: { url: f.url, branch: f.branch, global: x.global } }))) return toastr.error('没放进回收站，没删');
+    ext.busy[folder] = '正在删除…';
+    extRenderList();
+    const r = await apiPost('/api/extensions/delete', { extensionName: folder, global: x.global });
+    delete ext.busy[folder];
+    if (!r?.ok) {
+        extRenderList();
+        return toastr.error(`「${x.title}」删除失败${r ? `（${r.status}）` : ''}`);
+    }
+    ext.list = ext.list.filter(y => y !== x);
+    delete ext.info[folder];
+    ext.reload = true;
+    extRenderList();
+    toastr.success(`「${x.title}」已删除`);
+}
+
 async function binRestore(x) {
     const d = x.data;
     const c = ctx();
     if (x.type === 'theme') return thRestore(d);
+    if (x.type === 'ext') return extInstall(d);
     if (x.type === 'preset') return presetRestore(d);
     if (x.type === 'extset') {
         if (Object.hasOwn(c.extensionSettings, d.key)) {
@@ -12286,6 +12441,7 @@ const LOADERS = {
         return { kind: 'tree', subtitle: character.name, character, avatar: character.avatar, cur, initial: '' };
     },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
+    ext: async () => ({ kind: 'ext', subtitle: '更新、删除第三方插件', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
 
@@ -12676,6 +12832,14 @@ function bindPanelEvents() {
             bin.type = this.dataset.t;
             binRender();
         })
+        .on('click', '#rs_panel .rs_ext_list [data-a]', function () { extAct(this.closest('[data-n]').dataset.n, this.dataset.a); })
+        .on('input', '#rs_panel .rs_ext_q', function () {
+            ext.q = this.value;
+            extRenderList();
+        })
+        .on('click', '#rs_panel .rs_ext_all', extUpdateAll)
+        .on('click', '#rs_panel .rs_ext_check', () => extCheck(true))
+        .on('click', '#rs_panel .rs_ext_reload_btn', () => location.reload())
         .on('click', '#rs_panel .rs_bin_clear', async () => {
             if (!(await askConfirm('清空回收站？里面的东西就真的找不回来了'))) return;
             await idbPut(BIN_KEY, []);
