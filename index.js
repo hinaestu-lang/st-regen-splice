@@ -603,6 +603,15 @@ function updateAllVersionChips() {
     favMarksSoon();
 }
 
+let chipsAllTimer = 0;
+function updateAllSoon() {
+    clearTimeout(chipsAllTimer);
+    chipsAllTimer = setTimeout(() => {
+        updateAllVersionChips();
+        indentSplitAll();
+    }, 250);
+}
+
 function updateChipsById(id) {
     const el = Number.isInteger(Number(id)) ? mesEl(Number(id)) : null;
     if (el) updateChipsOf(el);
@@ -3516,6 +3525,7 @@ const PANEL_LABELS = {
 
 function ensureShell() {
     if ($('#rs_overlay').length) return;
+    document.body.classList.add('rs_open');
     $('body').append(`
 <div id="rs_overlay">
   <div id="rs_panel">
@@ -4226,6 +4236,7 @@ async function closePanel(force = false, keepDraft = false) {
     shrinkEditor();
     focusedEditor = null;
     $('#rs_overlay').remove();
+    document.body.classList.remove('rs_open');
 }
 
 let saving = false;
@@ -6029,7 +6040,8 @@ let noteTouch = null;
 let noteSkip = 0;
 let noteWas = null;
 document.addEventListener('scroll', e => {
-    if (!$(e.target).closest?.('#rs_note').length) noteHide();
+    const n = document.getElementById('rs_note');
+    if (n && !n.contains(e.target)) noteHide();
 }, true);
 
 function noteRevert(field, a, b, old) {
@@ -9018,6 +9030,14 @@ async function wlSheet(e) {
 
 function welcomeSortAll() {
     document.querySelectorAll('#chat .welcomePanel').forEach(welcomeSortPanel);
+    welcomeAsstMark();
+}
+
+function welcomeAsstMark() {
+    const chat = chatEl();
+    if (!chat) return;
+    const home = !!chat.querySelector(':scope > .welcomePanel, :scope > .mes .welcomePanel');
+    for (const m of chat.children) if (m.classList.contains('mes')) m.classList.toggle('rs_wl_asst', home && !m.querySelector('.welcomePanel'));
 }
 
 function fastSetTrunc(n) {
@@ -9042,6 +9062,8 @@ function fastApply() {
 }
 
 let fastTimer = 0;
+const FAST_CHUNK = 30;
+const FAST_GAP = 600;
 
 function fastFill() {
     clearTimeout(fastTimer);
@@ -9057,12 +9079,19 @@ function fastFill() {
     }
     const fromBottom = el.scrollHeight - el.scrollTop;
     const before = el.scrollTop;
-    btn.click();
+    const pu = ctx().powerUserSettings;
+    const keep = pu?.chat_truncation;
+    if (pu) pu.chat_truncation = FAST_CHUNK;
+    try {
+        btn.click();
+    } finally {
+        if (pu) pu.chat_truncation = keep;
+    }
     el.scrollTop = el.scrollHeight - fromBottom;
     if (el.scrollTop !== before) scr.fixing = true;
     scr.top = el.scrollTop;
     anc.st = el.scrollTop;
-    fastTimer = setTimeout(fastFill, 150);
+    fastTimer = setTimeout(fastFill, FAST_GAP);
 }
 
 const INDENT_INLINE = /^(?:BR|SPAN|EM|STRONG|I|B|U|S|Q|CODE|A|FONT|SMALL|SUB|SUP|MARK|DEL|INS|RUBY|RT|RP|IMG|ABBR|CITE|DFN|KBD|SAMP|VAR|TIME|WBR)$/;
@@ -9072,8 +9101,11 @@ function indentOn() {
     return !!p && parseFloat(getComputedStyle(p).textIndent) !== 0;
 }
 
+const indentDone = new WeakSet();
+
 function indentSplitIn(box, on = indentOn()) {
     if (!box || !on) return;
+    indentDone.add(box);
     for (const p of box.querySelectorAll('p')) {
         if (!p.querySelector(':scope > br') || p.closest('pre, code, table, iframe')) continue;
         if ([...p.children].some(el => !INDENT_INLINE.test(el.tagName))) continue;
@@ -9101,7 +9133,7 @@ function indentSplitIn(box, on = indentOn()) {
 
 function indentSplitAll() {
     if (!indentOn()) return;
-    document.querySelectorAll('#chat .mes_text').forEach(box => indentSplitIn(box, true));
+    document.querySelectorAll('#chat .mes_text').forEach(box => { if (!indentDone.has(box)) indentSplitIn(box, true); });
 }
 
 function tySlide(el, done) {
@@ -14977,16 +15009,13 @@ jQuery(() => {
         .forEach(e => c.eventSource.on(e, id => setTimeout(() => updateChipsById(id), 0)));
     [ev.MESSAGE_DELETED, ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
         .filter(Boolean)
-        .forEach(e => c.eventSource.on(e, () => setTimeout(updateAllVersionChips, 0)));
+        .forEach(e => c.eventSource.on(e, updateAllSoon));
     [ev.MESSAGE_DELETED, ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED, ev.CHAT_LOADED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, () => { scr.navAt = Date.now(); }));
     [ev.CHARACTER_MESSAGE_RENDERED, ev.USER_MESSAGE_RENDERED, ev.MESSAGE_SWIPED, ev.MESSAGE_UPDATED, ev.MESSAGE_EDITED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, id => setTimeout(() => indentSplitIn(document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)), 0)));
-    [ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
-        .filter(Boolean)
-        .forEach(e => c.eventSource.on(e, () => setTimeout(indentSplitAll, 50)));
     fastApply();
     if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, () => {
         clearTimeout(fastTimer);
@@ -14995,6 +15024,7 @@ jQuery(() => {
     const chatBoxW = document.getElementById('chat');
     if (chatBoxW) new MutationObserver(muts => {
         if (muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.('.welcomePanel, .recentChat') || n.querySelector?.('.welcomePanel'))))) setTimeout(welcomeSortAll, 0);
+        welcomeAsstMark();
     }).observe(chatBoxW, { childList: true });
     setTimeout(welcomeSortAll, 500);
     document.body.classList.toggle('rs_wl_noasst', !!settings().welcomeNoAsst);

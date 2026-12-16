@@ -2358,7 +2358,7 @@
     0%, 30% { background: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, transparent); }
 }
 
-body:has(#rs_overlay) #rs_jump {
+body.rs_open #rs_jump {
     display: none;
 }
 
@@ -4656,6 +4656,6 @@ body > #rs_cp {
     opacity: .5;
 }
 
-body.rs_wl_noasst #chat:has(.welcomePanel) > .mes:not(:has(.welcomePanel)) {
+body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     display: none !important;
 }
