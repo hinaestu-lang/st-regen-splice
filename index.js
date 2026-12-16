@@ -9850,7 +9850,7 @@ ${types.length > 1 ? `<div class="rs_pz_cats rs_on">${['', ...types].map(t => `<
 }
 
 const EXT_CHECK_AT_ONCE = 3;
-const ext = { list: [], info: {}, busy: {}, q: '', reload: false, gen: 0 };
+const ext = { list: [], info: {}, busy: {}, q: '', reload: false, gen: 0, tab: 'list' };
 
 function extRepo(url) {
     const u = String(url || '').trim().replace(/\.git\/?$/, '').replace(/\/$/, '');
@@ -9908,7 +9908,12 @@ async function extCheck(force) {
 }
 
 function extRender() {
-    $('#rs_panel .rs_ext').html(`
+    const tabs = `<div class="rs_rx_tabs rs_ext_tabs"><span data-t="list" class="${ext.tab === 'list' ? 'rs_on' : ''}">已装插件</span><span data-t="lo" class="${ext.tab === 'lo' ? 'rs_on' : ''}">删掉的插件留下的数据</span></div>`;
+    if (ext.tab === 'lo') {
+        $('#rs_panel .rs_ext').html(`${tabs}<div class="rs_ext_lo"><div class="rs_set_note">找出酒馆设置和浏览器存储里，没有已装插件或酒馆助手脚本在用的数据。</div><div class="menu_button rs_lo_scan">${lo.scan ? '重新扫描' : '扫描'}</div><div class="rs_lo"></div></div>`);
+        return loRender();
+    }
+    $('#rs_panel .rs_ext').html(`${tabs}
 <div class="rs_bar rs_ext_head"><input type="search" class="text_pole rs_ext_q" placeholder="搜插件名或仓库名" value="${escapeHtml(ext.q)}"><span class="rs_icon rs_ext_check fa-solid fa-rotate" title="重新检查更新"></span></div>
 <div class="rs_ext_top"></div>
 <div class="rs_pz_list rs_ext_list"></div>`);
@@ -12514,7 +12519,7 @@ const LOADERS = {
         return { kind: 'tree', subtitle: character.name, character, avatar: character.avatar, cur, initial: '' };
     },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
-    ext: async () => ({ kind: 'ext', subtitle: '更新、删除第三方插件', initial: '' }),
+    ext: async () => ({ kind: 'ext', subtitle: '更新、删除插件，清理残留', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
 
@@ -12913,6 +12918,15 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ext_all', extUpdateAll)
         .on('click', '#rs_panel .rs_ext_check', () => extCheck(true))
         .on('click', '#rs_panel .rs_ext_reload_btn', () => location.reload())
+        .on('click', '#rs_panel .rs_ext_tabs span', function () {
+            ext.tab = this.dataset.t;
+            extRender();
+        })
+        .on('click', '#rs_panel .rs_ext .rs_lo_scan', loScan)
+        .on('click', '#rs_panel .rs_ext .rs_lo_act', function () {
+            const row = $(this).closest('.rs_lo_row')[0];
+            loAct(this.dataset.a, row.dataset.src, row.dataset.key);
+        })
         .on('click', '#rs_panel .rs_bin_clear', async () => {
             if (!(await askConfirm('清空回收站？里面的东西就真的找不回来了'))) return;
             await idbPut(BIN_KEY, []);
@@ -15193,10 +15207,6 @@ function renderSettings() {
       
       <div class="menu_button rs_cc_load">聊天文件管理</div>
       <div class="rs_cc"></div>
-      <div class="rs_set_h">已删插件的残留</div>
-      <div class="rs_set_note">找出酒馆设置和浏览器存储里，没有已装插件或酒馆助手脚本在用的数据。</div>
-      <div class="menu_button rs_lo_scan">扫描</div>
-      <div class="rs_lo"></div>
 </div>`);
 
     $('#rs_panel .rs_set input[data-look]').on('input', function () {
@@ -15374,12 +15384,6 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
     });
     $('#rs_panel .rs_cc_load').on('click', ccLoad);
-    $('#rs_panel .rs_lo_scan').on('click', loScan);
-    $('#rs_panel .rs_lo').on('click', '.rs_lo_act', function () {
-        const row = $(this).closest('.rs_lo_row')[0];
-        loAct(this.dataset.a, row.dataset.src, row.dataset.key);
-    });
-    loRender();
     $('#rs_panel .rs_cc').on('click', '.rs_cc_row', function (e) {
         const k = this.dataset.k;
         if ($(e.target).closest('.rs_cc_rename').length) return ccRename(k);

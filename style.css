@@ -4997,3 +4997,28 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     padding-inline: 6px;
     font-size: 12px;
 }
+
+#rs_panel .rs_ext_tabs {
+    flex: none;
+    margin: 8px 12px 0;
+}
+
+#rs_panel .rs_ext_tabs span {
+    flex: 1;
+    text-align: center;
+}
+
+#rs_panel .rs_ext_lo {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 20px;
+}
+
+#rs_panel .rs_ext_lo > .menu_button {
+    align-self: flex-start;
+    margin: 0;
+}
