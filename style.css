@@ -4655,3 +4655,7 @@ body > #rs_cp {
     text-align: center;
     opacity: .5;
 }
+
+body.rs_wl_noasst #chat:has(.welcomePanel) > .mes:not(:has(.welcomePanel)) {
+    display: none !important;
+}

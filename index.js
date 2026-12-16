@@ -58,6 +58,7 @@ const DEFAULTS = {
     jumpGuard: true,
     fmtFix: true,
     welcomeSort: true,
+    welcomeNoAsst: true,
     fastOpen: true,
     fastFirst: 8,
     fastTarget: 0,
@@ -14684,6 +14685,7 @@ function renderSettings() {
       <div class="rs_set_h">自动重试</div>
       <label class="checkbox_label"><input type="checkbox" id="rs_fast_on"> 快速打开聊天：先只显示最近 <input type="number" id="rs_fast_first" class="text_pole" min="2" max="100" step="1" style="width:4em;display:inline-block;margin:0 4px"> 楼，其余的在后台一点点补到 <input type="number" id="rs_fast_target" class="text_pole" min="0" max="2000" step="10" style="width:5em;display:inline-block;margin:0 4px"> 楼（0 = 全部），看的位置不会跳</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_wsort_on"> 欢迎页最近聊天按角色归到一起，同名角色按 1、2、3 排</label>
+      <label class="checkbox_label"><input type="checkbox" id="rs_wasst_on"> 欢迎页不显示助手那条消息</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
@@ -14805,6 +14807,11 @@ function renderSettings() {
         settings().welcomeSort = this.checked;
         ctx().saveSettingsDebounced();
         if (this.checked) welcomeSortAll();
+    });
+    $('#rs_wasst_on').prop('checked', s.welcomeNoAsst).on('change', function () {
+        settings().welcomeNoAsst = this.checked;
+        document.body.classList.toggle('rs_wl_noasst', this.checked);
+        ctx().saveSettingsDebounced();
     });
     $('#rs_fmt_on').prop('checked', s.fmtFix).on('change', function () {
         settings().fmtFix = this.checked;
@@ -14990,6 +14997,7 @@ jQuery(() => {
         if (muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.('.welcomePanel, .recentChat') || n.querySelector?.('.welcomePanel'))))) setTimeout(welcomeSortAll, 0);
     }).observe(chatBoxW, { childList: true });
     setTimeout(welcomeSortAll, 500);
+    document.body.classList.toggle('rs_wl_noasst', !!settings().welcomeNoAsst);
     if (ev.CHAT_CHANGED) {
         c.eventSource.on(ev.CHAT_CHANGED, () => {
             branchInfo = null;
