@@ -9040,6 +9040,7 @@ function welcomeAsstMark() {
     const chat = chatEl();
     if (!chat) return;
     const home = !!chat.querySelector(':scope > .welcomePanel, :scope > .mes .welcomePanel');
+    if (!home && !chat.querySelector(':scope > .rs_wl_asst')) return;
     for (const m of chat.children) if (m.classList.contains('mes')) m.classList.toggle('rs_wl_asst', home && !m.querySelector('.welcomePanel'));
 }
 
