@@ -8248,14 +8248,13 @@ async function bzNew() {
 
 function bzWrite(text) {
     const $ta = $('#customCSS');
-    if ($ta.length) {
-        $ta.val(text).trigger('input');
-        return;
-    }
+    if ($ta.length) $ta.val(text).trigger('input').trigger('change');
     const p = ctx().powerUserSettings;
-    if (p) p.custom_css = text;
+    if (p && lf(p.custom_css ?? '') !== lf(text)) {
+        p.custom_css = text;
+        bzStyle(text);
+    }
     ctx().saveSettingsDebounced();
-    bzStyle(text);
 }
 
 async function bzSave() {
@@ -8266,6 +8265,7 @@ async function bzSave() {
     if (!(await binAdd({ type: 'css', label: '自定义 CSS', sub: `${cur.length} 字`, data: { css: cur } }))) return toastr.error('没能备份原来的 CSS，为了安全没有保存');
     if (bzLiveCss() !== cur) return toastr.warning('备份期间自定义 CSS 已改变，没有覆盖');
     bzWrite(text);
+    if (bzLiveCss() !== lf(text)) return toastr.error('酒馆没有收下这次的 CSS，没保存成功');
     bz.orig = bzLiveCss();
     bz.base = text;
     bzBar();
@@ -9283,7 +9283,7 @@ function tfAdd(input, fallbackName) {
 }
 
 function tfDel(name) {
-    idbUpdate('localFonts', list => list.filter(x => x?.name !== name)).catch(() => { });
+    idbUpdate('localFonts', list => (list || []).filter(x => x?.name !== name)).then(tfLocalApply).catch(() => { });
     const hit = it => (/^@import/i.test(it.head)
         ? tfFamilyFromUrl(it.head.match(/url\(\s*["']?([^"')]+)/i)?.[1] || '').includes(name)
         : new RegExp(`font-family\\s*:\\s*["']?${tyEsc(name)}["']?\\s*;`, 'i').test(it.text));
@@ -9335,27 +9335,41 @@ async function tfUpload(file) {
 
 async function tfLocalPut(name, buf) {
     try {
-        const face = new FontFace(name, buf);
-        await face.load();
-        document.fonts.add(face);
+        await new FontFace(name, buf).load();
     } catch (e) {
         console.error('[重生成拼接] 字体加载失败', e);
         return false;
     }
-    return !!await idbUpdate('localFonts', list => [...list.filter(x => x?.name !== name), { name, buf }]);
+    const list = await idbUpdate('localFonts', list => [...(list || []).filter(x => x?.name !== name), { name, buf }]);
+    if (!list) return false;
+    tfLocalApply(list);
+    return true;
+}
+
+let tfLocalUrls = [];
+
+function tfLocalApply(list) {
+    tfLocalUrls.forEach(u => URL.revokeObjectURL(u));
+    tfLocalUrls = [];
+    const css = (Array.isArray(list) ? list : []).filter(f => f?.name && f.buf).map(f => {
+        const url = URL.createObjectURL(new Blob([f.buf]));
+        tfLocalUrls.push(url);
+        return `@font-face {\n  font-family: "${String(f.name).replace(/["\\]/g, '')}";\n  src: url("${url}");\n  font-display: swap;\n}`;
+    }).join('\n');
+    let el = document.getElementById('rs_local_fonts');
+    if (!css) return el?.remove();
+    if (!el) {
+        el = document.createElement('style');
+        el.id = 'rs_local_fonts';
+    }
+    el.textContent = css;
+    document.head.append(el);
 }
 
 async function tfLocalLoad() {
     let list = [];
     try { list = await idbGet('localFonts'); } catch { return; }
-    for (const f of list) {
-        if (!f?.name || !f.buf) continue;
-        try {
-            const face = new FontFace(f.name, f.buf);
-            await face.load();
-            document.fonts.add(face);
-        } catch { }
-    }
+    tfLocalApply(list);
 }
 
 const LIB_PREVIEW = 60;
