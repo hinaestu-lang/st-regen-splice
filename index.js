@@ -8881,13 +8881,55 @@ function tyMark(el) {
     tyRender();
 }
 
+const INDENT_INLINE = /^(?:BR|SPAN|EM|STRONG|I|B|U|S|Q|CODE|A|FONT|SMALL|SUB|SUP|MARK|DEL|INS|RUBY|RT|RP|IMG|ABBR|CITE|DFN|KBD|SAMP|VAR|TIME|WBR)$/;
+
+function indentOn() {
+    const p = document.querySelector('#chat .mes_text p');
+    return !!p && parseFloat(getComputedStyle(p).textIndent) !== 0;
+}
+
+function indentSplitIn(box, on = indentOn()) {
+    if (!box || !on) return;
+    for (const p of box.querySelectorAll('p')) {
+        if (!p.querySelector(':scope > br') || p.closest('pre, code, table, iframe')) continue;
+        if ([...p.children].some(el => !INDENT_INLINE.test(el.tagName))) continue;
+        const parts = [];
+        let cur = [];
+        for (const node of [...p.childNodes]) {
+            if (node.nodeName === 'BR') {
+                parts.push(cur);
+                cur = [];
+            } else cur.push(node);
+        }
+        parts.push(cur);
+        if (parts.length < 2) continue;
+        const ps = parts.map(nodes => {
+            const np = p.cloneNode(false);
+            np.dataset.rsLine = '1';
+            if (nodes[0]?.nodeType === 3) nodes[0].nodeValue = nodes[0].nodeValue.replace(/^\n/, '');
+            if (nodes.some(n => n.nodeType !== 3 || n.nodeValue.trim())) np.append(...nodes);
+            else np.append(document.createElement('br'));
+            return np;
+        });
+        p.replaceWith(...ps);
+    }
+}
+
+function indentSplitAll() {
+    if (!indentOn()) return;
+    document.querySelectorAll('#chat .mes_text').forEach(box => indentSplitIn(box, true));
+}
+
 function tySlide(el, done) {
     const lab = el.closest('.rs_ty_sl');
     const val = `${+Number(el.value).toFixed(3)}${lab.dataset.u}`;
     tySet(lab.dataset.k, val, true);
     $(lab).find('b').text(val);
     if (!$(lab).find('.rs_ty_clr').length) $(lab).append(`<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${lab.dataset.k}" title="恢复默认"></span>`);
-    if (done) bz.varLive = false;
+    if (done) {
+        bz.varLive = false;
+        if (lab.dataset.k === 'indent') setTimeout(indentSplitAll, 50);
+    }
 }
 
 function tyPickColor(el) {
@@ -14714,6 +14756,12 @@ jQuery(() => {
     [ev.MESSAGE_DELETED, ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED, ev.CHAT_LOADED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, () => { scr.navAt = Date.now(); }));
+    [ev.CHARACTER_MESSAGE_RENDERED, ev.USER_MESSAGE_RENDERED, ev.MESSAGE_SWIPED, ev.MESSAGE_UPDATED, ev.MESSAGE_EDITED]
+        .filter(Boolean)
+        .forEach(e => c.eventSource.on(e, id => setTimeout(() => indentSplitIn(document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)), 0)));
+    [ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
+        .filter(Boolean)
+        .forEach(e => c.eventSource.on(e, () => setTimeout(indentSplitAll, 50)));
     if (ev.CHAT_CHANGED) {
         c.eventSource.on(ev.CHAT_CHANGED, () => {
             branchInfo = null;
