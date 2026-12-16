@@ -8882,15 +8882,16 @@ function tyMark(el) {
     tyRender();
 }
 
+const wlOpen = new Set();
+
 function welcomeSortPanel(panel) {
     if (!settings().welcomeSort || !panel) return;
     const first = panel.querySelector('.recentChat');
     const list = first?.parentElement;
     if (!list) return;
     const items = [...list.children].filter(el => el.classList.contains('recentChat'));
-    if (items.length < 2 || list.dataset.rsSorted === String(items.length)) return;
+    if (!items.length || list.dataset.rsSorted === String(items.length)) return;
     const c = ctx();
-    const visible = items.filter(el => !el.classList.contains('hidden')).length;
     const pinned = el => el.classList.contains('pinned') || !!el.querySelector('.pinned, .pinChat.active, .pinChat.pinned');
     const info = el => {
         const avatar = el.getAttribute('data-avatar') || '';
@@ -8899,13 +8900,13 @@ function welcomeSortPanel(panel) {
         const grp = group ? (c.groups || []).find(x => String(x.id) === group) : null;
         const name = String(ch?.name || grp?.name || avatar || group).trim();
         const num = Number(avatar.match(/(\d+)\.[a-z0-9]+$/i)?.[1] || 0);
-        return { el, key: group ? `g:${group}` : `c:${avatar}`, name, num, avatar };
+        return { el, key: (pinned(el) ? 'p|' : '') + (group ? `g:${group}` : `c:${avatar}`), name, num };
     };
-    const order = (rows) => {
+    const order = rows => {
         const clusters = new Map();
         rows.forEach((r, i) => {
-            const cname = r.key.startsWith('g:') ? r.key : `n:${r.name}`;
-            if (!clusters.has(cname)) clusters.set(cname, { at: i, ents: new Map() });
+            const cname = r.key.includes('g:') ? r.key : `n:${r.name}`;
+            if (!clusters.has(cname)) clusters.set(cname, { ents: new Map() });
             const cl = clusters.get(cname);
             if (!cl.ents.has(r.key)) cl.ents.set(r.key, { at: i, num: r.num, rows: [] });
             cl.ents.get(r.key).rows.push(r);
@@ -8913,34 +8914,56 @@ function welcomeSortPanel(panel) {
         const out = [];
         for (const cl of clusters.values()) {
             const ents = [...cl.ents.values()].sort((a, b) => a.num - b.num || a.at - b.at);
-            ents.forEach((e, idx) => e.rows.forEach(r => { r.no = ents.length > 1 ? idx + 1 : 0; out.push(r); }));
+            ents.forEach((e, idx) => e.rows.forEach((r, k) => {
+                r.no = ents.length > 1 ? idx + 1 : 0;
+                r.child = k > 0;
+                r.count = e.rows.length;
+                out.push(r);
+            }));
         }
         return out;
     };
     const rows = items.map(info);
     const sorted = [...order(rows.filter(r => pinned(r.el))), ...order(rows.filter(r => !pinned(r.el)))];
-    const expanded = !!panel.querySelector('button.showMoreChats.rotated');
-    sorted.forEach((r, i) => {
-        list.appendChild(r.el);
-        if (!expanded) r.el.classList.toggle('hidden', i >= visible);
-        r.el.querySelector('.rs_wl_no')?.remove();
-        if (!r.no) return;
-        const nameEl = [...r.el.querySelectorAll('*')].reverse().find(e => !e.children.length && e.textContent.trim() === r.name);
-        if (nameEl) nameEl.insertAdjacentHTML('beforeend', `<small class="rs_wl_no">#${r.no}</small>`);
-    });
-    list.dataset.rsSorted = String(items.length);
-    if (!panel.dataset.rsMore) {
-        panel.dataset.rsMore = '1';
-        panel.addEventListener('click', e => {
-            const btn = e.target.closest?.('button.showMoreChats');
-            if (!btn || !settings().welcomeSort) return;
-            e.stopPropagation();
-            const open = !btn.classList.contains('rotated');
-            const all = [...list.children].filter(el => el.classList.contains('recentChat'));
-            all.forEach((el, i) => el.classList.toggle('hidden', !open && i >= visible));
-            btn.classList.toggle('rotated', open);
-        }, true);
+    for (const r of sorted) {
+        const el = r.el;
+        list.appendChild(el);
+        el.classList.remove('hidden');
+        el.querySelectorAll('.rs_wl_no, .rs_wl_more').forEach(x => x.remove());
+        const nameEl = el.querySelector('.rs_wl_name') || [...el.querySelectorAll('*')].reverse().find(e => !e.children.length && e.textContent.trim() === r.name);
+        if (nameEl && !nameEl.classList.contains('rs_wl_name')) {
+            nameEl.classList.add('rs_wl_name');
+            const dash = nameEl.nextSibling;
+            if (dash?.nodeType === 3 && /^\s*[–—-]\s*$/.test(dash.nodeValue)) {
+                const span = document.createElement('span');
+                span.className = 'rs_wl_dash';
+                span.textContent = dash.nodeValue;
+                dash.replaceWith(span);
+            }
+        }
+        el.dataset.rsKey = r.key;
+        el.classList.toggle('rs_wl_child', r.child);
+        el.classList.toggle('rs_wl_fold', r.child && !wlOpen.has(r.key));
+        if (nameEl && r.no) nameEl.insertAdjacentHTML('beforeend', `<small class="rs_wl_no">#${r.no}</small>`);
+        if (!r.child && r.count > 1 && nameEl) {
+            const open = wlOpen.has(r.key);
+            const btn = document.createElement('span');
+            btn.className = 'rs_wl_more';
+            btn.setAttribute('role', 'button');
+            btn.textContent = `${open ? '收起' : `还有 ${r.count - 1} 个`} ${open ? '▴' : '▾'}`;
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (wlOpen.has(r.key)) wlOpen.delete(r.key);
+                else wlOpen.add(r.key);
+                list.dataset.rsSorted = '';
+                welcomeSortPanel(panel);
+            });
+            nameEl.parentElement.appendChild(btn);
+        }
     }
+    panel.querySelectorAll('button.showMoreChats').forEach(b => { b.style.display = 'none'; });
+    list.dataset.rsSorted = String(items.length);
 }
 
 function welcomeSortAll() {

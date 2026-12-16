@@ -4496,3 +4496,29 @@ body > #rs_cp {
     opacity: .7;
     background: rgba(127, 127, 127, .2);
 }
+
+.recentChat.rs_wl_fold {
+    display: none !important;
+}
+
+.recentChat.rs_wl_child {
+    margin-left: 18px;
+}
+
+.recentChat.rs_wl_child .rs_wl_name,
+.recentChat.rs_wl_child .rs_wl_dash,
+.recentChat.rs_wl_child .avatar {
+    display: none !important;
+}
+
+.recentChat .rs_wl_more {
+    flex: none;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: .75em;
+    font-weight: normal;
+    white-space: nowrap;
+    background: rgba(127, 127, 127, .18);
+    cursor: pointer;
+}
