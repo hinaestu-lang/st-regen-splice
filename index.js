@@ -8468,7 +8468,7 @@ const TY_MD = [['act', '斜体', '*星号*包着的字', ':is(em, i)'], ['bold',
 const tyFontKey = r => r === 'title' ? 'font-title' : `${r}-font`;
 const TY_THINK_MARKS = ['（）', '()', '【】', '[]', '〈〉', '《》'];
 const TY_SAY_MARKS = ['「」', '『』'];
-const TY_SLIDERS = [['size', '字号', 8, 36, 1, 'px', 16], ['lh', '行高', 0.8, 3, 0.05, '', 1.5], ['gap', '段间距', 0, 3, 0.05, 'em', 0.5], ['indent', '首行缩进', -2, 4, 0.25, 'em', 0], ['ls', '字间距', -0.15, 0.3, 0.01, 'em', 0]];
+const TY_STEPS = [['size', '字号', 8, 36, 1, 'px', 16], ['lh', '行高', 0.8, 3, 0.1, '', 1.5], ['gap', '段间距', 0, 3, 0.25, 'em', 0.5], ['indent', '首行缩进', -2, 4, 0.5, 'em', 0], ['ls', '字间距', -0.1, 0.3, 0.02, 'em', 0]];
 const TY_PARAGRAPH = { 'font-size': '字号', 'line-height': '行高', margin: '段间距', 'margin-block': '段间距', 'margin-top': '上段距', 'margin-bottom': '下段距', 'margin-block-start': '上段距', 'margin-block-end': '下段距', 'text-indent': '首行缩进', 'letter-spacing': '字间距', 'word-spacing': '词间距', 'text-align': '对齐' };
 const TY_INLINE_TEXT = { 'font-weight': '字重', 'font-style': '字形', 'text-decoration': '装饰线', 'text-decoration-line': '装饰线', 'text-transform': '文字变换' };
 const TF_PROPERTIES = { font: '字体简写', 'font-family': '字体' };
@@ -8591,18 +8591,47 @@ function tyRewrapAll() {
     });
 }
 
-function tyFontSelect(st, k, label, fonts) {
+function tyFontPick(st, k, fonts, empty, extra = '') {
     const cur = tyOf(st, k).replace(/^["']|["'].*$/g, '');
-    return `<label class="rs_ty_fsel"><span>${label}</span><select class="text_pole rs_tf_use" data-k="${k}"><option value="">跟随主题</option>${fonts.map(f => `<option value="${escapeHtml(f.name)}"${f.name === cur ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}${cur && !fonts.some(f => f.name === cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}</select></label>`;
+    return `<select class="text_pole rs_tf_use${extra}" data-k="${k}"><option value="">${empty}</option>${fonts.map(f => `<option value="${escapeHtml(f.name)}"${f.name === cur ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}${cur && !fonts.some(f => f.name === cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}</select>`;
 }
 
-function tySliderHtml(st, [k, label, min, max, step, unit, start]) {
+function tyStepHtml(st, [k, label, , , , unit, start]) {
     const cur = tyOf(st, k);
-    const n = cur ? parseFloat(cur) : NaN;
-    return `<label class="rs_ty_sl${cur ? '' : ' rs_ty_unset'}" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
+    const n = parseFloat(cur);
+    return `<div class="rs_tf_li${cur ? ' rs_on' : ''}"><span class="rs_tf_lab">${label}</span><span class="rs_tf_step" data-k="${k}"><button type="button" class="rs_tf_dec" aria-label="减小">−</button><input type="text" inputmode="decimal" class="rs_tf_val" value="${Number.isFinite(n) ? n : ''}" placeholder="${start}" aria-label="${label}"><span class="rs_tf_unit">${unit}</span><button type="button" class="rs_tf_inc" aria-label="加大">+</button></span><button type="button" class="rs_tf_reset rs_ty_clr" data-k="${k}"${cur ? '' : ' hidden'} aria-label="恢复默认"><i class="fa-solid fa-rotate-left"></i></button></div>`;
 }
 
-function tyRoleHtml(st, [r, label, hint], fonts) {
+function tyStepSet(k, n) {
+    const d = TY_STEPS.find(x => x[0] === k);
+    if (!d) return;
+    const [, , min, max, step, unit] = d;
+    if (!Number.isFinite(n)) return tySet(k, '');
+    const v = Math.min(max, Math.max(min, Math.round(n / step) * step));
+    tySet(k, `${+v.toFixed(3)}${unit}`);
+    if (k === 'indent') setTimeout(indentSplitAll, 50);
+}
+
+function tyStepBy(k, dir) {
+    const d = TY_STEPS.find(x => x[0] === k);
+    if (!d) return;
+    const n = parseFloat(tyOf(tyState(), k));
+    tyStepSet(k, (Number.isFinite(n) ? n : d[6]) + dir * d[4]);
+}
+
+function tyMdRowHtml(st, [r, label, hint], fonts) {
+    const color = tyOf(st, `${r}-color`);
+    const tri = (k, on, txt) => {
+        const cur = tyOf(st, `${r}-${k}`);
+        const cls = cur === on ? ' rs_on' : cur === 'normal' ? ' rs_no' : '';
+        const tip = `${txt}：${cur === on ? '加' : cur === 'normal' ? '去掉' : '跟随主题'}（点一下切换）`;
+        return `<button type="button" class="rs_tf_tri rs_ty_tri${cls}" data-k="${r}-${k}" data-on="${on}" title="${tip}" aria-label="${tip}">${k === 'weight' ? 'B' : 'I'}</button>`;
+    };
+    const tag = { act: 'em', bold: 'strong', title: 'b', u: 'u', del: 'del', quote: 'span', code: 'code' }[r];
+    return `<div class="rs_tf_li rs_tf_md" data-r="${r}" title="${escapeHtml(hint)}"><span class="rs_tf_lab"><${tag} class="rs_tf_mdname">${label}</${tag}></span><span class="rs_tf_mdctl"><span class="rs_tf_swbox"><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}" aria-label="${label}颜色"></button>${color ? `<button type="button" class="rs_tf_swclr rs_ty_clr" data-k="${r}-color" aria-label="颜色跟随主题">×</button>` : ''}</span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}${tyFontPick(st, tyFontKey(r), fonts, '默认', ' rs_tf_mdfont')}</span></div>`;
+}
+
+function tyRoleHtml(st, [r, label, hint]) {
     const color = tyOf(st, `${r}-color`);
     const tri = (k, on, name) => {
         const cur = tyOf(st, `${r}-${k}`);
@@ -8619,7 +8648,6 @@ function tyRoleHtml(st, [r, label, hint], fonts) {
   <div class="rs_ty_rh"><b>${label}</b><span class="rs_ty_hint">${hint}</span></div>
   <div class="rs_ty_rc"><span class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}"></span>${color ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${r}-color" title="跟随主题"></span>` : '<span class="rs_ty_hint">跟随主题</span>'}<span class="rs_bar_spacer"></span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}</div>
   ${marks.length ? `<div class="rs_ty_rc"><span class="rs_ty_hint">${r === 'think' ? '这些括号里算心理' : '这些也算对话'}</span>${marks.map(m => `<span class="rs_chip rs_ty_mark${has(m) ? ' rs_on' : ''}" data-m="${escapeHtml(m)}">${escapeHtml(m)}</span>`).join('')}</div>` : ''}
-  ${fonts ? tyFontSelect(st, tyFontKey(r), '字体', fonts) : ''}
 </div>`;
 }
 
@@ -9144,16 +9172,33 @@ function indentSplitAll() {
     document.querySelectorAll('#chat .mes_text').forEach(box => { if (!indentDone.has(box)) indentSplitIn(box, true); });
 }
 
-function tySlide(el, done) {
-    const lab = el.closest('.rs_ty_sl');
-    const val = `${+Number(el.value).toFixed(3)}${lab.dataset.u}`;
-    tySet(lab.dataset.k, val, true);
-    $(lab).find('b').text(val);
-    if (!$(lab).find('.rs_ty_clr').length) $(lab).append(`<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${lab.dataset.k}" title="恢复默认"></span>`);
-    if (done) {
-        bz.varLive = false;
-        if (lab.dataset.k === 'indent') setTimeout(indentSplitAll, 50);
-    }
+function rangeDrag(e) {
+    const el = e.currentTarget;
+    if (e.pointerType === 'mouse' || el.disabled) return;
+    e.preventDefault();
+    const min = Number(el.min || 0);
+    const max = Number(el.max || 100);
+    const step = Number(el.step) || 1;
+    const set = x => {
+        const r = el.getBoundingClientRect();
+        const f = Math.min(1, Math.max(0, (x - r.left) / (r.width || 1)));
+        const v = Math.min(max, Math.max(min, min + Math.round((f * (max - min)) / step) * step));
+        if (Number(el.value) === v) return;
+        el.value = String(+v.toFixed(6));
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(e.clientX);
+    try { el.setPointerCapture(e.pointerId); } catch { }
+    const move = ev => set(ev.clientX);
+    const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
 }
 
 function tyPickColor(el) {
@@ -9210,20 +9255,22 @@ function tfRender() {
     $m.find('details[data-o]').each(function () { open[this.dataset.o] = this.open; });
     const o = (k, def) => (open[k] ?? def) ? ' open' : '';
     const paragraph = tyCssRuleGroups(TY_PARAGRAPH, tyIsParagraph);
-    $m.html(`<div class="rs_ty_body">
-  <div class="rs_ty_sample rsty-sample">${TF_SAMPLE}</div>
-  <div class="rs_ty_role">${tyFontSelect(st, 'font-body', '全局正文', fonts)}</div>
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b></div>
-    ${paragraph ? `<details class="rs_ty_para_rules" data-o="para"${o('para', false)}><summary>CSS 段落样式</summary>${paragraph}</details>` : ''}
-    <div class="rs_ty_hint">聊天段落覆盖</div>${TY_SLIDERS.map(x => tySliderHtml(st, x)).join('')}
-  </div>
-  <details class="rs_ty_role rs_tf_md" data-o="md"${o('md', true)}><summary>Markdown 样式</summary>${TY_MD.map(x => tyRoleHtml(st, x, fonts)).join('')}</details>
-  ${rules ? `<div class="rs_ty_role"><div class="rs_ty_rh"><b>正文和 Markdown 的 CSS 字体</b></div>${rules}</div>` : ''}
-  <details class="rs_ty_role rs_tf_assign" data-o="add"${o('add', false)}><summary>添加或管理字体${fonts.length ? ` · ${fonts.length}` : ''}</summary>
+    $m.html(`<div class="rs_ty_body rs_tf_body">
+  <div class="rs_ty_sample rsty-sample rs_tf_sample">${TF_SAMPLE}</div>
+  <div class="rs_tf_h">字体</div>
+  <div class="rs_tf_group">
+    <div class="rs_tf_li"><span class="rs_tf_lab">正文</span>${tyFontPick(st, 'font-body', fonts, '跟随主题')}</div>
+    <details class="rs_tf_assign" data-o="add"${o('add', false)}><summary class="rs_tf_li"><span class="rs_tf_lab">我的字体</span><span class="rs_tf_more">${fonts.length ? `${fonts.length} 个` : '添加'}</span></summary>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
     <div class="rs_bz_foot rs_tf_add"><label class="rs_pz_card_btn rs_tf_up">上传字体文件<input type="file" class="rs_tf_file" hidden></label><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span></div>
-  </details>
+    </details>
+  </div>
+  <div class="rs_tf_h">段落</div>
+  <div class="rs_tf_group">${TY_STEPS.map(x => tyStepHtml(st, x)).join('')}</div>
+  <div class="rs_tf_h">Markdown<span class="rs_tf_hint">颜色 · 粗体 · 斜体 · 字体</span></div>
+  <div class="rs_tf_group">${TY_MD.map(x => tyMdRowHtml(st, x, fonts)).join('')}</div>
+  ${paragraph || rules ? `<details class="rs_tf_group rs_tf_css" data-o="css"${o('css', false)}><summary class="rs_tf_li"><span class="rs_tf_lab">你 CSS 里写的段落和字体</span></summary>${paragraph}${rules}</details>` : ''}
 </div>`);
     tyCssRulePreviews($m[0]);
     $m.find('.rs_ty_body').scrollTop(scroll);
@@ -13160,8 +13207,19 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_ty_tri', function () { tyTri(this); })
         .on('click', '#rs_panel .rs_ty_mark', function () { tyMark(this); })
-        .on('input', '#rs_panel .rs_ty_r', function () { tySlide(this, false); })
-        .on('change', '#rs_panel .rs_ty_r', function () { tySlide(this, true); })
+        .on('click', '#rs_panel .rs_tf_dec, #rs_panel .rs_tf_inc', function () {
+            bz.varLive = false;
+            tyStepBy(this.closest('.rs_tf_step').dataset.k, this.classList.contains('rs_tf_inc') ? 1 : -1);
+            bzRender();
+        })
+        .on('change', '#rs_panel .rs_tf_val', function () {
+            bz.varLive = false;
+            const v = this.value.trim();
+            tyStepSet(this.closest('.rs_tf_step').dataset.k, v === '' ? NaN : parseFloat(v));
+            bzRender();
+        })
+        .on('keydown', '#rs_panel .rs_tf_val', function (e) { if (e.key === 'Enter') this.blur(); })
+        .on('pointerdown', '#rs_panel input[type="range"]', rangeDrag)
         .on('change', '#rs_panel .rs_tf_use', function () {
             bz.varLive = false;
             tySet(this.dataset.k, this.value ? `"${this.value}"` : '');
