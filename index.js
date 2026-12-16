@@ -7695,6 +7695,7 @@ const BZ_UNDO_MAX = 100;
 const BZ_HALF_DVH = 50;
 const BZ_SNIP = 36;
 const BZ_TITLE_MAX = 40;
+const BZ_TOK_MIN = 4;
 const BZ_GLOBAL = /^(?::root|html|body|\*)$/;
 const BZ_TEXT_TAGS = /^(?:q|em|strong|i|b|u|s|del|p|blockquote|code|pre|hr|h[1-6]|a|span|small|mark|ul|ol|li|table|td|th|tr|img|font|summary|details)$/i;
 const BZ_PARTS = [
@@ -7832,6 +7833,18 @@ function bzCat(it) {
     return '其他';
 }
 
+function bzToks(it) {
+    const src = it.head.startsWith('@') ? it.text : it.head;
+    return [...new Set([...src.matchAll(/[#.]([A-Za-z_][\w-]*)/g)].map(m => m[1]))];
+}
+
+function bzRelated(cur, it) {
+    if (/^@(?:-\w+-)?(?:keyframes|font-face|import)/i.test(it.head)) return true;
+    const toks = bzToks(it);
+    if (!toks.length || cur.cats.has(bzCat(it))) return true;
+    return toks.some(t => [...cur.toks].some(u => t === u || (Math.min(t.length, u.length) >= BZ_TOK_MIN && (t.startsWith(u) || u.startsWith(t)))));
+}
+
 function bzSplit(src) {
     const css = lf(src);
     const blocks = [];
@@ -7839,7 +7852,7 @@ function bzSplit(src) {
     let titled = false;
     let pend = null;
     const open = (name, title) => {
-        cur = { id: pzUid(), name, title: title?.text || null, titleName: name, offTitle: !!title?.off, off: false, s: -1, e: -1, text: '' };
+        cur = { id: pzUid(), name, title: title?.text || null, titleName: name, offTitle: !!title?.off, off: false, s: -1, e: -1, text: '', toks: new Set(), cats: new Set() };
         blocks.push(cur);
     };
     const take = it => {
@@ -7848,9 +7861,11 @@ function bzSplit(src) {
         pend = null;
     };
     let cand = null;
+    let last = null;
     const flush = () => {
         open(cand.tt.name, { text: cand.it.text, off: false });
         titled = true;
+        last = null;
         cand = null;
     };
     for (const it of bzItems(css)) {
@@ -7867,6 +7882,7 @@ function bzSplit(src) {
             }
             open(tt.name, { text: it.text, off: tt.off });
             titled = true;
+            last = null;
             continue;
         }
         if (cand && it.t === 'r') {
@@ -7885,11 +7901,17 @@ function bzSplit(src) {
             continue;
         }
         if (cur?.off) titled = false;
+        if (titled && cur && cur.s >= 0 && /\n[ \t]*\n/.test(css.slice(cur.e, pend ? pend.s : it.s)) && !bzRelated(cur, it)) {
+            titled = false;
+            last = cur;
+        }
         if (!titled) {
-            const key = bzCat(it);
+            const key = last && bzRelated(last, it) ? last.name : bzCat(it);
             if (!cur || cur.name !== key || cur.title || cur.off) open(key, null);
         }
         take(it);
+        bzToks(it).forEach(t => cur.toks.add(t));
+        cur.cats.add(bzCat(it));
     }
     if (cand) flush();
     if (pend) {
@@ -7900,6 +7922,8 @@ function bzSplit(src) {
         if (!b.off) b.text = b.s < 0 ? '' : css.slice(b.s, b.e);
         delete b.s;
         delete b.e;
+        delete b.toks;
+        delete b.cats;
     });
     return blocks;
 }
