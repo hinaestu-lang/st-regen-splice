@@ -58,6 +58,10 @@ const DEFAULTS = {
     jumpGuard: true,
     fmtFix: true,
     welcomeSort: true,
+    fastOpen: true,
+    fastFirst: 8,
+    fastTarget: 0,
+    fastMig: false,
     retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
@@ -8970,6 +8974,51 @@ function welcomeSortAll() {
     document.querySelectorAll('#chat .welcomePanel').forEach(welcomeSortPanel);
 }
 
+function fastSetTrunc(n) {
+    const pu = ctx().powerUserSettings;
+    if (!pu || pu.chat_truncation === n) return;
+    pu.chat_truncation = n;
+    $('#chat_truncation').val(n);
+    $('#chat_truncation_counter').val(n);
+    ctx().saveSettingsDebounced();
+}
+
+function fastApply() {
+    const s = settings();
+    const pu = ctx().powerUserSettings;
+    if (!pu) return;
+    if (!s.fastMig) {
+        s.fastMig = true;
+        s.fastTarget = Number(pu.chat_truncation) || 0;
+    }
+    if (s.fastOpen) fastSetTrunc(s.fastFirst);
+    else fastSetTrunc(s.fastTarget);
+}
+
+let fastTimer = 0;
+
+function fastFill() {
+    clearTimeout(fastTimer);
+    const s = settings();
+    const el = chatEl();
+    const btn = document.getElementById('show_more_messages');
+    if (!s.fastOpen || !el || !btn) return;
+    const shown = el.querySelectorAll(':scope > .mes').length;
+    if (s.fastTarget && shown >= s.fastTarget) return;
+    if (scr.touch || scr.gen || Date.now() - scr.userAt < 600 || document.hidden) {
+        fastTimer = setTimeout(fastFill, 500);
+        return;
+    }
+    const fromBottom = el.scrollHeight - el.scrollTop;
+    const before = el.scrollTop;
+    btn.click();
+    el.scrollTop = el.scrollHeight - fromBottom;
+    if (el.scrollTop !== before) scr.fixing = true;
+    scr.top = el.scrollTop;
+    anc.st = el.scrollTop;
+    fastTimer = setTimeout(fastFill, 150);
+}
+
 const INDENT_INLINE = /^(?:BR|SPAN|EM|STRONG|I|B|U|S|Q|CODE|A|FONT|SMALL|SUB|SUP|MARK|DEL|INS|RUBY|RT|RP|IMG|ABBR|CITE|DFN|KBD|SAMP|VAR|TIME|WBR)$/;
 
 function indentOn() {
@@ -14574,7 +14623,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
-      <label class="checkbox_label">打开聊天时先显示最近 <input type="number" id="rs_trunc" class="text_pole" min="0" max="1000" step="5" style="width:5em;display:inline-block;margin:0 4px"> 楼（往上滑再加载更早的，0 = 全部。改的是酒馆自己的「加载消息数」，越少打开越快）</label>
+      <label class="checkbox_label"><input type="checkbox" id="rs_fast_on"> 快速打开聊天：先只显示最近 <input type="number" id="rs_fast_first" class="text_pole" min="2" max="100" step="1" style="width:4em;display:inline-block;margin:0 4px"> 楼，其余的在后台一点点补到 <input type="number" id="rs_fast_target" class="text_pole" min="0" max="2000" step="10" style="width:5em;display:inline-block;margin:0 4px"> 楼（0 = 全部），看的位置不会跳</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_wsort_on"> 欢迎页最近聊天按角色归到一起，同名角色按 1、2、3 排</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
@@ -14679,16 +14728,19 @@ function renderSettings() {
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
     });
-    $('#rs_trunc').val(Number(ctx().powerUserSettings?.chat_truncation) || 0).on('change', function () {
-        const n = Math.max(0, Math.min(1000, parseInt(this.value) || 0));
-        this.value = n;
-        const pu = ctx().powerUserSettings;
-        if (!pu) return toastr.error('读不到酒馆设置');
-        pu.chat_truncation = n;
-        $('#chat_truncation').val(n);
-        $('#chat_truncation_counter').val(n);
+    $('#rs_fast_on').prop('checked', s.fastOpen).on('change', function () {
+        settings().fastOpen = this.checked;
+        fastApply();
         ctx().saveSettingsDebounced();
-        toastr.success(n ? `打开聊天时先显示最近 ${n} 楼，下次打开聊天生效` : '打开聊天时显示全部楼层');
+    });
+    $('#rs_fast_first').val(s.fastFirst).on('change', function () {
+        settings().fastFirst = this.value = Math.max(2, Math.min(100, parseInt(this.value) || 8));
+        fastApply();
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_fast_target').val(s.fastTarget).on('change', function () {
+        settings().fastTarget = this.value = Math.max(0, Math.min(2000, parseInt(this.value) || 0));
+        ctx().saveSettingsDebounced();
     });
     $('#rs_wsort_on').prop('checked', s.welcomeSort).on('change', function () {
         settings().welcomeSort = this.checked;
@@ -14869,6 +14921,11 @@ jQuery(() => {
     [ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, () => setTimeout(indentSplitAll, 50)));
+    fastApply();
+    if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, () => {
+        clearTimeout(fastTimer);
+        fastTimer = setTimeout(fastFill, 700);
+    });
     const chatBoxW = document.getElementById('chat');
     if (chatBoxW) new MutationObserver(muts => {
         if (muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.('.welcomePanel, .recentChat') || n.querySelector?.('.welcomePanel'))))) setTimeout(welcomeSortAll, 0);
