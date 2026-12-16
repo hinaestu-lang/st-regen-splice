@@ -8939,21 +8939,28 @@ function welcomeSortPanel(panel) {
     list.dataset.rsSorted = String(items.length);
 }
 
-function wlTime(v) {
-    const st = typeof v === 'string' && v.match(/(\d{4})-(\d{1,2})-(\d{1,2})\s*@\s*(\d{1,2})h\s*(\d{1,2})m/);
-    if (st) {
-        const [, y, mo, d, h, mi] = st.map(Number);
-        const pad = x => String(x).padStart(2, '0');
-        return { n: new Date(y, mo - 1, d, h, mi).getTime(), s: `${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}` };
+function wlTime(...vals) {
+    const pad = x => String(x).padStart(2, '0');
+    const out = d => ({ n: d.getTime(), s: `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` });
+    for (const v of vals) {
+        if (v === undefined || v === null || v === '') continue;
+        if (typeof v === 'number' || /^\d{10,13}$/.test(String(v).trim())) {
+            const n = Number(v);
+            const d = new Date(n < 1e12 ? n * 1000 : n);
+            if (!isNaN(d)) return out(d);
+        }
+        const str = String(v);
+        const st = str.match(/(\d{4})-(\d{1,2})-(\d{1,2})\s*@\s*(\d{1,2})h\s*(\d{1,2})m(?:\s*(\d{1,2})s)?/);
+        if (st) return out(new Date(+st[1], st[2] - 1, +st[3], +st[4], +st[5], +(st[6] || 0)));
+        const m = window.moment;
+        if (m) {
+            const t = m(str, ['MMMM D, YYYY h:mma', 'MMMM D, YYYY h:mm a', 'YYYY-MM-DD HH:mm:ss', 'YYYY/M/D H:mm:ss', m.ISO_8601]);
+            if (t.isValid()) return out(t.toDate());
+        }
+        const d = new Date(str.replace(/(\d)(am|pm)$/i, '$1 $2'));
+        if (!isNaN(d)) return out(d);
     }
-    const m = window.moment;
-    let t = null;
-    if (typeof v === 'number') t = m ? m(v) : null;
-    else if (typeof v === 'string' && m) {
-        t = m(v, ['MMMM D, YYYY h:mma', m.ISO_8601]);
-        if (!t?.isValid()) t = m(v);
-    }
-    return t?.isValid() ? { n: t.valueOf(), s: t.format('MM-DD HH:mm') } : { n: 0, s: String(v || '') };
+    return { n: 0, s: '' };
 }
 
 async function wlSheet(e) {
@@ -8967,12 +8974,12 @@ async function wlSheet(e) {
     $('body').append($s);
     let rows = [];
     try {
-        const list = await postJson('/api/characters/chats', { avatar_url: e.avatar, simple: true });
+        const list = await postJson('/api/characters/chats', { avatar_url: e.avatar });
         rows = (Array.isArray(list) ? list : Object.values(list || {})).map(x => {
             const file = String(x.file_name || '').replace(/\.jsonl$/i, '');
-            const t = wlTime(x.last_mes);
+            const t = wlTime(x.last_mes, file, x.create_date);
             return { file, count: Number(x.chat_items ?? x.mes_count ?? 0), t };
-        }).filter(x => x.file).sort((a, b) => b.t.n - a.t.n);
+        }).filter(x => x.file).sort((a, b) => b.t.n - a.t.n || b.file.localeCompare(a.file));
     } catch (err) {
         console.error('[重生成拼接] 读聊天列表失败', err);
     }
