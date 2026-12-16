@@ -8463,7 +8463,9 @@ const TY_BLOCK = '插件·排版';
 const TF_BLOCK = '插件·字体';
 const TFF_BLOCK = '插件·字体文件';
 const TF_OWN = new Set([TF_BLOCK, TFF_BLOCK]);
-const TY_ROLES = [['say', '对话', '“引号”里的话'], ['think', '心理', '括号里的心理描写'], ['act', '动作', '*星号*包着的斜体']];
+const TY_ROLES = [['say', '对话', '“引号”里的话'], ['think', '心理', '括号里的心理描写']];
+const TY_MD = [['act', '斜体', '*星号*包着的字', ':is(em, i)'], ['bold', '粗体', '**两个星号**包着的字', ':is(strong, b)'], ['title', '标题', '# 开头的行', ':is(h1, h2, h3, h4, h5, h6)'], ['u', '下划线', '__两个下划线__', 'u'], ['del', '删除线', '~~两个波浪号~~', ':is(del, s)'], ['quote', '引用块', '> 开头的行', 'blockquote'], ['code', '代码', '`反引号`包着的字', 'code']];
+const tyFontKey = r => r === 'title' ? 'font-title' : `${r}-font`;
 const TY_THINK_MARKS = ['（）', '()', '【】', '[]', '〈〉', '《》'];
 const TY_SAY_MARKS = ['「」', '『』'];
 const TY_SLIDERS = [['size', '字号', 8, 36, 1, 'px', 16], ['lh', '行高', 0.8, 3, 0.05, '', 1.5], ['gap', '段间距', 0, 3, 0.05, 'em', 0.5], ['indent', '首行缩进', -2, 4, 0.25, 'em', 0], ['ls', '字间距', -0.15, 0.3, 0.01, 'em', 0]];
@@ -8480,6 +8482,7 @@ const tfIsText = ({ sel }) => sel.split(',').some(selector => {
 const TY_SKIP = 'q, code, pre, script, style, textarea, .rsty-think, .rsty-say, .rs_inline_box';
 const TY_FONT_EXT = /\.(?:ttf|otf|woff2?)(?:[?#]|$)/i;
 const TY_SAMPLE = '<p>他推开门，屋里没开灯。</p><p>“你怎么才来？”她问。（他身上有雨的味道。）</p><p><em>她伸手把灯打开了。</em></p><h4>小标题</h4>';
+const TF_SAMPLE = '<p>他推开门，屋里没开灯。</p><p>“你怎么才来？”她问。（他身上有雨的味道。）</p><p><em>她伸手把灯打开了。</em><strong>灯是暖的。</strong></p><h4>小标题</h4><blockquote>备忘：<u>周三</u>还伞，<del>别忘了</del></blockquote><p>门牌上写着 <code>B-302</code>。</p>';
 const tyOf = (st, k) => st[k] ?? '';
 
 function tyState() {
@@ -8501,14 +8504,13 @@ function tyCss(st) {
     const roleSel = {
         say: '#chat .mes_text q, #chat .mes_text .rsty-say, .rsty-sample q, .rsty-sample .rsty-say',
         think: '#chat .mes_text .rsty-think, .rsty-sample .rsty-think',
-        act: '#chat .mes_text em, #chat .mes_text i, .rsty-sample em',
     };
+    TY_MD.forEach(([r, , , tag]) => { roleSel[r] = `#chat .mes_text ${tag}, .rsty-sample ${tag}`; });
     const parts = [
         `:root {\n${keys.map(k => `  --rsty-${k}: ${st[k]};`).join('\n')}\n}`,
         rule('#chat .mes_text, .rsty-sample', { size: 'font-size', lh: 'line-height', ls: 'letter-spacing', 'font-body': 'font-family', 'body-color': 'color', 'paper-color': 'background-color', 'paper-image': 'background-image' }),
         rule('#chat .mes_text p, .rsty-sample p', { gap: 'margin-bottom', indent: 'text-indent' }),
-        rule('#chat .mes_text :is(h1, h2, h3, h4, h5, h6), .rsty-sample h4', { 'font-title': 'font-family', 'title-color': 'color' }),
-        ...TY_ROLES.map(([r]) => rule(roleSel[r], { [`${r}-color`]: 'color', [`${r}-weight`]: 'font-weight', [`${r}-style`]: 'font-style', [`${r}-font`]: 'font-family' })),
+        ...[...TY_ROLES, ...TY_MD].map(([r]) => rule(roleSel[r], { [`${r}-color`]: 'color', [`${r}-weight`]: 'font-weight', [`${r}-style`]: 'font-style', [tyFontKey(r)]: 'font-family' })),
     ];
     if (st['paper-image']) parts.push('#chat .mes_text, .rsty-sample { background-size: cover; background-position: center; background-repeat: no-repeat; }');
     if (st.gap) parts.push('#chat .mes_text p, .rsty-sample p {\n  margin-top: 0;\n}');
@@ -8589,7 +8591,18 @@ function tyRewrapAll() {
     });
 }
 
-function tyRoleHtml(st, [r, label, hint]) {
+function tyFontSelect(st, k, label, fonts) {
+    const cur = tyOf(st, k).replace(/^["']|["'].*$/g, '');
+    return `<label class="rs_ty_fsel"><span>${label}</span><select class="text_pole rs_tf_use" data-k="${k}"><option value="">跟随主题</option>${fonts.map(f => `<option value="${escapeHtml(f.name)}"${f.name === cur ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}${cur && !fonts.some(f => f.name === cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}</select></label>`;
+}
+
+function tySliderHtml(st, [k, label, min, max, step, unit, start]) {
+    const cur = tyOf(st, k);
+    const n = cur ? parseFloat(cur) : NaN;
+    return `<label class="rs_ty_sl${cur ? '' : ' rs_ty_unset'}" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
+}
+
+function tyRoleHtml(st, [r, label, hint], fonts) {
     const color = tyOf(st, `${r}-color`);
     const tri = (k, on, name) => {
         const cur = tyOf(st, `${r}-${k}`);
@@ -8606,11 +8619,12 @@ function tyRoleHtml(st, [r, label, hint]) {
   <div class="rs_ty_rh"><b>${label}</b><span class="rs_ty_hint">${hint}</span></div>
   <div class="rs_ty_rc"><span class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}"></span>${color ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${r}-color" title="跟随主题"></span>` : '<span class="rs_ty_hint">跟随主题</span>'}<span class="rs_bar_spacer"></span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}</div>
   ${marks.length ? `<div class="rs_ty_rc"><span class="rs_ty_hint">${r === 'think' ? '这些括号里算心理' : '这些也算对话'}</span>${marks.map(m => `<span class="rs_chip rs_ty_mark${has(m) ? ' rs_on' : ''}" data-m="${escapeHtml(m)}">${escapeHtml(m)}</span>`).join('')}</div>` : ''}
+  ${fonts ? tyFontSelect(st, tyFontKey(r), '字体', fonts) : ''}
 </div>`;
 }
 
 function tyAppearanceHtml(st) {
-    const colors = [['body-color', '正文'], ['title-color', '标题'], ['paper-color', '底色']];
+    const colors = [['body-color', '正文'], ['paper-color', '底色']];
     const image = tyOf(st, 'paper-image');
     const source = image.match(/^url\("([^"]+)"\)$/i)?.[1] || '';
     const url = source.startsWith('data:') ? '' : source;
@@ -8643,7 +8657,7 @@ function tyImageUrl(input) {
 
 function tyApplyImage(url) {
     tySet('paper-image', `url("${url}")`);
-    tyRender();
+    bzRender();
 }
 
 function bzVarImgMenu(name) {
@@ -8856,26 +8870,15 @@ const tyIsParagraph = d => /(?:\.mes(?:_text)?\b|#chat\b|(?:^|[\s>+~,(])p(?:$|[\
 function tyRender() {
     const st = tyState();
     const $m = $('#rs_panel .rs_bz_main');
-    const slider = ([k, label, min, max, step, unit, start]) => {
-        const cur = tyOf(st, k);
-        const n = cur ? parseFloat(cur) : NaN;
-        return `<label class="rs_ty_sl${cur ? '' : ' rs_ty_unset'}" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
-    };
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
     const assetsOpen = $m.find('.rs_ty_assets').prop('open') ?? true;
     const blockStates = [...$m.find('.rs_ty_asset_list > details[open]')].map(row => row.dataset.block);
     const layoutOpen = $m.find('.rs_ty_extra').prop('open');
-    const paraOpen = $m.find('.rs_ty_para_rules').prop('open');
-    const paragraph = tyCssRuleGroups(TY_PARAGRAPH, tyIsParagraph);
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
   <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色、图片和文字样式</summary><div class="rs_ty_asset_list"></div>
     <details class="rs_ty_extra"${layoutOpen ? ' open' : ''}><summary>聊天样式覆盖</summary>${tyAppearanceHtml(st)}${TY_ROLES.map(x => tyRoleHtml(st, x)).join('')}</details>
   </details>
-  <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b></div>
-    ${paragraph ? `<details class="rs_ty_para_rules"${paraOpen ? ' open' : ''}><summary>CSS 段落样式</summary>${paragraph}</details>` : ''}
-    <div class="rs_ty_hint">聊天段落覆盖</div>${TY_SLIDERS.map(slider).join('')}
-  </div>
 </div>`);
     const assets = $m.find('.rs_ty_assets')[0];
     if (assets.open) {
@@ -8894,7 +8897,7 @@ function tyTri(el) {
     const k = el.dataset.k;
     const cur = tyOf(tyState(), k);
     tySet(k, !cur ? el.dataset.on : cur === el.dataset.on ? 'normal' : '');
-    tyRender();
+    bzRender();
 }
 
 function tyMark(el) {
@@ -8905,7 +8908,7 @@ function tyMark(el) {
     for (let i = 0; i + 1 < cur.length; i += 2) pairs.push(cur.slice(i, i + 2));
     const next = pairs.includes(m) ? pairs.filter(x => x !== m) : [...pairs, m];
     tySet(`${r}-marks`, next.length ? `"${next.join('')}"` : '');
-    tyRender();
+    bzRender();
 }
 
 function welcomeSortPanel(panel) {
@@ -9163,7 +9166,7 @@ function tyPickColor(el) {
         },
         onDone: () => {
             bz.varLive = false;
-            tyRender();
+            bzRender();
         },
     });
 }
@@ -9202,21 +9205,28 @@ function tfRender() {
     const fonts = tfFonts();
     const rules = tyCssRuleGroups(TF_PROPERTIES, tfIsText);
     const $m = $('#rs_panel .rs_bz_main');
-    const sel = (k, label) => {
-        const cur = tyOf(st, k).replace(/^["']|["'].*$/g, '');
-        return `<label class="rs_ty_fsel"><span>${label}</span><select class="text_pole rs_tf_use" data-k="${k}"><option value="">跟随主题</option>${fonts.map(f => `<option value="${escapeHtml(f.name)}"${f.name === cur ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}${cur && !fonts.some(f => f.name === cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}</select></label>`;
-    };
+    const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
+    const open = {};
+    $m.find('details[data-o]').each(function () { open[this.dataset.o] = this.open; });
+    const o = (k, def) => (open[k] ?? def) ? ' open' : '';
+    const paragraph = tyCssRuleGroups(TY_PARAGRAPH, tyIsParagraph);
     $m.html(`<div class="rs_ty_body">
-  <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
-  <div class="rs_ty_role">${sel('font-body', '全局正文')}</div>
+  <div class="rs_ty_sample rsty-sample">${TF_SAMPLE}</div>
+  <div class="rs_ty_role">${tyFontSelect(st, 'font-body', '全局正文', fonts)}</div>
+  <div class="rs_ty_role"><div class="rs_ty_rh"><b>段落</b></div>
+    ${paragraph ? `<details class="rs_ty_para_rules" data-o="para"${o('para', false)}><summary>CSS 段落样式</summary>${paragraph}</details>` : ''}
+    <div class="rs_ty_hint">聊天段落覆盖</div>${TY_SLIDERS.map(x => tySliderHtml(st, x)).join('')}
+  </div>
+  <details class="rs_ty_role rs_tf_md" data-o="md"${o('md', true)}><summary>Markdown 样式</summary>${TY_MD.map(x => tyRoleHtml(st, x, fonts)).join('')}</details>
   ${rules ? `<div class="rs_ty_role"><div class="rs_ty_rh"><b>正文和 Markdown 的 CSS 字体</b></div>${rules}</div>` : ''}
-  <details class="rs_ty_role rs_tf_assign"><summary>添加或管理字体${fonts.length ? ` · ${fonts.length}` : ''}</summary>
+  <details class="rs_ty_role rs_tf_assign" data-o="add"${o('add', false)}><summary>添加或管理字体${fonts.length ? ` · ${fonts.length}` : ''}</summary>
     ${fonts.map(f => `<div class="rs_tf_row"><span class="rs_tf_name" style="font-family:&quot;${escapeHtml(f.name)}&quot;">${escapeHtml(f.name)} 字体预览 Aa</span><span class="rs_pz_cat_tag">${f.own ? f.kind : '你的 CSS'}</span>${f.own ? `<span class="rs_icon fa-solid fa-trash-can rs_tf_del" data-n="${escapeHtml(f.name)}" title="删掉"></span>` : ''}</div>`).join('')}
     <div class="rs_bz_foot rs_tf_add"><textarea class="text_pole rs_tf_url" rows="2" aria-label="字体链接" placeholder="链接、字体名 | 链接，或 @font-face"></textarea><button type="button" class="menu_button rs_tf_addbtn">添加</button></div>
     <div class="rs_bz_foot rs_tf_add"><label class="rs_pz_card_btn rs_tf_up">上传字体文件<input type="file" class="rs_tf_file" hidden></label><span class="rs_ty_hint">TTF / OTF / WOFF / WOFF2</span></div>
   </details>
 </div>`);
     tyCssRulePreviews($m[0]);
+    $m.find('.rs_ty_body').scrollTop(scroll);
     tyWrap($m.find('.rsty-sample')[0]);
 }
 
@@ -13098,7 +13108,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ty_clr', function () {
             bz.varLive = false;
             tySet(this.dataset.k, '');
-            tyRender();
+            bzRender();
         })
         .on('click', '#rs_panel .rs_ty_asset_color', function () { tyCssAssetColor(this); })
         .on('click', '#rs_panel .rs_ty_asset_link', function () {

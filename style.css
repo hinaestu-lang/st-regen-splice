@@ -3835,8 +3835,12 @@ body > #rs_cp {
 #rs_panel .rs_ty_asset_block:first-child { margin-top: 8px; }
 #rs_panel .rs_ty_asset_swatches { display: flex; flex-wrap: wrap; gap: 8px; padding: 7px 0; }
 
-#rs_panel :is(.rs_ty_extra, .rs_ty_para_rules, .rs_tf_assign) > summary {
+#rs_panel :is(.rs_ty_extra, .rs_ty_para_rules, .rs_tf_assign, .rs_tf_md) > summary {
     cursor: pointer;
+}
+
+#rs_panel .rs_tf_md > .rs_ty_role + .rs_ty_role {
+    border-top: 1px solid var(--rs-line);
 }
 
 #rs_panel .rs_ty_extra {
@@ -3845,7 +3849,7 @@ body > #rs_cp {
     border-top: 1px solid var(--rs-line);
 }
 
-#rs_panel .rs_ty_extra > .rs_ty_role {
+#rs_panel :is(.rs_ty_extra, .rs_tf_md) > .rs_ty_role {
     padding: 8px 0;
     border-radius: 0;
     background: none;
