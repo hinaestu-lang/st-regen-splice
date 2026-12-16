@@ -1144,17 +1144,22 @@ function openBranchMenu(id, anchor) {
     placeMenu($(`<div id="rs_vmenu" data-branch="${id}">${rows}</div>`).appendTo('body'), anchor);
 }
 
-async function openBranch(file) {
-    closeVersionMenu();
-    if (isDirty() && !(await askConfirm('面板里有没保存的修改，切换分支会关掉面板，继续吗？'))) return;
-    if ($('#rs_overlay').length) await closePanel(true, true);
+async function chatOpener() {
     let open = ctx().openCharacterChat;
     if (typeof open !== 'function') {
         try {
             open = (await import('/script.js')).openCharacterChat;
         } catch { }
     }
-    if (typeof open !== 'function') {
+    return typeof open === 'function' ? open : null;
+}
+
+async function openBranch(file) {
+    closeVersionMenu();
+    if (isDirty() && !(await askConfirm('面板里有没保存的修改，切换分支会关掉面板，继续吗？'))) return;
+    if ($('#rs_overlay').length) await closePanel(true, true);
+    const open = await chatOpener();
+    if (!open) {
         toastr.error('这个版本的酒馆不支持直接切换，请到聊天记录里打开');
         return;
     }
@@ -9000,7 +9005,9 @@ async function wlSheet(e) {
         if (id < 0) return toastr.error('找不到这个角色');
         try {
             if (String(live.characterId) !== String(id)) await live.selectCharacterById(id);
-            if (live.getCurrentChatId?.() !== file) await live.openCharacterChat(file);
+            const open = await chatOpener();
+            if (!open) throw new Error('这个版本的酒馆不支持直接打开');
+            if (live.getCurrentChatId?.() !== file) await open(file);
         } catch (err) {
             console.error('[重生成拼接] 打开聊天失败', err);
             toastr.error('打开失败');
@@ -11553,7 +11560,10 @@ async function shelfChatAct(a, fid) {
         if ($('#rs_overlay').length) return;
         try {
             if (!isCurChar) await c.selectCharacterById(chid);
-            if (c.getCurrentChatId?.() !== fid) await c.openCharacterChat(fid);
+            const open = await chatOpener();
+            if (!open) throw new Error('这个版本的酒馆不支持直接打开');
+            if (c.getCurrentChatId?.() !== fid) await open(fid);
+            if (c.getCurrentChatId?.() !== fid) toastr.warning(`「${fid}」没打开，酒馆可能还在保存上一个聊天，等一下再点`);
         } catch (err) {
             console.error('[重生成拼接] 打开聊天失败', err);
             toastr.error(`打开「${fid}」失败：${err?.message || err}`);
