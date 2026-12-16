@@ -8886,9 +8886,6 @@ function tyMark(el) {
     tyRender();
 }
 
-let wlBypass = false;
-const WL_ACTS = '.pinChat, .renameChat, .deleteChat';
-
 function welcomeSortPanel(panel) {
     if (!settings().welcomeSort || !panel) return;
     const first = panel.querySelector('.recentChat');
@@ -8897,101 +8894,111 @@ function welcomeSortPanel(panel) {
     const items = [...list.children].filter(el => el.classList.contains('recentChat'));
     if (!items.length || list.dataset.rsSorted === String(items.length)) return;
     const c = ctx();
-    const pinned = el => el.classList.contains('pinned') || !!el.querySelector('.pinned, .pinChat.active, .pinChat.pinned');
-    const info = el => {
+    const ents = new Map();
+    items.forEach((el, i) => {
         const avatar = el.getAttribute('data-avatar') || '';
         const group = el.getAttribute('data-group') || '';
-        const ch = avatar ? (c.characters || []).find(x => x.avatar === avatar) : null;
-        const grp = group ? (c.groups || []).find(x => String(x.id) === group) : null;
-        const name = String(ch?.name || grp?.name || avatar || group).trim();
-        const num = Number(avatar.match(/(\d+)\.[a-z0-9]+$/i)?.[1] || 0);
-        return { el, key: (pinned(el) ? 'p|' : '') + (group ? `g:${group}` : `c:${avatar}`), name, num };
-    };
-    const order = rows => {
-        const clusters = new Map();
-        rows.forEach((r, i) => {
-            const cname = r.key.includes('g:') ? r.key : `n:${r.name}`;
-            if (!clusters.has(cname)) clusters.set(cname, { ents: new Map() });
-            const cl = clusters.get(cname);
-            if (!cl.ents.has(r.key)) cl.ents.set(r.key, { at: i, num: r.num, rows: [] });
-            cl.ents.get(r.key).rows.push(r);
-        });
-        const out = [];
-        for (const cl of clusters.values()) {
-            const ents = [...cl.ents.values()].sort((a, b) => a.num - b.num || a.at - b.at);
-            ents.forEach((e, idx) => e.rows.forEach((r, k) => {
-                r.no = ents.length > 1 ? idx + 1 : 0;
-                r.child = k > 0;
-                r.ent = e;
-                out.push(r);
-            }));
+        const key = group ? `g:${group}` : `c:${avatar}`;
+        if (!ents.has(key)) {
+            const ch = avatar ? (c.characters || []).find(x => x.avatar === avatar) : null;
+            const grp = group ? (c.groups || []).find(x => String(x.id) === group) : null;
+            ents.set(key, {
+                key, at: i, avatar, group, els: [],
+                name: String(ch?.name || grp?.name || avatar || group).trim(),
+                num: Number(avatar.match(/(\d+)\.[a-z0-9]+$/i)?.[1] || 0),
+                img: el.querySelector('img')?.getAttribute('src') || '',
+            });
         }
-        return out;
-    };
-    const rows = items.map(info);
-    const sorted = [...order(rows.filter(r => pinned(r.el))), ...order(rows.filter(r => !pinned(r.el)))];
-    for (const r of sorted) {
-        const el = r.el;
-        list.appendChild(el);
-        el.classList.remove('hidden');
-        el.querySelectorAll('.rs_wl_no, .rs_wl_more').forEach(x => x.remove());
-        const nameEl = el.querySelector('.rs_wl_name') || [...el.querySelectorAll('*')].reverse().find(e => !e.children.length && e.textContent.trim() === r.name);
-        if (nameEl && !nameEl.classList.contains('rs_wl_name')) {
-            nameEl.classList.add('rs_wl_name');
-            const dash = nameEl.nextSibling;
-            if (dash?.nodeType === 3 && /^\s*[–—-]\s*$/.test(dash.nodeValue)) {
-                const span = document.createElement('span');
-                span.className = 'rs_wl_dash';
-                span.textContent = dash.nodeValue;
-                dash.replaceWith(span);
-            }
-        }
-        el.classList.toggle('rs_wl_fold', r.child);
-        el.wlRows = r.child ? null : r.ent.rows.map(x => x.el);
-        el.wlName = r.name + (r.no ? ` #${r.no}` : '');
-        if (nameEl && r.no) nameEl.insertAdjacentHTML('beforeend', `<small class="rs_wl_no">#${r.no}</small>`);
-        if (!r.child && r.ent.rows.length > 1 && nameEl) nameEl.insertAdjacentHTML('afterend', `<small class="rs_wl_more">${r.ent.rows.length} 个聊天</small>`);
-        if (!el.dataset.rsWl) {
-            el.dataset.rsWl = '1';
-            el.addEventListener('click', e => {
-                if (wlBypass || !settings().welcomeSort || e.target.closest(WL_ACTS) || !(el.wlRows?.length > 1)) return;
-                e.stopImmediatePropagation();
-                e.preventDefault();
-                wlSheet(el);
-            }, true);
-        }
+        ents.get(key).els.push(el);
+        el.classList.add('rs_wl_fold');
+    });
+    const clusters = new Map();
+    for (const e of ents.values()) {
+        const k = e.group ? e.key : `n:${e.name}`;
+        if (!clusters.has(k)) clusters.set(k, []);
+        clusters.get(k).push(e);
     }
+    list.querySelectorAll(':scope > .rs_wl_char').forEach(x => x.remove());
+    const frag = document.createDocumentFragment();
+    for (const cl of clusters.values()) {
+        cl.sort((a, b) => a.num - b.num || a.at - b.at);
+        cl.forEach((e, idx) => {
+            e.no = cl.length > 1 ? idx + 1 : 0;
+            const row = document.createElement('div');
+            row.className = 'rs_wl_char';
+            row.innerHTML = `${e.img ? `<img src="${escapeHtml(e.img)}" alt="">` : '<span class="rs_wl_noimg fa-solid fa-user-group"></span>'}<b>${escapeHtml(e.name)}${e.no ? `<small class="rs_wl_no">#${e.no}</small>` : ''}</b><span class="rs_wl_go fa-solid fa-chevron-right"></span>`;
+            row.addEventListener('click', () => {
+                if (e.group) return e.els[0].click();
+                wlSheet(e);
+            });
+            frag.append(row);
+        });
+    }
+    list.prepend(frag);
     panel.querySelectorAll('button.showMoreChats').forEach(b => { b.style.display = 'none'; });
     list.dataset.rsSorted = String(items.length);
 }
 
-function wlSheet(head) {
-    document.getElementById('rs_wl_sheet')?.remove();
-    const rows = head.wlRows || [head];
-    const img = head.querySelector('img')?.getAttribute('src') || '';
-    const $s = $(`<div id="rs_wl_sheet"><div class="rs_wl_in"><div class="rs_wl_top">${img ? `<img src="${escapeHtml(img)}" alt="">` : ''}<div><b>${escapeHtml(head.wlName || '')}</b><span>${rows.length} 个聊天</span></div><span class="rs_wl_x fa-solid fa-xmark" role="button" title="关闭"></span></div><div class="rs_wl_list"></div></div></div>`);
-    const close = () => $s.remove();
-    for (const orig of rows) {
-        const cl = orig.cloneNode(true);
-        cl.classList.remove('hidden', 'rs_wl_fold');
-        cl.removeAttribute('data-rs-wl');
-        cl.querySelectorAll('img, .avatar, .rs_wl_name, .rs_wl_dash, .rs_wl_no, .rs_wl_more').forEach(x => x.remove());
-        cl.addEventListener('click', e => {
-            e.stopPropagation();
-            const act = e.target.closest(WL_ACTS);
-            close();
-            if (act) {
-                const sel = WL_ACTS.split(', ').find(x => act.matches(x));
-                orig.querySelector(sel)?.click();
-                return;
-            }
-            wlBypass = true;
-            try { orig.click(); } finally { wlBypass = false; }
-        });
-        $s.find('.rs_wl_list').append(cl);
+function wlTime(v) {
+    const st = typeof v === 'string' && v.match(/(\d{4})-(\d{1,2})-(\d{1,2})\s*@\s*(\d{1,2})h\s*(\d{1,2})m/);
+    if (st) {
+        const [, y, mo, d, h, mi] = st.map(Number);
+        const pad = x => String(x).padStart(2, '0');
+        return { n: new Date(y, mo - 1, d, h, mi).getTime(), s: `${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}` };
     }
-    $s.on('click', e => { if (e.target === $s[0] || e.target.closest('.rs_wl_x')) close(); });
+    const m = window.moment;
+    let t = null;
+    if (typeof v === 'number') t = m ? m(v) : null;
+    else if (typeof v === 'string' && m) {
+        t = m(v, ['MMMM D, YYYY h:mma', m.ISO_8601]);
+        if (!t?.isValid()) t = m(v);
+    }
+    return t?.isValid() ? { n: t.valueOf(), s: t.format('MM-DD HH:mm') } : { n: 0, s: String(v || '') };
+}
+
+async function wlSheet(e) {
+    document.getElementById('rs_wl_sheet')?.remove();
+    const c = ctx();
+    const chid = c.characters.findIndex(x => x.avatar === e.avatar);
+    if (chid < 0) return e.els[0]?.click();
+    const $s = $(`<div id="rs_wl_sheet"><div class="rs_wl_in"><div class="rs_wl_top">${e.img ? `<img src="${escapeHtml(e.img)}" alt="">` : ''}<div><b>${escapeHtml(e.name)}${e.no ? ` #${e.no}` : ''}</b><span class="rs_wl_cnt">读取中…</span></div><span class="rs_wl_x fa-solid fa-xmark" role="button" title="关闭"></span></div><input type="search" class="text_pole rs_wl_q" placeholder="搜索聊天名"><div class="rs_wl_list"></div></div></div>`);
+    const close = () => $s.remove();
+    $s.on('click', ev => { if (ev.target === $s[0] || ev.target.closest('.rs_wl_x')) close(); });
     $('body').append($s);
+    let rows = [];
+    try {
+        const list = await postJson('/api/characters/chats', { avatar_url: e.avatar, simple: true });
+        rows = (Array.isArray(list) ? list : Object.values(list || {})).map(x => {
+            const file = String(x.file_name || '').replace(/\.jsonl$/i, '');
+            const t = wlTime(x.last_mes);
+            return { file, count: Number(x.chat_items ?? x.mes_count ?? 0), t };
+        }).filter(x => x.file).sort((a, b) => b.t.n - a.t.n);
+    } catch (err) {
+        console.error('[重生成拼接] 读聊天列表失败', err);
+    }
+    if (!$s[0].isConnected) return;
+    if (!rows.length) rows = e.els.map(el => ({ file: String(el.getAttribute('data-file') || '').replace(/\.jsonl$/i, ''), count: 0, t: { n: 0, s: '' }, el }));
+    $s.find('.rs_wl_cnt').text(`${rows.length} 个历史会话`);
+    const render = () => {
+        const q = String($s.find('.rs_wl_q').val() || '').trim().toLowerCase();
+        $s.find('.rs_wl_list').html(rows.filter(r => !q || r.file.toLowerCase().includes(q)).map(r => `<div class="rs_wl_row" data-file="${escapeHtml(r.file)}"><b>${escapeHtml(r.file)}</b><div><span>${r.count ? `${r.count} 条消息` : ''}</span><span>${escapeHtml(r.t.s)}</span></div></div>`).join('') || '<div class="rs_wl_empty">没有匹配的聊天</div>');
+    };
+    render();
+    $s.on('input', '.rs_wl_q', render);
+    $s.on('click', '.rs_wl_row', async function () {
+        const file = this.dataset.file;
+        close();
+        const live = ctx();
+        const id = live.characters.findIndex(x => x.avatar === e.avatar);
+        if (id < 0) return toastr.error('找不到这个角色');
+        try {
+            if (String(live.characterId) !== String(id)) await live.selectCharacterById(id);
+            if (live.getCurrentChatId?.() !== file) await live.openCharacterChat(file);
+        } catch (err) {
+            console.error('[重生成拼接] 打开聊天失败', err);
+            toastr.error('打开失败');
+        }
+    });
 }
 
 function welcomeSortAll() {
