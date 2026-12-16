@@ -57,6 +57,7 @@ const DEFAULTS = {
     imeGuard: true,
     jumpGuard: true,
     fmtFix: true,
+    welcomeSort: true,
     retryMig: false,
     retryTimes: 2,
     retryDelay: 3,
@@ -8881,6 +8882,71 @@ function tyMark(el) {
     tyRender();
 }
 
+function welcomeSortPanel(panel) {
+    if (!settings().welcomeSort || !panel) return;
+    const first = panel.querySelector('.recentChat');
+    const list = first?.parentElement;
+    if (!list) return;
+    const items = [...list.children].filter(el => el.classList.contains('recentChat'));
+    if (items.length < 2 || list.dataset.rsSorted === String(items.length)) return;
+    const c = ctx();
+    const visible = items.filter(el => !el.classList.contains('hidden')).length;
+    const pinned = el => el.classList.contains('pinned') || !!el.querySelector('.pinned, .pinChat.active, .pinChat.pinned');
+    const info = el => {
+        const avatar = el.getAttribute('data-avatar') || '';
+        const group = el.getAttribute('data-group') || '';
+        const ch = avatar ? (c.characters || []).find(x => x.avatar === avatar) : null;
+        const grp = group ? (c.groups || []).find(x => String(x.id) === group) : null;
+        const name = String(ch?.name || grp?.name || avatar || group).trim();
+        const num = Number(avatar.match(/(\d+)\.[a-z0-9]+$/i)?.[1] || 0);
+        return { el, key: group ? `g:${group}` : `c:${avatar}`, name, num, avatar };
+    };
+    const order = (rows) => {
+        const clusters = new Map();
+        rows.forEach((r, i) => {
+            const cname = r.key.startsWith('g:') ? r.key : `n:${r.name}`;
+            if (!clusters.has(cname)) clusters.set(cname, { at: i, ents: new Map() });
+            const cl = clusters.get(cname);
+            if (!cl.ents.has(r.key)) cl.ents.set(r.key, { at: i, num: r.num, rows: [] });
+            cl.ents.get(r.key).rows.push(r);
+        });
+        const out = [];
+        for (const cl of clusters.values()) {
+            const ents = [...cl.ents.values()].sort((a, b) => a.num - b.num || a.at - b.at);
+            ents.forEach((e, idx) => e.rows.forEach(r => { r.no = ents.length > 1 ? idx + 1 : 0; out.push(r); }));
+        }
+        return out;
+    };
+    const rows = items.map(info);
+    const sorted = [...order(rows.filter(r => pinned(r.el))), ...order(rows.filter(r => !pinned(r.el)))];
+    const expanded = !!panel.querySelector('button.showMoreChats.rotated');
+    sorted.forEach((r, i) => {
+        list.appendChild(r.el);
+        if (!expanded) r.el.classList.toggle('hidden', i >= visible);
+        r.el.querySelector('.rs_wl_no')?.remove();
+        if (!r.no) return;
+        const nameEl = [...r.el.querySelectorAll('*')].reverse().find(e => !e.children.length && e.textContent.trim() === r.name);
+        if (nameEl) nameEl.insertAdjacentHTML('beforeend', `<small class="rs_wl_no">#${r.no}</small>`);
+    });
+    list.dataset.rsSorted = String(items.length);
+    if (!panel.dataset.rsMore) {
+        panel.dataset.rsMore = '1';
+        panel.addEventListener('click', e => {
+            const btn = e.target.closest?.('button.showMoreChats');
+            if (!btn || !settings().welcomeSort) return;
+            e.stopPropagation();
+            const open = !btn.classList.contains('rotated');
+            const all = [...list.children].filter(el => el.classList.contains('recentChat'));
+            all.forEach((el, i) => el.classList.toggle('hidden', !open && i >= visible));
+            btn.classList.toggle('rotated', open);
+        }, true);
+    }
+}
+
+function welcomeSortAll() {
+    document.querySelectorAll('#chat .welcomePanel').forEach(welcomeSortPanel);
+}
+
 const INDENT_INLINE = /^(?:BR|SPAN|EM|STRONG|I|B|U|S|Q|CODE|A|FONT|SMALL|SUB|SUP|MARK|DEL|INS|RUBY|RT|RP|IMG|ABBR|CITE|DFN|KBD|SAMP|VAR|TIME|WBR)$/;
 
 function indentOn() {
@@ -14485,6 +14551,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label"><input type="checkbox" id="rs_wsort_on"> 欢迎页最近聊天按角色归到一起，同名角色按 1、2、3 排</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
@@ -14587,6 +14654,11 @@ function renderSettings() {
         settings().versionChip = this.checked;
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
+    });
+    $('#rs_wsort_on').prop('checked', s.welcomeSort).on('change', function () {
+        settings().welcomeSort = this.checked;
+        ctx().saveSettingsDebounced();
+        if (this.checked) welcomeSortAll();
     });
     $('#rs_fmt_on').prop('checked', s.fmtFix).on('change', function () {
         settings().fmtFix = this.checked;
@@ -14762,6 +14834,11 @@ jQuery(() => {
     [ev.MORE_MESSAGES_LOADED, ev.CHAT_CHANGED]
         .filter(Boolean)
         .forEach(e => c.eventSource.on(e, () => setTimeout(indentSplitAll, 50)));
+    const chatBoxW = document.getElementById('chat');
+    if (chatBoxW) new MutationObserver(muts => {
+        if (muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.('.welcomePanel, .recentChat') || n.querySelector?.('.welcomePanel'))))) setTimeout(welcomeSortAll, 0);
+    }).observe(chatBoxW, { childList: true });
+    setTimeout(welcomeSortAll, 500);
     if (ev.CHAT_CHANGED) {
         c.eventSource.on(ev.CHAT_CHANGED, () => {
             branchInfo = null;

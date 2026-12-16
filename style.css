@@ -4486,3 +4486,13 @@ body > #rs_cp {
     background: rgba(0, 0, 0, .55);
     color: #fff;
 }
+
+.recentChat .rs_wl_no {
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 8px;
+    font-size: .75em;
+    font-weight: normal;
+    opacity: .7;
+    background: rgba(127, 127, 127, .2);
+}
