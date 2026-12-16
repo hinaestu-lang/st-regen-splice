@@ -59,6 +59,7 @@ const DEFAULTS = {
     fmtFix: true,
     welcomeSort: true,
     welcomeNoAsst: true,
+    selMerge: true,
     fastOpen: true,
     fastFirst: 8,
     fastTarget: 0,
@@ -13962,6 +13963,185 @@ function scrAnchorSoon() {
 }
 
 const chatEl = () => document.getElementById('chat');
+
+const SM_WAIT = 120;
+const SM_MAX_H = 140;
+const SM_TOUCHED = 300;
+const SM_SKIP = '#rs_selbar, #rs_panel, #rs_overlay, #rs_ball, #rs_ball_menu, #rs_jump, #rs_note, #toast-container, .popup, dialog, .mes_buttons, .extraMesButtons, .mes_edit_buttons, .swipe_left, .swipe_right, #send_form, #top-bar, #top-settings-holder';
+const SM_HIT = 'button, [role="button"], a, [data-action], [onclick]';
+const sm = { on: false, obs: null, touched: [], timer: 0, menus: [], known: [], items: [], press: null };
+
+function smInstall() {
+    if (sm.on) return;
+    sm.on = true;
+    document.addEventListener('selectionchange', smSel);
+    ['pointerdown', 'touchstart', 'mousedown'].forEach(t => window.addEventListener(t, smDown, { capture: true, passive: false }));
+    ['pointerup', 'touchend', 'mouseup', 'click'].forEach(t => window.addEventListener(t, smUp, { capture: true, passive: false }));
+}
+
+function smInChat(sel) {
+    const n = sel?.rangeCount ? sel.getRangeAt(0).commonAncestorContainer : null;
+    const el = n?.nodeType === 1 ? n : n?.parentElement;
+    return !!el?.closest?.('#chat .mes');
+}
+
+function smSel() {
+    const sel = window.getSelection();
+    if (!settings().selMerge || !sel || sel.isCollapsed || !smInChat(sel)) {
+        if (!sm.press) smStop();
+        return;
+    }
+    if (!sm.obs) {
+        sm.touched = [];
+        sm.obs = new MutationObserver(smMut);
+        sm.obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+    }
+    smSoon();
+}
+
+function smMut(muts) {
+    for (const m of muts) {
+        if (m.target.closest?.('#rs_selbar')) continue;
+        if (m.type === 'attributes') sm.touched.push(m.target);
+        else m.addedNodes.forEach(n => { if (n.nodeType === 1) sm.touched.push(n); });
+    }
+    if (sm.touched.length > SM_TOUCHED) sm.touched = sm.touched.slice(-SM_TOUCHED);
+    smSoon();
+}
+
+function smSoon() {
+    clearTimeout(sm.timer);
+    sm.timer = setTimeout(smScan, SM_WAIT);
+}
+
+function smStop() {
+    clearTimeout(sm.timer);
+    sm.obs?.disconnect();
+    sm.obs = null;
+    sm.touched = [];
+    smShow([]);
+}
+
+function smShown(el) {
+    if (!el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return false;
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+        const cs = getComputedStyle(e);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || (Number(cs.opacity) === 0 && !e.classList.contains('rs_selhide'))) return false;
+    }
+    return true;
+}
+
+function smHost(el) {
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+        if (e.closest(SM_SKIP)) return null;
+        const pos = getComputedStyle(e).position;
+        if (pos !== 'fixed' && pos !== 'absolute') continue;
+        const r = e.getBoundingClientRect();
+        if (r.height > SM_MAX_H || r.width > innerWidth + 2) return null;
+        return e.querySelector('.mes, .mes_text') ? null : e;
+    }
+    return null;
+}
+
+function smButtons(menu) {
+    let list = [...menu.querySelectorAll(SM_HIT)].filter(b => !b.parentElement.closest(SM_HIT) || b.parentElement.closest(SM_HIT) === menu);
+    if (!list.length) {
+        let box = menu;
+        while (box.children.length === 1) box = box.children[0];
+        list = [...box.children].filter(b => getComputedStyle(b).cursor === 'pointer');
+    }
+    return list.filter(b => smShown(b) && (b.textContent.trim() || b.querySelector('i, svg, img')));
+}
+
+function smScan() {
+    const sel = window.getSelection();
+    if (!settings().selMerge || !sel || sel.isCollapsed || !smInChat(sel)) return sm.press ? null : smStop();
+    const hosts = new Set();
+    for (const t of sm.touched) {
+        const h = smHost(t);
+        if (h) hosts.add(h);
+    }
+    sm.known = sm.known.filter(el => el.isConnected);
+    sm.known.forEach(el => hosts.add(el));
+    const menus = [...hosts]
+        .filter(h => ![...hosts].some(o => o !== h && o.contains(h)))
+        .filter(smShown)
+        .map(el => ({ el, btns: smButtons(el) }))
+        .filter(m => m.btns.length);
+    menus.forEach(m => { if (!sm.known.includes(m.el)) sm.known.push(m.el); });
+    smShow(menus.length > 1 ? menus : []);
+}
+
+function smShow(menus) {
+    const old = new Set(sm.menus.map(m => m.el));
+    menus.forEach(m => old.delete(m.el));
+    old.forEach(el => el.classList.remove('rs_selhide'));
+    sm.menus = menus;
+    sm.items = menus.flatMap(m => m.btns);
+    let bar = document.getElementById('rs_selbar');
+    if (!menus.length) return bar?.remove();
+    const top = Math.min(...menus.map(m => m.el.getBoundingClientRect().top));
+    menus.forEach(m => m.el.classList.add('rs_selhide'));
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'rs_selbar';
+        document.body.append(bar);
+    }
+    bar.innerHTML = sm.items.map((b, i) => {
+        const ic = b.querySelector('i, svg, img');
+        const text = b.textContent.trim() || b.getAttribute('title') || b.getAttribute('aria-label') || '';
+        return `<span class="rs_selbar_it" data-i="${i}">${ic ? ic.outerHTML : ''}${text ? `<span>${escapeHtml(text)}</span>` : ''}</span>`;
+    }).join('');
+    const w = bar.offsetWidth;
+    const r = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null;
+    const cx = r ? r.left + r.width / 2 : innerWidth / 2;
+    bar.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, cx - w / 2))}px`;
+    bar.style.top = `${Math.max(8, Math.min(innerHeight - bar.offsetHeight - 8, top))}px`;
+}
+
+function smDown(e) {
+    if (!e.target?.closest?.('#rs_selbar')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (sm.press && !sm.press.done) return;
+    sm.press = { i: Number(e.target.closest('.rs_selbar_it')?.dataset.i), done: false };
+}
+
+function smUp(e) {
+    if (!e.target?.closest?.('#rs_selbar')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const p = sm.press;
+    if (e.type === 'click' || !p || p.done) return;
+    p.done = true;
+    setTimeout(() => { if (sm.press === p) sm.press = null; }, 400);
+    const b = sm.items[p.i];
+    if (b?.isConnected) smTap(b);
+}
+
+function smTap(el) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window };
+    const fire = make => {
+        try { return el.dispatchEvent(make()); } catch { return true; }
+    };
+    const pd = fire(() => new PointerEvent('pointerdown', { ...base, pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    let touch = null;
+    try { touch = new Touch({ identifier: Date.now(), target: el, clientX: x, clientY: y }); } catch { }
+    const ts = touch ? fire(() => new TouchEvent('touchstart', { ...base, touches: [touch], targetTouches: [touch], changedTouches: [touch] })) : true;
+    fire(() => new PointerEvent('pointerup', { ...base, pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    const te = touch ? fire(() => new TouchEvent('touchend', { ...base, touches: [], targetTouches: [], changedTouches: [touch] })) : true;
+    if (!ts || !te) return;
+    if (pd) {
+        fire(() => new MouseEvent('mousedown', base));
+        fire(() => new MouseEvent('mouseup', base));
+    }
+    fire(() => new MouseEvent('click', { ...base, detail: 1 }));
+}
 const distBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop;
 
 function scrUser(e) {
@@ -14875,6 +15055,7 @@ function renderSettings() {
       <label>每条消息最多保留版本数<input type="number" id="rs_max" class="text_pole" min="2"></label>
       <label class="checkbox_label"><input type="checkbox" id="rs_tap_on"> 双击聊天里的段落直接编辑</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_selguard_on"> 聊天里选字只选在同一楼（防止乱跳、选太多）</label>
+      <label class="checkbox_label"><input type="checkbox" id="rs_selmerge_on"> 选中文字后，各插件弹出的菜单合成一条</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_vchip_on"> 有多个版本的楼层显示版本切换</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_bchip_on"> 有分支的楼层显示分支切换</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
@@ -15020,6 +15201,11 @@ function renderSettings() {
     });
     $('#rs_ime_on').prop('checked', s.imeGuard).on('change', function () {
         settings().imeGuard = this.checked;
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_selmerge_on').prop('checked', s.selMerge).on('change', function () {
+        settings().selMerge = this.checked;
+        if (!this.checked) smStop();
         ctx().saveSettingsDebounced();
     });
     $('#rs_selguard_on').prop('checked', s.selectGuard).on('change', function () {
@@ -15193,6 +15379,7 @@ jQuery(() => {
     }).observe(chatBoxW, { childList: true });
     setTimeout(welcomeSortAll, 500);
     document.body.classList.toggle('rs_wl_noasst', !!settings().welcomeNoAsst);
+    smInstall();
     if (ev.CHAT_CHANGED) {
         c.eventSource.on(ev.CHAT_CHANGED, () => {
             branchInfo = null;
