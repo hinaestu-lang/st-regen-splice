@@ -2360,9 +2360,12 @@ const WI_SCHEME_FIELDS = [
 ];
 const wiSchemeKey = book => 'wiSchemes:' + book;
 
-function wiSchemeEntries(data) {
+const WI_SCHEME_TEXT = ['content', 'comment'];
+
+function wiSchemeEntries(data, withText = false) {
+    const fields = withText ? [...WI_SCHEME_FIELDS, ...WI_SCHEME_TEXT] : WI_SCHEME_FIELDS;
     return Object.entries(data.entries).map(([id, entry]) => [id,
-        Object.fromEntries(WI_SCHEME_FIELDS.filter(key => Object.hasOwn(entry, key))
+        Object.fromEntries(fields.filter(key => Object.hasOwn(entry, key))
             .map(key => [key, structuredClone(entry[key])])),
     ]);
 }
@@ -2376,6 +2379,7 @@ function wiApplyScheme(data, entries) {
             if (Object.hasOwn(snapshot, key)) entry[key] = structuredClone(snapshot[key]);
             else delete entry[key];
         }
+        for (const key of WI_SCHEME_TEXT) if (Object.hasOwn(snapshot, key)) entry[key] = snapshot[key];
         count++;
     }
     return count;
@@ -2383,7 +2387,7 @@ function wiApplyScheme(data, entries) {
 
 function wiSchemeOptions(schemes) {
     return '<option value="">选择方案</option>' + schemes.map(x =>
-        `<option value="${escapeHtml(x.name)}">${escapeHtml(x.name)}</option>`).join('');
+        `<option value="${escapeHtml(x.name)}">${escapeHtml(x.name)}${x.withText ? '（含内容）' : ''}</option>`).join('');
 }
 
 function wiSchemeControls(schemes) {
@@ -2392,6 +2396,7 @@ function wiSchemeControls(schemes) {
       <button type="button" class="rs_plain_action" data-scheme="apply">应用</button>
       <button type="button" class="rs_plain_action" data-scheme="save">保存当前</button>
       <button type="button" class="rs_plain_action rs_pz_card_del" data-scheme="delete">删除</button>
+      <label class="rs_sch_text"><input type="checkbox" class="rs_wi_sch_text"> 保存时连条目内容一起存</label>
     </div>`;
 }
 
@@ -2423,8 +2428,9 @@ async function wiSchemeAction(button) {
             if (!stillHere()) return;
             const data = await ctx().loadWorldInfo(t.book);
             if (!data?.entries) return toastr.error('读不到这本世界书');
-            const entries = wiSchemeEntries(data);
-            const next = await idbUpdate(key, list => [...list.filter(x => x.name !== label), { name: label, entries }]);
+            const withText = !!control.querySelector('.rs_wi_sch_text')?.checked;
+            const entries = wiSchemeEntries(data, withText);
+            const next = await idbUpdate(key, list => [...list.filter(x => x.name !== label), { name: label, entries, withText }]);
             if (!next) return toastr.error('未能保存方案');
             select.innerHTML = wiSchemeOptions(next);
             select.value = label;
@@ -2440,6 +2446,7 @@ async function wiSchemeAction(button) {
             return toastr.success('已删除方案');
         }
         if (isDirty()) return toastr.info('请先保存正文');
+        if (scheme.withText && !(await askConfirm(`「${name}」连内容一起存过，应用后这本书里的条目正文和名字也会换回存方案时的样子。继续吗？`))) return;
         const data = structuredClone(await ctx().loadWorldInfo(t.book));
         if (!stillHere() || isDirty() || wiHasSettingsEdits()) return;
         if (!data?.entries) return toastr.error('读不到这本世界书');
@@ -3602,6 +3609,7 @@ function ensureShell() {
       <div class="rs_pz_sch">
         <div class="rs_bar"><div class="rs_bar_title rs_pz_sch_title"></div><div class="rs_icon rs_pz_sch_close fa-solid fa-xmark" title="关闭"></div></div>
         <div class="rs_pz_sch_new menu_button">把现在的开关存成新方案</div>
+        <label class="rs_sch_text rs_pz_sch_textopt"><input type="checkbox" class="rs_pz_sch_text"> 连条目内容一起存（切换方案时内容也会换）</label>
         <div class="rs_pz_list rs_pz_sch_list"></div>
       </div>
       <div class="rs_pz_pick">
@@ -6166,7 +6174,7 @@ function pzRenderSch() {
     $('#rs_panel .rs_pz_sch_title').text(`开关方案 · ${pz.tgt.name}`);
     $('#rs_panel .rs_pz_sch_list').html(list.length ? list.map((x, i) => {
         const now = [...x.on].sort().join('\n') === cur;
-        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条</div></div><span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
+        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条${x.withText ? ' · 含内容' : ''}</div></div><span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
     }).join('') : '<div class="rs_empty">还没有方案。先在目标里把条目开关调好，再点上面的按钮存成方案。</div>');
 }
 
@@ -6174,15 +6182,23 @@ async function pzSchAct(i, a) {
     const list = pzSchemes();
     const x = list[i];
     if (!x) return;
+    const textKey = name => `pzsch:${pz.tgt.name}:${name}`;
     if (a === 'del') {
         if (!(await askConfirm(`删除方案「${x.name}」？`))) return;
         list.splice(i, 1);
+        if (x.withText) idbPut(textKey(x.name), []);
     } else if (a === 'upd') {
-        if (!(await askConfirm(`用现在的开关状态覆盖方案「${x.name}」？`))) return;
+        if (!(await askConfirm(`用现在的${x.withText ? '开关和条目内容' : '开关状态'}覆盖方案「${x.name}」？`))) return;
         x.on = pzOnIds();
+        if (x.withText && !await idbPut(textKey(x.name), pzSchTexts())) return toastr.error('内容没能存上');
     } else if (a === 'ren') {
         const name = await pzAskText('新名字', x.name);
         if (!name) return;
+        if (x.withText) {
+            const texts = await idbGet(textKey(x.name));
+            if (!await idbPut(textKey(name), texts)) return toastr.error('改名失败');
+            idbPut(textKey(x.name), []);
+        }
         x.name = name;
     } else return pzApplySch(x);
     ctx().saveSettingsDebounced();
@@ -6198,10 +6214,16 @@ async function pzAskText(title, value = '') {
     return String(prompt(title, value) ?? '').trim();
 }
 
+function pzSchTexts() {
+    return pz.tgt.data.prompts.filter(p => p?.identifier && !p.marker).map(p => ({ id: p.identifier, name: p.name, role: p.role, content: p.content ?? '' }));
+}
+
 async function pzNewSch() {
     const name = await pzAskText('方案名字', `方案 ${pzSchemes().length + 1}`);
     if (!name) return;
-    pzSchemes().push({ name, on: pzOnIds() });
+    const withText = !!$('#rs_panel .rs_pz_sch_text').prop('checked');
+    if (withText && !await idbPut(`pzsch:${pz.tgt.name}:${name}`, pzSchTexts())) return toastr.error('内容没能存上');
+    pzSchemes().push({ name, on: pzOnIds(), ...(withText ? { withText: true } : {}) });
     ctx().saveSettingsDebounced();
     pzRenderSch();
     toastr.success(`存好了「${name}」`);
@@ -6210,8 +6232,17 @@ async function pzNewSch() {
 async function pzApplySch(x) {
     const wasDirty = pz.tgt.dirty;
     const set = new Set(x.on);
+    const texts = x.withText ? await idbGet(`pzsch:${pz.tgt.name}:${x.name}`) : [];
+    if (x.withText && !texts.length) return toastr.error('这个方案存的内容找不到了');
     pzPush();
     pzOrder(pz.tgt.data).order.forEach(o => { o.enabled = set.has(o.identifier); });
+    for (const t of texts) {
+        const p = pzPrompt(t.id);
+        if (!p) continue;
+        p.content = t.content;
+        if (t.name) p.name = t.name;
+        if (t.role) p.role = t.role;
+    }
     pzChanged();
     pzOpenSch(false);
     if (wasDirty) return toastr.info(`换成了「${x.name}」，还有别的改动没保存，记得点保存`);

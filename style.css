@@ -4399,3 +4399,17 @@ body > #rs_cp {
     -webkit-appearance: none;
     appearance: none;
 }
+
+#rs_panel .rs_sch_text {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    opacity: .85;
+    flex: 1 0 100%;
+}
+
+#rs_panel .rs_pz_sch_textopt {
+    flex: none;
+    padding: 4px 12px 8px;
+}
