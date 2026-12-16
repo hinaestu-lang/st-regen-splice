@@ -14089,16 +14089,48 @@ function smShow(menus) {
         bar.id = 'rs_selbar';
         document.body.append(bar);
     }
-    bar.innerHTML = sm.items.map((b, i) => {
-        const ic = b.querySelector('i, svg, img');
+    bar.innerHTML = '';
+    sm.items.forEach((b, i) => {
+        const it = document.createElement('span');
+        it.className = 'rs_selbar_it';
+        it.dataset.i = String(i);
+        const ic = smIcon(b);
+        if (ic) it.append(ic);
         const text = b.textContent.trim() || b.getAttribute('title') || b.getAttribute('aria-label') || '';
-        return `<span class="rs_selbar_it" data-i="${i}">${ic ? ic.outerHTML : ''}${text ? `<span>${escapeHtml(text)}</span>` : ''}</span>`;
-    }).join('');
+        if (text) it.append(Object.assign(document.createElement('span'), { textContent: text }));
+        bar.append(it);
+    });
     const w = bar.offsetWidth;
     const r = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null;
     const cx = r ? r.left + r.width / 2 : innerWidth / 2;
     bar.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, cx - w / 2))}px`;
     bar.style.top = `${Math.max(8, Math.min(innerHeight - bar.offsetHeight - 8, top))}px`;
+}
+
+function smIcon(b) {
+    const src = b.querySelector('svg, i, img');
+    if (!src) return null;
+    if (src.tagName.toLowerCase() === 'img') return src.cloneNode();
+    if (src.tagName.toLowerCase() === 'i') {
+        const i = document.createElement('i');
+        i.className = src.className;
+        return i;
+    }
+    const out = src.cloneNode(true);
+    const a = [src, ...src.querySelectorAll('*')];
+    const z = [out, ...out.querySelectorAll('*')];
+    a.forEach((el, k) => {
+        const cs = getComputedStyle(el);
+        const to = z[k];
+        to.removeAttribute('class');
+        to.removeAttribute('style');
+        to.setAttribute('fill', !cs.fill || cs.fill === 'none' ? 'none' : 'currentColor');
+        to.setAttribute('stroke', !cs.stroke || cs.stroke === 'none' ? 'none' : 'currentColor');
+        if (cs.stroke && cs.stroke !== 'none') to.setAttribute('stroke-width', cs.strokeWidth);
+    });
+    out.removeAttribute('width');
+    out.removeAttribute('height');
+    return out;
 }
 
 function smDown(e) {

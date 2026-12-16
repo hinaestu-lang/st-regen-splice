@@ -4714,10 +4714,13 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     max-width: calc(100vw - 16px);
     overflow: hidden;
     padding: 4px;
-    border-radius: 14px;
-    background: rgba(28, 28, 30, 0.94);
-    color: #fff;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    border-radius: 16px;
+    background: var(--SmartThemeBlurTintColor, rgba(255, 255, 255, 0.92));
+    -webkit-backdrop-filter: blur(var(--SmartThemeBlurStrength, 12px));
+    backdrop-filter: blur(var(--SmartThemeBlurStrength, 12px));
+    color: var(--SmartThemeBodyColor, #333);
+    border: 1px solid var(--SmartThemeBorderColor, rgba(0, 0, 0, 0.08));
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14);
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
@@ -4731,28 +4734,39 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    padding: 6px 9px;
-    font-size: 12px;
+    gap: 5px;
+    padding: 7px 10px 6px;
+    font-size: 11px;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+    opacity: 0.8;
 }
 
 #rs_selbar .rs_selbar_it + .rs_selbar_it {
-    border-left: 1px solid rgba(255, 255, 255, 0.18);
+    border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 
 #rs_selbar .rs_selbar_it:active {
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: 10px;
+    opacity: 1;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-radius: 12px;
 }
 
 #rs_selbar .rs_selbar_it > :is(i, svg, img) {
-    font-size: 16px;
-    width: 16px;
-    height: 16px;
+    display: block;
+    flex: none;
+    width: 18px;
+    height: 18px;
     margin: 0;
+    font-size: 17px;
+    line-height: 18px;
+    text-align: center;
+    color: inherit;
+}
+
+#rs_selbar .rs_selbar_it > img {
+    object-fit: contain;
 }
 
 #rs_selbar .rs_selbar_it > span {
