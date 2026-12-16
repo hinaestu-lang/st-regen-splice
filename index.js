@@ -14574,6 +14574,7 @@ function renderSettings() {
       <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
       <div class="rs_set_h">自动重试</div>
+      <label class="checkbox_label">打开聊天时先显示最近 <input type="number" id="rs_trunc" class="text_pole" min="0" max="1000" step="5" style="width:5em;display:inline-block;margin:0 4px"> 楼（往上滑再加载更早的，0 = 全部。改的是酒馆自己的「加载消息数」，越少打开越快）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_wsort_on"> 欢迎页最近聊天按角色归到一起，同名角色按 1、2、3 排</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
       <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
@@ -14677,6 +14678,17 @@ function renderSettings() {
         settings().versionChip = this.checked;
         ctx().saveSettingsDebounced();
         updateAllVersionChips();
+    });
+    $('#rs_trunc').val(Number(ctx().powerUserSettings?.chat_truncation) || 0).on('change', function () {
+        const n = Math.max(0, Math.min(1000, parseInt(this.value) || 0));
+        this.value = n;
+        const pu = ctx().powerUserSettings;
+        if (!pu) return toastr.error('读不到酒馆设置');
+        pu.chat_truncation = n;
+        $('#chat_truncation').val(n);
+        $('#chat_truncation_counter').val(n);
+        ctx().saveSettingsDebounced();
+        toastr.success(n ? `打开聊天时先显示最近 ${n} 楼，下次打开聊天生效` : '打开聊天时显示全部楼层');
     });
     $('#rs_wsort_on').prop('checked', s.welcomeSort).on('change', function () {
         settings().welcomeSort = this.checked;
