@@ -8954,7 +8954,8 @@ function welcomeSortPanel(panel) {
             const btn = document.createElement('span');
             btn.className = 'rs_wl_more';
             btn.setAttribute('role', 'button');
-            btn.textContent = `${open ? '收起' : `还有 ${r.count - 1} 个`} ${open ? '▴' : '▾'}`;
+            btn.textContent = open ? '收起 ▴' : `+${r.count - 1} ▾`;
+            btn.title = open ? '收起' : `还有 ${r.count - 1} 个聊天`;
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -8963,7 +8964,7 @@ function welcomeSortPanel(panel) {
                 list.dataset.rsSorted = '';
                 welcomeSortPanel(panel);
             });
-            nameEl.parentElement.appendChild(btn);
+            nameEl.after(btn);
         }
     }
     panel.querySelectorAll('button.showMoreChats').forEach(b => { b.style.display = 'none'; });
