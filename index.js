@@ -11550,8 +11550,14 @@ async function shelfChatAct(a, fid) {
     if (a === 'open') {
         shelfClose();
         await closePanel();
-        if (!isCurChar) await c.selectCharacterById(chid);
-        if (c.getCurrentChatId?.() !== fid) await c.openCharacterChat(fid);
+        if ($('#rs_overlay').length) return;
+        try {
+            if (!isCurChar) await c.selectCharacterById(chid);
+            if (c.getCurrentChatId?.() !== fid) await c.openCharacterChat(fid);
+        } catch (err) {
+            console.error('[重生成拼接] 打开聊天失败', err);
+            toastr.error(`打开「${fid}」失败：${err?.message || err}`);
+        }
         return;
     }
     if (a === 'ren') {
