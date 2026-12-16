@@ -8372,8 +8372,9 @@ function bzRootRender() {
             const r = bzNumRange(v);
             ctl = `<input type="range" class="rs_bz_vr" min="${r.min}" max="${r.max}" step="${r.step}" value="${r.n}" data-u="${r.u}">`;
         } else if (k === 'img') {
-            const u = v.trim().replace(/^url\(\s*["']?|["']?\s*\)$/gi, '');
-            ctl = `<img class="rs_rx_ithumb" src="${escapeHtml(u)}" loading="lazy" referrerpolicy="no-referrer" alt=""><span class="rs_icon fa-solid fa-paste rs_bz_vpaste" title="用剪贴板里的链接"></span>`;
+            const u = v.trim().match(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))\s*\)/i);
+            const src = u ? (u[1] || u[2] || u[3]) : '';
+            ctl = `<span class="rs_bz_vimg" role="button" title="换图" style="background-image:url(&quot;${escapeHtml(src.replace(/"/g, '%22'))}&quot;)"></span>`;
         }
         if (k === 'font') ctl = '';
         if (k === 'text') ctl = rtColorHits(v).map((h, i) => `<span class="rs_rx_sw rs_bz_vcsw" data-ci="${i}" style="--c:${escapeHtml(h.s)}" title="改这个颜色"></span>`).join('');
@@ -8618,6 +8619,37 @@ function tyApplyImage(url) {
     tyRender();
 }
 
+function bzVarImgMenu(name) {
+    const put = url => {
+        bz.varLive = false;
+        if (bzVarSet(name, `url("${url.replace(/"/g, '%22')}")`)) bzRootRender();
+    };
+    rsMenu(`换图 · ${name}`, [
+        { t: '用剪贴板里的链接', fn: async () => {
+            let t = '';
+            try { t = await navigator.clipboard.readText(); } catch { }
+            t = String(t || '').trim();
+            if (!/^(?:https?:\/\/|data:image\/)/i.test(t)) return toastr.warning('剪贴板里不是图片链接');
+            put(t);
+        } },
+        { t: '输入链接', fn: async () => {
+            const t = String(await askInput('图片链接：', '') || '').trim();
+            if (!t) return;
+            if (!/^(?:https?:\/\/|\/)/i.test(t)) return toastr.warning('要以 http:// 或 https:// 开头');
+            put(t);
+        } },
+        { t: '从相册或文件选图', fn: () => {
+            const pick = ioPick('image/*');
+            pick.then(async files => {
+                const file = files?.[0];
+                if (!file) return;
+                if (!/^image\//i.test(file.type)) return toastr.warning('请选择图片文件');
+                try { put(await imageToDataUrl(file, 1200, 'image/webp')); } catch { toastr.error('图片读取失败'); }
+            });
+        } },
+    ]);
+}
+
 async function tyUploadImage(file, input) {
     if (!file) return;
     if (!/^image\//i.test(file.type)) return toastr.warning('请选择图片文件');
@@ -8800,7 +8832,7 @@ function tyRender() {
     const slider = ([k, label, min, max, step, unit, start]) => {
         const cur = tyOf(st, k);
         const n = cur ? parseFloat(cur) : NaN;
-        return `<label class="rs_ty_sl" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
+        return `<label class="rs_ty_sl${cur ? '' : ' rs_ty_unset'}" data-k="${k}" data-u="${unit}"><span>${label}</span><input type="range" class="rs_ty_r" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(n) ? n : start}"><b>${cur || '默认'}</b>${cur ? `<span class="rs_icon fa-solid fa-xmark rs_ty_clr" data-k="${k}" title="恢复默认"></span>` : ''}</label>`;
     };
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
     const assetsOpen = $m.find('.rs_ty_assets').prop('open') ?? true;
@@ -12621,14 +12653,7 @@ function bindPanelEvents() {
         .on('keydown', '#rs_panel .rs_bz_vin, #rs_panel .rs_bz_nv', function (e) {
             if (e.key === 'Enter' && this.tagName !== 'TEXTAREA') this.blur();
         })
-        .on('click', '#rs_panel .rs_bz_vpaste', async function () {
-            let t = '';
-            try { t = await navigator.clipboard.readText(); } catch { }
-            t = String(t || '').trim();
-            if (!/^https?:\/\//i.test(t)) return toastr.warning('剪贴板里不是链接');
-            bz.varLive = false;
-            if (bzVarSet(this.closest('.rs_bz_var').dataset.n, `url("${t}")`)) bzRootRender();
-        })
+        .on('click', '#rs_panel .rs_bz_vimg', function () { bzVarImgMenu(this.closest('.rs_bz_var').dataset.n); })
         .on('click', '#rs_panel .rs_bz_addv', () => {
             if (bzVarAdd($('#rs_panel .rs_bz_nn').val(), $('#rs_panel .rs_bz_nv').val())) $('#rs_panel .rs_bz_nn, #rs_panel .rs_bz_nv').val('');
         })
