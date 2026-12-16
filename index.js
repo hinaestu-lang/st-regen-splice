@@ -14103,6 +14103,7 @@ async function ccLoad() {
         return {
             ...x,
             ok,
+            file_id: String(x.file_name || '').replace(/\.jsonl$/i, ''),
             key: `${ok}/${x.file_name}`,
             owner: ch?.name || gr?.name || String(x.avatar || x.group || '').replace(/\.png$/, ''),
             missing: !ch && !gr,
@@ -14186,13 +14187,11 @@ async function chatGet(x) {
     return r?.ok ? await r.json().catch(() => null) : null;
 }
 
-async function ccRemove(x) {
+async function ccRemove(x, force = false) {
     if (ccIsCurrent(x)) return false;
+    if (force) return !!(await chatApi('delete', x))?.ok;
     const body = await chatGet(x);
-    if (!Array.isArray(body) || !body.length) {
-        toastr.error(`「${x.file_id}」读不到有效内容，已保留文件`);
-        return false;
-    }
+    if (!Array.isArray(body) || !body.length) return 'unreadable';
     if (ccIsCurrent(x)) return false;
     const id = pzUid();
     if (!await binAdd({ id, type: 'chat', label: x.file_id, sub: `${x.owner} · ${body.length - 1} 条`, data: { group: x.group || null, avatar: x.avatar || null, owner: x.owner, file_id: x.file_id, chat: body } })) {
@@ -14215,8 +14214,14 @@ async function ccDelete() {
         if (go.length !== picks.length) toastr.warning('正在打开的聊天不会删，先切到别的聊天');
         if (!go.length || !(await askConfirm(`删掉选中的 ${go.length} 个聊天文件？可以在回收站找回`))) return;
         let ok = 0;
+        const bad = [];
         for (const x of go) {
-            if (await ccRemove(x)) ok++;
+            const r = await ccRemove(x);
+            if (r === 'unreadable') bad.push(x);
+            else if (r) ok++;
+        }
+        if (bad.length && await askConfirm(`有 ${bad.length} 个文件读不到内容（空的或已损坏：${bad.slice(0, 5).map(x => `「${x.file_id}」`).join('')}${bad.length > 5 ? '…' : ''}），没法备份进回收站。要直接删掉吗？删了找不回。`)) {
+            for (const x of bad) if (await ccRemove(x, true)) ok++;
         }
         toastr[ok === go.length ? 'success' : 'warning'](`删掉了 ${ok} 个${ok < go.length ? `，${go.length - ok} 个没删成` : ''}`);
         await ccLoad();
