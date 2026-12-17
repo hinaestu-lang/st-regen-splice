@@ -8642,8 +8642,13 @@ function tyWrap(el, re = tyRegex()) {
     });
 }
 
+let tyWrapSrc = null;
+
 function tyRewrapAll() {
     const re = tyRegex();
+    const src = re ? re.source : '';
+    if (src === tyWrapSrc) return;
+    tyWrapSrc = src;
     document.querySelectorAll('#chat .mes_text, .rsty-sample').forEach(el => {
         if (el.querySelector('.rsty-think, .rsty-say')) {
             el.querySelectorAll('.rsty-think, .rsty-say').forEach(s => s.replaceWith(...s.childNodes));
@@ -8661,7 +8666,7 @@ function tyFontPick(st, k, fonts, empty, extra = '') {
 function tyStepHtml(st, [k, label, , , , unit, start]) {
     const cur = tyOf(st, k);
     const n = parseFloat(cur);
-    return `<div class="rs_tf_li${cur ? ' rs_on' : ''}"><span class="rs_tf_lab">${label}</span><span class="rs_tf_step" data-k="${k}"><button type="button" class="rs_tf_dec" aria-label="减小">−</button><input type="text" inputmode="decimal" class="rs_tf_val" value="${Number.isFinite(n) ? n : ''}" placeholder="${start}" aria-label="${label}"><span class="rs_tf_unit">${unit}</span><button type="button" class="rs_tf_inc" aria-label="加大">+</button></span><button type="button" class="rs_tf_reset rs_ty_clr" data-k="${k}"${cur ? '' : ' hidden'} aria-label="恢复默认"><i class="fa-solid fa-rotate-left"></i></button></div>`;
+    return `<div class="rs_tf_li${cur ? ' rs_on' : ''}"><span class="rs_tf_lab">${label}</span><span class="rs_tf_step" data-k="${k}"><button type="button" class="rs_tf_dec" aria-label="减小">−</button><input type="text" inputmode="decimal" class="rs_tf_val" value="${Number.isFinite(n) ? n : ''}" placeholder="${start}" aria-label="${label}"><span class="rs_tf_unit">${unit}</span><button type="button" class="rs_tf_inc" aria-label="加大">+</button></span><button type="button" class="rs_tf_reset" data-k="${k}"${cur ? '' : ' hidden'} aria-label="恢复默认"><i class="fa-solid fa-rotate-left"></i></button></div>`;
 }
 
 function tyStepSet(k, n) {
@@ -8672,6 +8677,18 @@ function tyStepSet(k, n) {
     const v = Math.min(max, Math.max(min, Math.round(n / step) * step));
     tySet(k, `${+v.toFixed(3)}${unit}`);
     if (k === 'indent') setTimeout(indentSplitAll, 50);
+}
+
+function tyStepShow(k) {
+    const box = document.querySelector(`#rs_panel .rs_tf_step[data-k="${k}"]`);
+    if (!box) return;
+    const cur = tyOf(tyState(), k);
+    const n = parseFloat(cur);
+    const inp = box.querySelector('.rs_tf_val');
+    if (document.activeElement !== inp) inp.value = Number.isFinite(n) ? String(n) : '';
+    const row = box.closest('.rs_tf_li');
+    row.classList.toggle('rs_on', !!cur);
+    row.querySelector('.rs_tf_reset').hidden = !cur;
 }
 
 function tyStepBy(k, dir) {
@@ -9191,8 +9208,20 @@ const indentInline = el => /^(?:inline|contents|none)/.test(getComputedStyle(el)
 function indentSplitIn(box, on = indentOn()) {
     if (!box || !on) return;
     for (const p of box.querySelectorAll('p')) {
-        if (!p.querySelector(':scope > br') || p.closest('pre, code, table, iframe')) continue;
+        if (p.closest('pre, code, table, iframe')) continue;
         if (![...p.children].every(indentInline)) continue;
+        if (/^pre/.test(getComputedStyle(p).whiteSpace) || getComputedStyle(p).whiteSpace === 'break-spaces') {
+            const kids = [...p.childNodes];
+            kids.forEach((n, j) => {
+                if (n.nodeType !== 3 || !n.nodeValue.includes('\n')) return;
+                let t = n.nodeValue;
+                if (j === 0) t = t.replace(/^\n+/, '');
+                if (j === kids.length - 1) t = t.replace(/\n+$/, '');
+                const bits = t.split('\n');
+                n.replaceWith(...bits.flatMap((b, i) => i ? [document.createElement('br'), b] : [b]));
+            });
+        }
+        if (!p.querySelector(':scope > br')) continue;
         const parts = [];
         let cur = [];
         for (const node of [...p.childNodes]) {
@@ -9217,7 +9246,7 @@ function indentSplitIn(box, on = indentOn()) {
 
 function indentSplitAll() {
     if (!indentOn()) return;
-    document.querySelectorAll('#chat .mes_text').forEach(box => { if (box.querySelector('p > br')) indentSplitIn(box, true); });
+    document.querySelectorAll('#chat .mes_text').forEach(box => { if (box.querySelector('p > br') || /\S\n\s*\S/.test(box.textContent)) indentSplitIn(box, true); });
 }
 
 function rangeDrag(e) {
@@ -9903,6 +9932,8 @@ ${types.length > 1 ? `<div class="rs_pz_cats rs_on">${['', ...types].map(t => `<
 }
 
 const EXT_CHECK_AT_ONCE = 3;
+const EXT_NAME_MIN = 4;
+const EXT_DATA_SHOW = 6;
 const ext = { list: [], info: {}, busy: {}, q: '', reload: false, gen: 0, tab: 'list' };
 
 function extRepo(url) {
@@ -10030,6 +10061,24 @@ async function extInstall(d) {
     return true;
 }
 
+function extOwnData(x) {
+    const c = ctx();
+    const names = [x.folder, x.title, extRepo(ext.info[x.key]?.url).split('/').pop()].map(loNorm).filter(n => n.length >= EXT_NAME_MIN);
+    const hit = k => {
+        const n = loNorm(k);
+        return n.length >= EXT_NAME_MIN && names.some(m => n.includes(m));
+    };
+    const set = Object.keys(c.extensionSettings || {}).filter(k => (k !== MODULE || x.folder === 'st-regen-splice') && hit(k));
+    const ls = [];
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && hit(k)) ls.push(k);
+        }
+    } catch { }
+    return { set, ls };
+}
+
 async function extAct(key, a) {
     const x = ext.list.find(y => y.key === key);
     if (!x || ext.busy[key]) return;
@@ -10038,10 +10087,23 @@ async function extAct(key, a) {
         return;
     }
     const f = ext.info[key] || {};
-    const msg = f.url
-        ? `删除插件「${x.title}」？仓库地址会先放进回收站，在回收站点恢复会重新安装（插件自己的设置不会删）。`
-        : `删除插件「${x.title}」？它读不到仓库地址，删了没法从回收站装回来。`;
-    if (!(await askConfirm(msg))) return;
+    const data = extOwnData(x);
+    const n = data.set.length + data.ls.length;
+    const back = f.url ? '仓库地址会先放进回收站，在回收站点恢复会重新安装。' : '它读不到仓库地址，删了没法从回收站装回来。';
+    if (!n) {
+        if (await askConfirm(`删除插件「${x.title}」？${back}`)) extDelete(x, null);
+        return;
+    }
+    const list = [...data.set.map(k => `设置 ${k}`), ...data.ls.map(k => `本地存储 ${k}`)];
+    rsMenu(`删除「${x.title}」？${back}找到它留下的数据 ${n} 项：${list.slice(0, EXT_DATA_SHOW).join('、')}${n > EXT_DATA_SHOW ? ' 等' : ''}`, [
+        { t: `删插件，也删它的数据（数据进回收站）`, danger: true, fn: () => extDelete(x, data) },
+        { t: '只删插件，数据留着', fn: () => extDelete(x, null) },
+    ]);
+}
+
+async function extDelete(x, data) {
+    const key = x.key;
+    const f = ext.info[key] || {};
     if (f.url && !(await binAdd({ type: 'ext', label: x.title, sub: extRepo(f.url), data: { url: f.url, branch: f.branch, global: x.global } }))) return toastr.error('没放进回收站，没删');
     ext.busy[key] = '正在删除…';
     extRenderList();
@@ -10061,11 +10123,29 @@ async function extAct(key, a) {
         try { why = r && !r.ok ? (await r.text()).slice(0, 120) : ''; } catch { }
         return toastr.error(left ? `酒馆回了「删好了」，但「${x.title}」的文件夹还在` : `「${x.title}」删除失败（${r ? r.status : '连不上酒馆'}）${why ? `：${why}` : ''}`);
     }
+    let gone = 0;
+    if (data) {
+        const c = ctx();
+        for (const k of data.set) {
+            const value = useQuiet(() => structuredClone(c.extensionSettings[k]));
+            if (!(await binAdd({ type: 'extset', label: k, sub: `「${x.title}」的设置`, data: { key: k, value } }))) continue;
+            delete c.extensionSettings[k];
+            gone++;
+        }
+        if (data.set.length) c.saveSettingsDebounced();
+        for (const k of data.ls) {
+            const value = useQuiet(() => localStorage.getItem(k));
+            if (!(await binAdd({ type: 'ls', label: k, sub: `「${x.title}」的本地存储`, data: { key: k, value } }))) continue;
+            localStorage.removeItem(k);
+            gone++;
+        }
+    }
     ext.list = ext.list.filter(y => y !== x);
     delete ext.info[key];
     ext.reload = true;
     extRenderList();
-    if (await askConfirm(`「${x.title}」已经从酒馆里删掉了。酒馆要刷新页面才会把它卸下来，现在刷新吗？`)) location.reload();
+    const more = data ? `，它的数据删了 ${gone} 项（回收站能找回）` : '';
+    if (await askConfirm(`「${x.title}」已经从酒馆里删掉了${more}。酒馆要刷新页面才会把它卸下来，现在刷新吗？`)) location.reload();
 }
 
 async function binRestore(x) {
@@ -13291,15 +13371,25 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ty_tri', function () { tyTri(this); })
         .on('click', '#rs_panel .rs_ty_mark', function () { tyMark(this); })
         .on('click', '#rs_panel .rs_tf_dec, #rs_panel .rs_tf_inc', function () {
+            const k = this.closest('.rs_tf_step').dataset.k;
             bz.varLive = false;
-            tyStepBy(this.closest('.rs_tf_step').dataset.k, this.classList.contains('rs_tf_inc') ? 1 : -1);
-            bzRender();
+            tyStepBy(k, this.classList.contains('rs_tf_inc') ? 1 : -1);
+            tyStepShow(k);
         })
         .on('change', '#rs_panel .rs_tf_val', function () {
+            const k = this.closest('.rs_tf_step').dataset.k;
             bz.varLive = false;
             const v = this.value.trim();
-            tyStepSet(this.closest('.rs_tf_step').dataset.k, v === '' ? NaN : parseFloat(v));
-            bzRender();
+            tyStepSet(k, v === '' ? NaN : parseFloat(v));
+            tyStepShow(k);
+        })
+        .on('click', '#rs_panel .rs_tf_reset', function (e) {
+            e.stopImmediatePropagation();
+            const k = this.dataset.k;
+            bz.varLive = false;
+            tySet(k, '');
+            if (k === 'indent') setTimeout(indentSplitAll, 50);
+            tyStepShow(k);
         })
         .on('keydown', '#rs_panel .rs_tf_val', function (e) { if (e.key === 'Enter') this.blur(); })
         .on('pointerdown', '#rs_panel input[type="range"]', rangeDrag)
