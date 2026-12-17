@@ -9933,7 +9933,7 @@ async function extLoad() {
             const folder = String(x.name).slice('third-party/'.length);
             let man = null;
             try { man = JSON.parse(await loText(`/scripts/extensions/${x.name}/manifest.json`)); } catch { }
-            return { folder, global: x.type === 'global', title: String(man?.display_name || folder), ver: String(man?.version || ''), author: String(man?.author || '') };
+            return { folder, key: `${x.type === 'global' ? 'g' : 'l'}:${folder}`, global: x.type === 'global', title: String(man?.display_name || folder), ver: String(man?.version || ''), author: String(man?.author || '') };
         }));
     if (gen !== ext.gen) return;
     ext.list = items.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
@@ -9943,8 +9943,8 @@ async function extLoad() {
 
 async function extCheck(force) {
     const gen = ext.gen;
-    const todo = ext.list.filter(x => force || !ext.info[x.folder]);
-    todo.forEach(x => { ext.info[x.folder] = { ...ext.info[x.folder], checking: true }; });
+    const todo = ext.list.filter(x => force || !ext.info[x.key]);
+    todo.forEach(x => { ext.info[x.key] = { ...ext.info[x.key], checking: true }; });
     extRenderList();
     let i = 0;
     const one = async () => {
@@ -9953,7 +9953,7 @@ async function extCheck(force) {
             const r = await apiPost('/api/extensions/version', { extensionName: x.folder, global: x.global });
             let d = null;
             try { d = r?.ok ? await r.json() : null; } catch { }
-            ext.info[x.folder] = d ? { url: d.remoteUrl || '', branch: d.currentBranchName || '', hash: d.currentCommitHash || '', up: !!d.isUpToDate } : { failed: true };
+            ext.info[x.key] = d ? { url: d.remoteUrl || '', branch: d.currentBranchName || '', hash: d.currentCommitHash || '', up: !!d.isUpToDate } : { failed: true };
             if (gen === ext.gen) extRenderList();
         }
     };
@@ -9976,46 +9976,46 @@ function extRender() {
 function extRenderList() {
     const $box = $('#rs_panel .rs_ext');
     if (!$box.length) return;
-    const news = ext.list.filter(x => ext.info[x.folder]?.up === false);
+    const news = ext.list.filter(x => ext.info[x.key]?.up === false);
     $box.find('.rs_ext_top').html(`${ext.reload ? '<div class="rs_ext_reload">改动要刷新页面才生效<span class="rs_pz_card_btn rs_ext_reload_btn">刷新</span></div>' : ''}${news.length ? `<div class="rs_ext_reload">${news.length} 个插件有更新<span class="rs_pz_card_btn rs_ext_all">全部更新</span></div>` : ''}`);
     const q = ext.q.trim().toLowerCase();
-    const shown = ext.list.filter(x => !q || [x.title, x.folder, extRepo(ext.info[x.folder]?.url)].some(t => t.toLowerCase().includes(q)));
+    const shown = ext.list.filter(x => !q || [x.title, x.folder, extRepo(ext.info[x.key]?.url)].some(t => t.toLowerCase().includes(q)));
     $box.find('.rs_ext_list').html(shown.map(x => {
-        const f = ext.info[x.folder] || {};
+        const f = ext.info[x.key] || {};
         const repo = extRepo(f.url);
         const web = extWeb(f.url);
         const base = repo.split('/').pop();
-        const state = ext.busy[x.folder] || (f.checking ? '检查中…' : f.failed ? '查不到版本' : f.up === false ? '有更新' : f.up ? '已最新' : '');
+        const state = ext.busy[x.key] || (f.checking ? '检查中…' : f.failed ? '查不到版本' : f.up === false ? '有更新' : f.up ? '已最新' : '');
         const sub = [
             repo ? (web ? `<a href="${escapeHtml(web)}" target="_blank" rel="noopener">${escapeHtml(repo)}</a>` : escapeHtml(repo)) : '',
             !repo || base !== x.folder ? `文件夹 ${escapeHtml(x.folder)}` : '',
             x.ver ? `v${escapeHtml(x.ver)}` : '',
             x.global ? '全局' : '',
         ].filter(Boolean).join(' · ');
-        return `<div class="rs_pz_row rs_ext_row" data-n="${escapeHtml(x.folder)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.title)}</span>${state ? `<span class="rs_pz_cat_tag${f.up === false && !ext.busy[x.folder] ? ' rs_ext_new' : ''}">${state}</span>` : ''}</div><div class="rs_pz_pv">${sub}</div></div>${f.up === true || ext.busy[x.folder] ? '' : '<span class="rs_pz_card_btn" data-a="up">更新</span>'}<span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
+        return `<div class="rs_pz_row rs_ext_row" data-n="${escapeHtml(x.key)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.title)}</span>${state ? `<span class="rs_pz_cat_tag${f.up === false && !ext.busy[x.key] ? ' rs_ext_new' : ''}">${state}</span>` : ''}</div><div class="rs_pz_pv">${sub}</div></div>${f.up === true || ext.busy[x.key] ? '' : '<span class="rs_pz_card_btn" data-a="up">更新</span>'}<span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
     }).join('') || `<div class="rs_empty">${ext.list.length ? '没有搜到' : '没有装第三方插件，或者读不到插件列表'}</div>`);
 }
 
 async function extUpdate(x) {
-    ext.busy[x.folder] = '正在更新…';
+    ext.busy[x.key] = '正在更新…';
     extRenderList();
     const r = await apiPost('/api/extensions/update', { extensionName: x.folder, global: x.global });
     let d = null;
     try { d = r?.ok ? await r.json() : null; } catch { }
-    delete ext.busy[x.folder];
+    delete ext.busy[x.key];
     if (!d) {
         extRenderList();
         toastr.error(`「${x.title}」更新失败${r ? `（${r.status}）` : ''}`);
         return false;
     }
-    ext.info[x.folder] = { ...ext.info[x.folder], up: true, hash: d.shortCommitHash || ext.info[x.folder]?.hash };
+    ext.info[x.key] = { ...ext.info[x.key], up: true, hash: d.shortCommitHash || ext.info[x.key]?.hash };
     if (!d.isUpToDate) ext.reload = true;
     extRenderList();
     return true;
 }
 
 async function extUpdateAll() {
-    const todo = ext.list.filter(x => ext.info[x.folder]?.up === false && !ext.busy[x.folder]);
+    const todo = ext.list.filter(x => ext.info[x.key]?.up === false && !ext.busy[x.key]);
     let n = 0;
     for (const x of todo) if (await extUpdate(x)) n++;
     if (n) toastr.success(`更新了 ${n} 个插件，刷新页面后生效`);
@@ -10030,32 +10030,42 @@ async function extInstall(d) {
     return true;
 }
 
-async function extAct(folder, a) {
-    const x = ext.list.find(y => y.folder === folder);
-    if (!x || ext.busy[folder]) return;
+async function extAct(key, a) {
+    const x = ext.list.find(y => y.key === key);
+    if (!x || ext.busy[key]) return;
     if (a === 'up') {
         if (await extUpdate(x)) toastr.success(`「${x.title}」已更新，刷新页面后生效`);
         return;
     }
-    const f = ext.info[folder] || {};
+    const f = ext.info[key] || {};
     const msg = f.url
         ? `删除插件「${x.title}」？仓库地址会先放进回收站，在回收站点恢复会重新安装（插件自己的设置不会删）。`
         : `删除插件「${x.title}」？它读不到仓库地址，删了没法从回收站装回来。`;
     if (!(await askConfirm(msg))) return;
     if (f.url && !(await binAdd({ type: 'ext', label: x.title, sub: extRepo(f.url), data: { url: f.url, branch: f.branch, global: x.global } }))) return toastr.error('没放进回收站，没删');
-    ext.busy[folder] = '正在删除…';
+    ext.busy[key] = '正在删除…';
     extRenderList();
-    const r = await apiPost('/api/extensions/delete', { extensionName: folder, global: x.global });
-    delete ext.busy[folder];
-    if (!r?.ok) {
+    const r = await apiPost('/api/extensions/delete', { extensionName: x.folder, global: x.global });
+    let left = false;
+    if (r?.ok) {
+        try {
+            const d = await fetch('/api/extensions/discover', { headers: ctx().getRequestHeaders() });
+            const list = d.ok ? await d.json() : [];
+            left = Array.isArray(list) && list.some(y => y?.name === `third-party/${x.folder}` && (y.type === 'global') === x.global);
+        } catch { }
+    }
+    delete ext.busy[key];
+    if (!r?.ok || left) {
         extRenderList();
-        return toastr.error(`「${x.title}」删除失败${r ? `（${r.status}）` : ''}`);
+        let why = '';
+        try { why = r && !r.ok ? (await r.text()).slice(0, 120) : ''; } catch { }
+        return toastr.error(left ? `酒馆回了「删好了」，但「${x.title}」的文件夹还在` : `「${x.title}」删除失败（${r ? r.status : '连不上酒馆'}）${why ? `：${why}` : ''}`);
     }
     ext.list = ext.list.filter(y => y !== x);
-    delete ext.info[folder];
+    delete ext.info[key];
     ext.reload = true;
     extRenderList();
-    toastr.success(`「${x.title}」已删除`);
+    if (await askConfirm(`「${x.title}」已经从酒馆里删掉了。酒馆要刷新页面才会把它卸下来，现在刷新吗？`)) location.reload();
 }
 
 async function binRestore(x) {
