@@ -9179,21 +9179,20 @@ function fastFill() {
     fastTimer = setTimeout(fastFill, FAST_GAP);
 }
 
-const INDENT_INLINE = /^(?:BR|SPAN|EM|STRONG|I|B|U|S|Q|CODE|A|FONT|SMALL|SUB|SUP|MARK|DEL|INS|RUBY|RT|RP|IMG|ABBR|CITE|DFN|KBD|SAMP|VAR|TIME|WBR)$/;
+const INDENT_RETRY = [0, 800, 2500];
 
 function indentOn() {
     const p = document.querySelector('#chat .mes_text p');
     return !!p && parseFloat(getComputedStyle(p).textIndent) !== 0;
 }
 
-const indentDone = new WeakSet();
+const indentInline = el => /^(?:inline|contents|none)/.test(getComputedStyle(el).display);
 
 function indentSplitIn(box, on = indentOn()) {
     if (!box || !on) return;
-    indentDone.add(box);
     for (const p of box.querySelectorAll('p')) {
         if (!p.querySelector(':scope > br') || p.closest('pre, code, table, iframe')) continue;
-        if ([...p.children].some(el => !INDENT_INLINE.test(el.tagName))) continue;
+        if (![...p.children].every(indentInline)) continue;
         const parts = [];
         let cur = [];
         for (const node of [...p.childNodes]) {
@@ -9218,7 +9217,7 @@ function indentSplitIn(box, on = indentOn()) {
 
 function indentSplitAll() {
     if (!indentOn()) return;
-    document.querySelectorAll('#chat .mes_text').forEach(box => { if (!indentDone.has(box)) indentSplitIn(box, true); });
+    document.querySelectorAll('#chat .mes_text').forEach(box => { if (box.querySelector('p > br')) indentSplitIn(box, true); });
 }
 
 function rangeDrag(e) {
@@ -15544,7 +15543,7 @@ jQuery(() => {
         .forEach(e => c.eventSource.on(e, () => { scr.navAt = Date.now(); }));
     [ev.CHARACTER_MESSAGE_RENDERED, ev.USER_MESSAGE_RENDERED, ev.MESSAGE_SWIPED, ev.MESSAGE_UPDATED, ev.MESSAGE_EDITED]
         .filter(Boolean)
-        .forEach(e => c.eventSource.on(e, id => setTimeout(() => indentSplitIn(document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)), 0)));
+        .forEach(e => c.eventSource.on(e, id => INDENT_RETRY.forEach(ms => setTimeout(() => indentSplitIn(document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`)), ms))));
     fastApply();
     if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, () => {
         clearTimeout(fastTimer);
