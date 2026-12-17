@@ -5058,3 +5058,71 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 #rs_panel .rs_bz_secbody > .rs_bz_row {
     padding-left: 36px;
 }
+
+#rs_panel .rs_gen_stats {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 12px 16px;
+}
+
+#rs_panel .rs_gen_st_h {
+    padding: 14px 0 6px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.6;
+}
+
+#rs_panel .rs_gen_st_row {
+    padding: 7px 0;
+    border-bottom: 1px solid var(--rs-line);
+    cursor: pointer;
+}
+
+#rs_panel .rs_gen_st_top {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    font-size: 14px;
+}
+
+#rs_panel .rs_gen_st_top b {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#rs_panel .rs_gen_st_top span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    opacity: 0.5;
+}
+
+#rs_panel .rs_gen_st_top em {
+    flex: none;
+    font-style: normal;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+#rs_panel .rs_gen_bar {
+    height: 6px;
+    margin-top: 5px;
+    border-radius: 3px;
+    background: var(--rs-soft);
+    overflow: hidden;
+}
+
+#rs_panel .rs_gen_bar > i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--rs-accent);
+}

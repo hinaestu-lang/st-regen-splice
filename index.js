@@ -11071,6 +11071,7 @@ function genWiTag(e) {
     return tags.map(t => `<span class="rs_pz_cat_tag">${escapeHtml(t)}</span>`).join('');
 }
 
+const GEN_STATS_TOP = 10;
 const GEN_SOURCE_ORDER = ['世界书', '预设', '插件注入', '聊天记录', '人设', '角色卡', '酒馆内置', '来源不明'];
 
 function genWorldEntryMatches(record) {
@@ -11198,7 +11199,49 @@ function genRawHtml(record) {
     return rows.filter(Boolean).join('') || '<div class="rs_empty">没有匹配的原始消息</div>';
 }
 
+function genStatsHtml(r) {
+    const tokMode = r.parts.some(p => genTok(p.msgs)) || r.wi.some(e => Number(e.tokens));
+    const size = ms => tokMode ? genTok(ms) : genLen(ms);
+    const unit = tokMode ? 'token' : '字';
+    const matches = genWorldEntryMatches(r);
+    const assigned = new Set(matches.flatMap(m => m.parts.map(x => x.index)));
+    const items = [];
+    r.wi.forEach((e, i) => {
+        const f = matches[i];
+        const n = f.parts.length ? f.parts.reduce((sum, x) => sum + size(r.parts[x.index]?.msgs || []), 0) : tokMode ? Number(e.tokens) || 0 : e.content?.length || 0;
+        if (n) items.push({ src: '世界书', name: e.name || `条目 ${e.uid ?? i + 1}`, sub: e.world || '', n, k: `${r.id}:w${i}` });
+    });
+    r.parts.forEach((p, i) => {
+        const src = genSource(p.src);
+        if (src === '世界书' && (assigned.has(i) || (r.wi.length && !p.msgs.some(m => typeof m.text === 'string')))) return;
+        const n = size(p.msgs);
+        if (n) items.push({ src, name: p.name, sub: p.msgs.length > 1 ? `${p.msgs.length} 条` : '', n, k: `${r.id}:p${i}` });
+    });
+    const total = items.reduce((sum, x) => sum + x.n, 0);
+    if (!total) return `<div class="rs_empty">${r.counted || r.lite ? '这条记录没有可统计的内容' : '还在数 token，等一下再看'}</div>`;
+    const by = new Map();
+    items.forEach(x => {
+        const g = by.get(x.src) || { src: x.src, n: 0, c: 0 };
+        g.n += x.n;
+        g.c++;
+        by.set(x.src, g);
+    });
+    const pct = n => Math.round((n / total) * 1000) / 10;
+    const bar = (n, max) => `<div class="rs_gen_bar"><i style="width:${Math.max(1, (n / max) * 100)}%"></i></div>`;
+    const srcs = [...by.values()].sort((a, b) => b.n - a.n);
+    const top = items.sort((a, b) => b.n - a.n).slice(0, GEN_STATS_TOP);
+    const other = r.tokTotal && tokMode && r.tokTotal > total ? `<div class="rs_fav_note">整次请求约 ${r.tokTotal} token，比各项加起来多的 ${r.tokTotal - total} 是消息格式等开销。</div>` : '';
+    return `<div class="rs_gen_stats">
+  <div class="rs_gen_st_h">按来源 · 共约 ${total} ${unit}</div>
+  ${srcs.map(g => `<div class="rs_gen_st_row" data-src="${escapeHtml(g.src)}"><div class="rs_gen_st_top"><b>${escapeHtml(g.src)}</b><span>${g.c} 项</span><em>${g.n} · ${pct(g.n)}%</em></div>${bar(g.n, srcs[0].n)}</div>`).join('')}
+  ${other}
+  <div class="rs_gen_st_h">最大的 ${top.length} 项</div>
+  ${top.map(x => `<div class="rs_gen_st_row" data-src="${escapeHtml(x.src)}" data-k="${escapeHtml(x.k)}"><div class="rs_gen_st_top"><b>${escapeHtml(x.name)}</b><span>${escapeHtml([x.src, x.sub].filter(Boolean).join(' · '))}</span><em>${x.n} · ${pct(x.n)}%</em></div>${bar(x.n, top[0].n)}</div>`).join('')}
+</div>`;
+}
+
 function genDetailHtml(record) {
+    if (gen.view === 'stats') return genStatsHtml(record);
     if (gen.view === 'raw') return genRawHtml(record);
     return gen.view === 'order' ? genOrderedHtml(record) : genGroupHtml(record);
 }
@@ -11254,9 +11297,10 @@ async function genRender() {
             ? `<button type="button" class="rs_pz_card_btn rs_gen_expall">${gen.exp.size ? '全部收起' : '全部展开'}</button>`
             : '';
         const nextViewLabel = gen.view === 'group' ? '发送顺序' : gen.view === 'order' ? '原始发送' : '按来源';
+        const stats = `<button type="button" class="rs_pz_card_btn rs_gen_stats_btn${gen.view === 'stats' ? ' rs_on' : ''}">${gen.view === 'stats' ? '看内容' : '占比'}</button>`;
         const action = r.lite
-            ? '<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>'
-            : `${expandAll}<button type="button" class="rs_pz_card_btn rs_gen_order">${nextViewLabel}</button>`;
+            ? `${stats}<button type="button" class="rs_pz_card_btn rs_gen_compare">对照当前预设</button>`
+            : `${gen.view === 'stats' ? '' : expandAll}${stats}${gen.view === 'stats' ? '' : `<button type="button" class="rs_pz_card_btn rs_gen_order">${nextViewLabel}</button>`}`;
         const note = r.lite ? '<div class="rs_fav_note">这条旧记录只保存了名称和统计，当时发送的原文无法补回。</div>'
             : r.captureStage === 'ready' ? '<div class="rs_fav_note">以下是酒馆发送事件提供的提示词。</div>'
             : r.preDispatch || r.captureStage === 'assembled' ? '<div class="rs_fav_note">这次仅抓到组装阶段的提示词。</div>' : '';
@@ -13586,7 +13630,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_gen_row', function () {
             gen.open = this.dataset.id;
             gen.keyword = '';
-            gen.view = 'group';
+            gen.view = gen.view === 'stats' ? 'stats' : 'group';
             gen.presetPreview = null;
             gen.groups.clear();
             gen.searchClosed.clear();
@@ -13637,6 +13681,17 @@ function bindPanelEvents() {
                     gen.exp.add(`${r.id}:w${idx}`);
                 });
             }
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_stats_btn', () => {
+            gen.view = gen.view === 'stats' ? 'group' : 'stats';
+            genRender();
+        })
+        .on('click', '#rs_panel .rs_gen_st_row', function () {
+            gen.view = 'group';
+            gen.keyword = '';
+            gen.groups.add(this.dataset.src);
+            if (this.dataset.k) gen.exp.add(this.dataset.k);
             genRender();
         })
         .on('click', '#rs_panel .rs_gen_order', () => {
