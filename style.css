@@ -719,6 +719,13 @@
     color: var(--rs-accent);
 }
 
+#chat .mes_text :is(q, .rsty-say, .rsty-think) {
+    -webkit-user-select: text !important;
+    user-select: text !important;
+    -webkit-touch-callout: default !important;
+    pointer-events: auto !important;
+}
+
 #chat.rs_selecting .mes:not(.rs_sel_mes),
 #chat.rs_selecting .rs_sel_mes .mes_buttons,
 #chat.rs_selecting .rs_sel_mes .ch_name,
