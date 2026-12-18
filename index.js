@@ -13111,7 +13111,14 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_home_go', function () { switchTarget(LOADERS[this.dataset.kind]); })
         .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
         .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(Number(this.dataset.i)); })
-        .on('click', '#rs_panel .rs_toc_src > summary', function () { toc.open = !this.parentElement.open; })
+        .on('click', '#rs_panel .rs_toc_cfg', () => {
+            toc.open = !toc.open;
+            tocRender();
+        })
+        .on('input', '#rs_panel .rs_toc_q', function () {
+            toc.q = this.value;
+            $('#rs_panel .rs_toc_rows').html(tocRowsHtml());
+        })
         .on('click', '#rs_panel .rs_toc_row', async function () {
             const f = Number(this.dataset.f);
             await closePanel(true);
@@ -14609,9 +14616,11 @@ const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s
 const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
+const TOC_HEAD_MAX = 16;
+const TOC_DEF_MAX = 80;
 const HOME_PREVIEW = 40;
 const HOME_ICONS = { msg: 'fa-pen', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
-const toc = { pick: null, open: false };
+const toc = { pick: null, open: false, q: '', list: [] };
 
 function tocClean(t) {
     return String(t || '').replace(/<[^>]+>/g, ' ').replace(/[*_`#>~]/g, '').replace(/\s+/g, ' ').trim();
@@ -14638,8 +14647,14 @@ function tocTags(chat) {
     return [...found.values()].sort((a, b) => b.n - a.n);
 }
 
+function tocBody(m) {
+    const plain = tocClean(String(m.mes).replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' '));
+    return plain;
+}
+
 function tocLabel(m) {
     const rules = settings().tocRules || [];
+    const body = tocBody(m);
     for (const r of rules) {
         if (!r?.on) continue;
         const t = r.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -14647,13 +14662,13 @@ function tocLabel(m) {
         const x = re.exec(m.mes);
         if (!x) continue;
         const fields = tocFields(x[1]);
-        const pick = Array.isArray(r.fields) && r.fields.length ? r.fields.map(i => fields[i]).filter(Boolean) : fields;
-        const label = pick.join(' · ').slice(0, TOC_LABEL_MAX);
-        if (label) return { label, by: r.tag };
+        const pick = (Array.isArray(r.fields) && r.fields.length ? r.fields.map(i => fields[i]).filter(Boolean) : fields).map(f => f.slice(0, TOC_LABEL_MAX));
+        if (pick.length) return { head: pick[0], tags: pick.slice(1), def: body.slice(0, TOC_DEF_MAX), by: r.tag };
     }
-    const plain = tocClean(String(m.mes).replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' '));
-    const first = plain.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || plain;
-    return { label: first.slice(0, TOC_LABEL_MAX), by: '' };
+    const first = body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body;
+    const clause = first.match(/^.*?[，,；;：:。！？!?…]/)?.[0] || first;
+    const head = clause.length <= TOC_HEAD_MAX ? clause.replace(/[，,；;：:。.]$/, '') : clause.slice(0, TOC_HEAD_MAX) + '…';
+    return { head, tags: [], def: body.slice(clause.length, clause.length + TOC_DEF_MAX).trim(), by: '' };
 }
 
 function tocEntries() {
@@ -14661,22 +14676,30 @@ function tocEntries() {
     const out = [];
     chat.forEach((m, i) => {
         if (!m || m.is_user || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
-        const { label, by } = tocLabel(m);
-        if (!label) return;
+        const e = tocLabel(m);
+        if (!e.head) return;
+        const key = [e.head, ...e.tags].join('|');
         const prev = out.at(-1);
-        if (prev && by && prev.by === by && prev.label === label) {
+        if (prev && e.by && prev.by === e.by && prev.key === key) {
             prev.to = i;
             return;
         }
-        out.push({ from: i, to: i, label, by });
+        out.push({ from: i, to: i, key, ...e });
     });
     return out;
+}
+
+function tocRowsHtml() {
+    const q = toc.q.trim().toLowerCase();
+    const list = toc.list.filter(e => !q || [e.head, ...e.tags, e.def].some(x => x.toLowerCase().includes(q)));
+    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main"><div class="rs_toc_hw"><b>${escapeHtml(e.head)}</b>${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div>${e.def ? `<div class="rs_toc_def">${escapeHtml(e.def)}</div>` : ''}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '这个聊天还没有内容'}</div>`;
 }
 
 function tocRender() {
     const $box = $('#rs_panel .rs_toc');
     if (!$box.length) return;
-    const chat = ctx().chat || [];
+    const c = ctx();
+    const chat = c.chat || [];
     const rules = settings().tocRules || [];
     const tags = tocTags(chat);
     const ruleOf = tag => rules.find(r => r.tag === tag);
@@ -14686,22 +14709,30 @@ function tocRender() {
     if (cur && ruleOf(cur.tag)?.on) {
         const fields = tocFields(cur.sample);
         const sel = ruleOf(cur.tag).fields || [];
-        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格当标题（都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格（第一格当大标题，其余做小标签；都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
     }
-    const list = tocEntries();
-    const rows = list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><span class="rs_toc_no">${e.from === e.to ? `${e.from}` : `${e.from}–${e.to}`}</span><span class="rs_toc_t">${escapeHtml(e.label)}</span></div>`).join('');
-    const scroll = $box.find('.rs_pz_list').scrollTop();
-    $box.html(`<details class="rs_toc_src"${toc.open ? ' open' : ''}><summary><span>标题来源</span><b>${rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句'}</b></summary>
-  <div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。有点亮标签的楼用它的内容当标题，没有的楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div>
-  <div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}
-</details>
-<div class="rs_pz_list rs_toc_list">${rows || '<div class="rs_empty">这个聊天还没有内容</div>'}</div>`);
-    if (scroll == null) {
+    toc.list = tocEntries();
+    const src = rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句';
+    const old = $box.find('.rs_toc_list')[0];
+    const scroll = old ? old.scrollTop : null;
+    $box.html(`<div class="rs_toc_list"><div class="rs_toc_in">
+  <div class="rs_toc_search"><input type="search" class="text_pole rs_toc_q" placeholder="搜索目录" value="${escapeHtml(toc.q)}"></div>
+  <div class="rs_toc_head"><div><h2>目录</h2><small>${[escapeHtml(favChatLabel() || c.getCurrentChatId?.() || ''), `${toc.list.length} 条`, `来自 ${src}`].filter(Boolean).join(' · ')}</small></div><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div>
+  ${toc.open ? `<div class="rs_toc_src"><div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。有点亮标签的楼用它的内容当标题，没有的楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div><div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}</div>` : ''}
+  <div class="rs_toc_rows">${tocRowsHtml()}</div>
+</div></div>`);
+    const list = $box.find('.rs_toc_list')[0];
+    const hide = $box.find('.rs_toc_search')[0]?.offsetHeight || 0;
+    if (scroll != null) list.scrollTop = scroll;
+    else {
+        list.scrollTop = hide;
         const at = topFloor(chatEl());
         const row = Number.isInteger(at) ? [...$box.find('.rs_toc_row')].reverse().find(r => Number(r.dataset.f) <= at) : null;
-        row?.classList.add('rs_on');
-        row?.scrollIntoView({ block: 'center' });
-    } else $box.find('.rs_pz_list').scrollTop(scroll);
+        if (row) {
+            row.classList.add('rs_on');
+            if (row.offsetTop + row.offsetHeight > list.clientHeight + hide) row.scrollIntoView({ block: 'center' });
+        }
+    }
 }
 
 function tocToggleTag(tag) {
