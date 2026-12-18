@@ -14627,7 +14627,6 @@ const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s
 const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
-const TOC_SAMPLE_MAX = 2;
 const toc = { pick: null, open: false };
 
 function tocClean(t) {
