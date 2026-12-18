@@ -5132,3 +5132,38 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     inset: 0 !important;
     width: auto !important;
 }
+
+#rs_overlay.rs_side {
+    pointer-events: none;
+    background: transparent !important;
+    align-items: stretch !important;
+    justify-content: flex-end;
+}
+
+#rs_overlay.rs_side.rs_side_l {
+    justify-content: flex-start;
+}
+
+#rs_overlay.rs_side #rs_panel {
+    pointer-events: auto;
+    width: min(var(--rs-sw, 420px), 100vw);
+    height: 100% !important;
+    border-radius: 0 !important;
+    border-left: 1px solid var(--rs-line);
+    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.16);
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+#rs_overlay.rs_side.rs_side_l #rs_panel {
+    border-left: 0;
+    border-right: 1px solid var(--rs-line);
+    box-shadow: 10px 0 28px rgba(0, 0, 0, 0.16);
+}
+
+#rs_panel .rs_set_side {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}

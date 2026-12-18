@@ -18,6 +18,8 @@ const DEFAULTS = {
     splitRatio: 0.4,
     panelWidth: 720,
     panelHeight: 94,
+    panelSide: 'bottom',
+    sideWidth: 420,
     editFont: 15,
     accent: '',
     panelBg: '',
@@ -14690,7 +14692,7 @@ function imageToDataUrl(file, max = Math.max(64, parseInt(settings().ballImageSi
     });
 }
 
-const LOOK_RANGE = { panelWidth: [320, 1400], panelHeight: [50, 100], editFont: [12, 24], dim: [0, 90] };
+const LOOK_RANGE = { panelWidth: [320, 1400], panelHeight: [50, 100], sideWidth: [280, 900], editFont: [12, 24], dim: [0, 90] };
 
 function lookNum(k) {
     const [lo, hi] = LOOK_RANGE[k];
@@ -14710,8 +14712,12 @@ function applyLook() {
         const v = /^#[0-9a-f]{6}$/i.test(s[k]) ? s[k] : '';
         el.style.setProperty({ accent: '--rs-accent', panelBg: '--rs-bg', panelText: '--rs-text' }[k], v || null);
     });
-    ov.style.background = `rgba(0, 0, 0, ${lookNum('dim') / 100})`;
-    ov.classList.toggle('rs_center', lookNum('panelHeight') < 100);
+    const side = ['left', 'right'].includes(s.panelSide) ? s.panelSide : '';
+    el.style.setProperty('--rs-sw', lookNum('sideWidth') + 'px');
+    ov.classList.toggle('rs_side', !!side);
+    ov.classList.toggle('rs_side_l', side === 'left');
+    ov.style.background = side ? '' : `rgba(0, 0, 0, ${lookNum('dim') / 100})`;
+    ov.classList.toggle('rs_center', !side && lookNum('panelHeight') < 100);
     applySplitRatio();
 }
 
@@ -15383,6 +15389,9 @@ function renderSettings() {
     $('#rs_panel .rs_set').html(`
 <div class="rs_set_body">
       <div class="rs_set_h">外观</div>
+      <div class="rs_set_color"><span>面板位置</span><span class="rs_set_side">${[['bottom', '底部弹出'], ['left', '左侧边栏'], ['right', '右侧边栏']].map(([v, t]) => `<span class="rs_chip${(s.panelSide || 'bottom') === v ? ' rs_on' : ''}" data-side="${v}">${t}</span>`).join('')}</span></div>
+      <div class="rs_set_note">侧边栏不挡聊天，开着面板也能翻楼、点按钮。</div>
+      ${range('sideWidth', '侧边栏宽度', 'px')}
       ${range('panelWidth', '面板宽度', 'px')}
       ${range('panelHeight', '面板高度', '%')}
       ${range('editFont', '编辑区字号', 'px')}
@@ -15437,10 +15446,16 @@ function renderSettings() {
       <div class="rs_cc"></div>
 </div>`);
 
+    $('#rs_panel .rs_set .rs_set_side .rs_chip').on('click', function () {
+        settings().panelSide = this.dataset.side;
+        $(this).addClass('rs_on').siblings().removeClass('rs_on');
+        applyLook();
+        ctx().saveSettingsDebounced();
+    });
     $('#rs_panel .rs_set input[data-look]').on('input', function () {
         const k = this.dataset.look;
         settings()[k] = Number(this.value);
-        $(this).next('b').text(this.value + (k === 'panelWidth' || k === 'editFont' ? 'px' : '%'));
+        $(this).next('b').text(this.value + (k === 'panelWidth' || k === 'sideWidth' || k === 'editFont' ? 'px' : '%'));
         applyLook();
         ctx().saveSettingsDebounced();
     });
