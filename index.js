@@ -14626,7 +14626,7 @@ function tocClean(t) {
 }
 
 function tocFields(text) {
-    return tocClean(String(text).replace(/<br\s*\/?>/gi, '\n')).length ? String(text).replace(/<[^>]+>/g, '\n').split(/[|｜\n]+/).map(tocClean).filter(Boolean) : [];
+    return tocClean(String(text).replace(/<br\s*\/?>/gi, '\n')).length ? String(text).replace(/<[^>]+>/g, '\n').split(/[|｜\n]+|\*{1,3}|_{2,}|~+|`+|【|】/).map(tocClean).filter(Boolean) : [];
 }
 
 function tocTags(chat) {
@@ -14728,7 +14728,7 @@ function tocRender() {
         const r = ruleOf(cur.tag);
         const roles = tocRolesOf(r, fields);
         const auto = !(r.roles && Object.keys(r.roles).length);
-        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 色块 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${roles[i] ? ' rs_on' : ''}" data-i="${i}">${roles[i] ? `<b>${TOC_ROLE_NAME[roles[i]]}</b>` : ''}${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 色块 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${roles[i] ? ' rs_on' : ''}" data-i="${i}">${roles[i] ? `<b>${TOC_ROLE_NAME[roles[i]]}</b>` : ''}${escapeHtml(Array.from(f).slice(0, 24).join(''))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
     }
     toc.list = tocEntries();
     const old = $box.find('.rs_toc_list')[0];
