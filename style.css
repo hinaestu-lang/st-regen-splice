@@ -5187,15 +5187,14 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 }
 
 #rs_panel .rs_toc_head {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
     padding: 6px 16px 12px;
 }
 
-#rs_panel .rs_toc_head > div {
-    flex: 1;
-    min-width: 0;
+#rs_panel .rs_toc_h1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
 }
 
 #rs_panel .rs_toc_head h2 {

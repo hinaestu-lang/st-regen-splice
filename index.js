@@ -14736,7 +14736,7 @@ function tocRender() {
     const scroll = old ? old.scrollTop : null;
     $box.html(`<div class="rs_toc_list"><div class="rs_toc_in">
   <div class="rs_toc_search"><input type="search" class="text_pole rs_toc_q" placeholder="搜索目录" value="${escapeHtml(toc.q)}"></div>
-  <div class="rs_toc_head"><div><h2>目录</h2><small>${[escapeHtml(favChatLabel() || c.getCurrentChatId?.() || ''), `${toc.list.length} 条`, `来自 ${src}`].filter(Boolean).join(' · ')}</small></div><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div>
+  <div class="rs_toc_head"><div class="rs_toc_h1"><h2>目录</h2><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div><small>${[escapeHtml(favChatLabel() || c.getCurrentChatId?.() || ''), `${toc.list.length} 条`, `来自 ${src}`].filter(Boolean).join(' · ')}</small></div>
   ${toc.open ? `<div class="rs_toc_src"><div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。点亮后目录只列有这个标签的楼；都不点亮时，每楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div><div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}</div>` : ''}
   <div class="rs_toc_rows">${tocRowsHtml()}</div>
 </div></div>`);
