@@ -5204,16 +5204,6 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     letter-spacing: 0.02em;
 }
 
-#rs_panel .rs_toc_head small {
-    display: block;
-    margin-top: 2px;
-    font-size: 12px;
-    opacity: 0.55;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 #rs_panel .rs_toc_cfg.rs_on {
     color: var(--rs-accent);
 }
@@ -5246,13 +5236,27 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     gap: 3px;
 }
 
+#rs_panel .rs_toc_tl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
 #rs_panel .rs_toc_title {
     font-size: 16px;
     font-weight: 700;
     line-height: 1.4;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+
+#rs_panel .rs_toc_chip {
+    padding: 1px 7px;
+    border-radius: 3px;
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    font-family: Georgia, 'Times New Roman', 'Songti SC', serif;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.85;
 }
 
 #rs_panel .rs_toc_tags2 {

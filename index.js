@@ -14651,8 +14651,8 @@ function tocBody(m) {
     return plain;
 }
 
-const TOC_ROLES = ['', 'title', 'quote', 'tag'];
-const TOC_ROLE_NAME = { title: '标题', quote: '引言', tag: '小标签' };
+const TOC_ROLES = ['', 'title', 'chip', 'quote', 'tag'];
+const TOC_ROLE_NAME = { title: '标题', chip: '色块', quote: '引言', tag: '小标签' };
 const TOC_TITLE_RE = /^(?:标题|章节|章|回|title)\s*[:：]\s*/i;
 
 function tocAutoRoles(fields) {
@@ -14680,12 +14680,12 @@ function tocLabel(m) {
         const fields = tocFields(x[1]);
         const roles = tocRolesOf(r, fields);
         const of = role => fields.filter((_, k) => roles[k] === role);
-        const e = { title: of('title').map(f => f.replace(TOC_TITLE_RE, '')).join(' · '), quote: of('quote').join(' '), tags: of('tag'), by: r.tag };
-        if (e.title || e.quote || e.tags.length) return e;
+        const e = { title: of('title').map(f => f.replace(TOC_TITLE_RE, '').replace(/\s+[-–—]+\s+[^-–—]+$/, '')).join(' · '), quote: of('quote').join(' '), chips: of('chip'), tags: of('tag'), by: r.tag };
+        if (e.title || e.quote || e.chips.length || e.tags.length) return e;
     }
     if (rules.some(r => r?.on)) return null;
     const body = tocBody(m);
-    return { title: '', quote: (body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body).slice(0, TOC_LABEL_MAX), tags: [], by: '' };
+    return { title: '', quote: (body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body).slice(0, TOC_LABEL_MAX), chips: [], tags: [], by: '' };
 }
 
 function tocEntries() {
@@ -14695,7 +14695,7 @@ function tocEntries() {
         if (!m || m.is_user || (m.is_system && m.extra?.type) || typeof m.mes !== 'string' || !m.mes.trim()) return;
         const e = tocLabel(m);
         if (!e) return;
-        const key = [e.title, e.quote, ...e.tags].join('|');
+        const key = [e.title, ...e.chips, e.quote, ...e.tags].join('|');
         const prev = out.at(-1);
         if (prev && e.by && prev.by === e.by && prev.key === key) {
             prev.to = i;
@@ -14709,7 +14709,7 @@ function tocEntries() {
 function tocRowsHtml() {
     const q = toc.q.trim().toLowerCase();
     const list = toc.list.filter(e => !q || e.key.toLowerCase().includes(q));
-    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main">${e.title ? `<div class="rs_toc_title">${escapeHtml(e.title)}</div>` : ''}${e.quote ? `<div class="rs_toc_q1">${escapeHtml(e.quote)}</div>` : ''}${e.tags.length ? `<div class="rs_toc_tags2">${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div>` : ''}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '还没有楼层带点亮的状态栏'}</div>`;
+    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main">${e.title || e.chips.length ? `<div class="rs_toc_tl">${e.title ? `<span class="rs_toc_title">${escapeHtml(e.title)}</span>` : ''}${e.chips.map(t => `<span class="rs_toc_chip">${escapeHtml(t)}</span>`).join('')}</div>` : ''}${e.quote ? `<div class="rs_toc_q1">${escapeHtml(e.quote)}</div>` : ''}${e.tags.length ? `<div class="rs_toc_tags2">${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div>` : ''}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '还没有楼层带点亮的状态栏'}</div>`;
 }
 
 function tocRender() {
@@ -14728,15 +14728,14 @@ function tocRender() {
         const r = ruleOf(cur.tag);
         const roles = tocRolesOf(r, fields);
         const auto = !(r.roles && Object.keys(r.roles).length);
-        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${roles[i] ? ' rs_on' : ''}" data-i="${i}">${roles[i] ? `<b>${TOC_ROLE_NAME[roles[i]]}</b>` : ''}${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 色块 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${roles[i] ? ' rs_on' : ''}" data-i="${i}">${roles[i] ? `<b>${TOC_ROLE_NAME[roles[i]]}</b>` : ''}${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
     }
     toc.list = tocEntries();
-    const src = rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句';
     const old = $box.find('.rs_toc_list')[0];
     const scroll = old ? old.scrollTop : null;
     $box.html(`<div class="rs_toc_list"><div class="rs_toc_in">
   <div class="rs_toc_search"><input type="search" class="text_pole rs_toc_q" placeholder="搜索目录" value="${escapeHtml(toc.q)}"></div>
-  <div class="rs_toc_head"><div class="rs_toc_h1"><h2>目录</h2><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div><small>${[escapeHtml(favChatLabel() || c.getCurrentChatId?.() || ''), `${toc.list.length} 条`, `来自 ${src}`].filter(Boolean).join(' · ')}</small></div>
+  <div class="rs_toc_head"><div class="rs_toc_h1"><h2>目录</h2><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div></div>
   ${toc.open ? `<div class="rs_toc_src"><div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。点亮后目录只列有这个标签的楼；都不点亮时，每楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div><div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}</div>` : ''}
   <div class="rs_toc_rows">${tocRowsHtml()}</div>
 </div></div>`);
