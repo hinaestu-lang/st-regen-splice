@@ -5132,3 +5132,14 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     inset: 0 !important;
     width: auto !important;
 }
+
+#shadow_select_chat_popup > #select_chat_popup {
+    position: absolute !important;
+    inset: 0 !important;
+    margin: auto !important;
+    transform: none !important;
+    translate: none !important;
+    width: auto !important;
+    max-width: min(100vw, var(--sheldWidth, 100vw)) !important;
+    max-height: calc(100dvh - var(--topBarBlockSize, 0px)) !important;
+}
