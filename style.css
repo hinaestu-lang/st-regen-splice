@@ -5126,3 +5126,9 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     border-radius: 3px;
     background: var(--rs-accent);
 }
+
+#shadow_select_chat_popup {
+    position: fixed !important;
+    inset: 0 !important;
+    width: auto !important;
+}

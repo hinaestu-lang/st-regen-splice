@@ -14096,6 +14096,8 @@ const imeField = el => el instanceof HTMLElement && (el.matches('textarea, [cont
 let imeTap = 0;
 let imeFocusAt = 0;
 
+const IME_UNSTICK_MS = 300;
+
 function installImeGuard() {
     if (HTMLElement.prototype.focus.rsIme) return;
     const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -14120,6 +14122,18 @@ function installImeGuard() {
         const a = document.activeElement;
         if (settings().imeGuard && imeField(a) && !a.getClientRects().length) a.blur();
     };
+    let unstick = 0;
+    window.addEventListener('scroll', () => {
+        if (!settings().imeGuard || (!window.scrollX && !window.scrollY)) return;
+        clearTimeout(unstick);
+        unstick = setTimeout(() => {
+            if (imeField(document.activeElement)) return;
+            if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+        }, IME_UNSTICK_MS);
+    }, { passive: true });
+    window.visualViewport?.addEventListener('resize', () => {
+        if (settings().imeGuard && !imeField(document.activeElement) && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
+    });
     document.addEventListener('pointerdown', drop, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) drop(); });
 }
