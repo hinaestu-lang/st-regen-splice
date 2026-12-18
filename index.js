@@ -3507,11 +3507,12 @@ const isDirty = () => {
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
 const PANEL_LABELS = {
+    "home": "首页",
     "msg": "楼层",
     "char": "角色卡",
     "persona": "用户人设",
@@ -3662,6 +3663,7 @@ function ensureShell() {
     <div class="rs_api"></div>
     <div class="rs_ext"></div>
     <div class="rs_toc"></div>
+    <div class="rs_home"></div>
     <div class="rs_tree"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
@@ -3786,8 +3788,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_toc', t.kind === 'toc').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'tree') {
+        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_toc', t.kind === 'toc').toggleClass('rs_mode_home', t.kind === 'home').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home' || t.kind === 'tree') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -3805,6 +3807,7 @@ function showTarget(t) {
             apiRender();
         } else if (t.kind === 'ext') extLoad();
         else if (t.kind === 'toc') tocRender();
+        else if (t.kind === 'home') homeRender();
         else binRender();
         return;
     }
@@ -12712,6 +12715,7 @@ const LOADERS = {
         return { kind: 'tree', subtitle: character.name, character, avatar: character.avatar, cur, initial: '' };
     },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
+    home: async () => ({ kind: 'home', subtitle: '当前角色和人设', initial: '' }),
     toc: async () => ({ kind: 'toc', subtitle: '按状态栏或首句列出楼层', initial: '' }),
     ext: async () => ({ kind: 'ext', subtitle: '更新、删除插件，清理残留', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
@@ -12732,7 +12736,6 @@ async function openFromBall(kind) {
     if (openingFromBall || $('#rs_overlay').length) return;
     openingFromBall = true;
     try {
-        closeBallMenu();
         await syncLists();
         if ($('#rs_overlay').length) return;
         if (kind) {
@@ -12750,35 +12753,6 @@ async function openFromBall(kind) {
         openingFromBall = false;
     }
 }
-
-function closeBallMenu() {
-    $('#rs_ball_menu').remove();
-    $('#rs_ball').attr('aria-expanded', 'false');
-}
-
-function toggleBallMenu(anchor) {
-    if ($('#rs_ball_menu').length) return closeBallMenu();
-    if ($('#rs_overlay').length) return;
-    const menu = $(
-        `<div id="rs_ball_menu" role="group" aria-label="打开插件面板">${Object.entries(PANEL_LABELS)
-            .map(([kind, label]) => `<button type="button" data-kind="${kind}">${label}</button>`).join('')}</div>`
-    ).appendTo('body')[0];
-    const rect = anchor.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const left = viewport?.offsetLeft ?? 0;
-    const top = viewport?.offsetTop ?? 0;
-    const width = viewport?.width ?? window.innerWidth;
-    const height = viewport?.height ?? window.innerHeight;
-    const inset = 8;
-    menu.style.maxWidth = Math.max(0, width - inset * 2) + 'px';
-    menu.style.maxHeight = Math.max(0, height - inset * 2) + 'px';
-    const x = rect.left + rect.width / 2 < left + width / 2 ? rect.right + inset : rect.left - menu.offsetWidth - inset;
-    const y = rect.top + rect.height / 2 - menu.offsetHeight / 2;
-    menu.style.left = Math.max(left + inset, Math.min(x, left + width - menu.offsetWidth - inset)) + 'px';
-    menu.style.top = Math.max(top + inset, Math.min(y, top + height - menu.offsetHeight - inset)) + 'px';
-    anchor.setAttribute('aria-expanded', 'true');
-}
-
 
 const QUICK_FORMATS = [
     ['<></>', '<>{selection}</>'],
@@ -13112,6 +13086,18 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ext_all', extUpdateAll)
         .on('click', '#rs_panel .rs_ext_check', () => extCheck(true))
         .on('click', '#rs_panel .rs_ext_reload_btn', () => location.reload())
+        .on('click', '#rs_panel .rs_home_card[data-a="persona"]', () => {
+            home.personas = !home.personas;
+            homeRender();
+        })
+        .on('click', '#rs_panel .rs_home_card[data-a="char"]', () => switchTarget(LOADERS.char))
+        .on('click', '#rs_panel .rs_home_p', function () { homeUsePersona(this.dataset.p); })
+        .on('input', '#rs_panel .rs_home_q', function () {
+            home.q = this.value;
+            homeList();
+        })
+        .on('click', '#rs_panel .rs_home_chat', function () { homeOpenChat(this.dataset.file); })
+        .on('click', '#rs_panel .rs_home_go', function () { switchTarget(LOADERS[this.dataset.kind]); })
         .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
         .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(Number(this.dataset.i)); })
         .on('click', '#rs_panel .rs_toc_src > summary', function () { toc.open = !this.parentElement.open; })
@@ -13520,18 +13506,6 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_undo', () => pzStep(true))
         .on('click', '#rs_panel .rs_pz_redo', () => pzStep(false))
         .on('click', '#rs_panel .rs_pz_save', pzSave)
-        .on('click', '#rs_ball_menu button', function () {
-            const kind = this.dataset.kind;
-            if (Object.hasOwn(LOADERS, kind)) openFromBall(kind);
-        })
-        .on('pointerdown', e => {
-            if (!$(e.target).closest('#rs_ball, #rs_ball_menu').length && $('#rs_ball_menu').length) closeBallMenu();
-        })
-        .on('keydown', e => {
-            if (e.key !== 'Escape' || !$('#rs_ball_menu').length) return;
-            closeBallMenu();
-            document.getElementById('rs_ball')?.focus();
-        })
         .on('click', '#rs_wand_open', () => {
             $('#extensionsMenu').hide();
             openFromBall();
@@ -14004,13 +13978,12 @@ function placeBall(x, y) {
 }
 
 function renderBall() {
-    closeBallMenu();
     $('#rs_ball').remove();
     updateBallToggle();
     const s = settings();
     if (!s.ball) return;
 
-    const $b = $('<div id="rs_ball" role="button" tabindex="0" aria-label="选择插件面板" aria-expanded="false" title="选择插件面板"></div>').appendTo('body');
+    const $b = $('<div id="rs_ball" role="button" tabindex="0" aria-label="打开插件首页" title="打开插件首页"></div>').appendTo('body');
     $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px' });
     if (s.ballDock) {
         $b.addClass('rs_ball_docked').attr('data-edge', s.ballDock).attr('title', '选择插件面板，长按展开悬浮球').text(s.ballDock === 'left' ? '›' : '‹');
@@ -14057,7 +14030,6 @@ function renderBall() {
             clearTimeout(drag.timer);
         }
         if (drag.moved) {
-            if ($('#rs_ball_menu').length) closeBallMenu();
             placeBall(drag.l + dx, drag.t + dy);
         }
     });
@@ -14073,14 +14045,13 @@ function renderBall() {
             ctx().saveSettingsDebounced();
             return;
         }
-        toggleBallMenu(el);
+        openFromBall('home');
     });
 
     el.addEventListener('keydown', e => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
-        toggleBallMenu(el);
-        document.querySelector('#rs_ball_menu button')?.focus();
+        openFromBall('home');
     });
 
     el.addEventListener('pointercancel', () => {
@@ -14307,7 +14278,7 @@ const chatEl = () => document.getElementById('chat');
 const SM_WAIT = 120;
 const SM_MAX_H = 140;
 const SM_TOUCHED = 300;
-const SM_SKIP = '#rs_selbar, #rs_panel, #rs_overlay, #rs_ball, #rs_ball_menu, #rs_jump, #rs_note, #toast-container, .popup, dialog, .mes_buttons, .extraMesButtons, .mes_edit_buttons, .swipe_left, .swipe_right, #send_form, #top-bar, #top-settings-holder';
+const SM_SKIP = '#rs_selbar, #rs_panel, #rs_overlay, #rs_ball, #rs_jump, #rs_note, #toast-container, .popup, dialog, .mes_buttons, .extraMesButtons, .mes_edit_buttons, .swipe_left, .swipe_right, #send_form, #top-bar, #top-settings-holder';
 const SM_HIT = 'button, [role="button"], a, [data-action], [onclick]';
 const sm = { on: false, obs: null, touched: [], timer: 0, menus: [], known: [], items: [], press: null };
 
@@ -14627,6 +14598,7 @@ const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s
 const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
+const HOME_PREVIEW = 40;
 const toc = { pick: null, open: false };
 
 function tocClean(t) {
@@ -14738,6 +14710,83 @@ function tocToggleField(i) {
     r.fields = r.fields.includes(i) ? r.fields.filter(x => x !== i) : [...r.fields, i].sort((a, b) => a - b);
     ctx().saveSettingsDebounced();
     tocRender();
+}
+
+const home = { q: '', chats: null, personas: false };
+
+async function homePersonaNow() {
+    try { return (await import('/scripts/personas.js')).user_avatar || (await import('/script.js')).user_avatar || ''; } catch { return ''; }
+}
+
+async function homeChats(avatar) {
+    const list = await postJson('/api/characters/chats', { avatar_url: avatar });
+    return (Array.isArray(list) ? list : Object.values(list || {})).map(x => {
+        const file = String(x.file_name || '').replace(/\.jsonl$/i, '');
+        const t = wlTime(x.last_mes, file, x.create_date);
+        return { file, count: Number(x.chat_items ?? x.mes_count ?? 0), t, last: tocClean(x.mes || '').slice(0, HOME_PREVIEW) };
+    }).filter(x => x.file).sort((a, b) => b.t.n - a.t.n || b.file.localeCompare(a.file));
+}
+
+async function homeRender() {
+    const $box = $('#rs_panel .rs_home');
+    if (!$box.length) return;
+    const c = ctx();
+    const ch = currentChar();
+    const pid = await homePersonaNow();
+    const pname = c.powerUserSettings?.personas?.[pid] || '没选人设';
+    const card = (kind, id, name, sub, act) => `<div class="rs_home_card" data-a="${act}">${id ? `<img src="${escapeHtml(shelfThumb(kind, id))}" alt="">` : '<span class="rs_home_noimg fa-solid fa-user"></span>'}<div><small>${sub}</small><b>${escapeHtml(name)}</b></div><span class="fa-solid fa-chevron-right"></span></div>`;
+    const personas = home.personas ? `<div class="rs_home_pp">${Object.entries(c.powerUserSettings?.personas || {}).map(([id, name]) => `<div class="rs_home_p${id === pid ? ' rs_on' : ''}" data-p="${escapeHtml(id)}"><img src="${escapeHtml(shelfThumb('persona', id))}" alt="" loading="lazy"><span>${escapeHtml(name)}</span></div>`).join('')}</div>` : '';
+    const grid = Object.entries(PANEL_LABELS).filter(([k]) => k !== 'home').map(([k, label]) => `<button type="button" class="rs_home_go" data-kind="${k}">${label}</button>`).join('');
+    $box.html(`<div class="rs_home_body">
+  <div class="rs_home_cards">${ch ? card('char', ch.avatar, ch.name, '当前角色', 'char') : '<div class="rs_home_card rs_home_none"><span class="rs_home_noimg fa-solid fa-house"></span><div><small>当前角色</small><b>还没进聊天</b></div></div>'}${card('persona', pid, pname, '当前人设', 'persona')}</div>
+  ${personas}
+  ${ch ? `<div class="rs_home_h">聊天存档<span class="rs_home_cnt"></span></div><input type="search" class="text_pole rs_home_q" placeholder="搜存档名" value="${escapeHtml(home.q)}"><div class="rs_home_list"><div class="rs_empty">读取中…</div></div>` : ''}
+  <div class="rs_home_h">全部功能</div>
+  <div class="rs_home_grid">${grid}</div>
+</div>`);
+    if (!ch) return;
+    home.chats = null;
+    try { home.chats = await homeChats(ch.avatar); } catch (err) {
+        console.error('[重生成拼接] 读聊天列表失败', err);
+        home.chats = [];
+    }
+    homeList();
+}
+
+function homeList() {
+    const $box = $('#rs_panel .rs_home');
+    if (!$box.length || !home.chats) return;
+    const cur = ctx().getCurrentChatId?.() || '';
+    const q = home.q.trim().toLowerCase();
+    const rows = home.chats.filter(r => !q || r.file.toLowerCase().includes(q) || r.last.toLowerCase().includes(q));
+    $box.find('.rs_home_cnt').text(` · ${home.chats.length} 个`);
+    $box.find('.rs_home_list').html(rows.map(r => `<div class="rs_pz_row rs_home_chat${r.file === cur ? ' rs_pz_sel' : ''}" data-file="${escapeHtml(r.file)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.file)}</span>${r.file === cur ? '<span class="rs_pz_cat_tag">正在聊</span>' : ''}</div><div class="rs_pz_pv">${[r.count ? `${r.count} 条` : '', r.t.s, r.last].filter(Boolean).map(escapeHtml).join(' · ')}</div></div></div>`).join('') || '<div class="rs_empty">没有匹配的存档</div>');
+}
+
+async function homeOpenChat(file) {
+    const c = ctx();
+    if (c.getCurrentChatId?.() === file) return closePanel();
+    await closePanel();
+    if ($('#rs_overlay').length) return;
+    try {
+        const open = await chatOpener();
+        if (!open) throw new Error('这个版本的酒馆不支持直接打开');
+        await open(file);
+    } catch (err) {
+        console.error('[重生成拼接] 打开聊天失败', err);
+        toastr.error(`打开「${file}」失败：${err?.message || err}`);
+    }
+}
+
+async function homeUsePersona(id) {
+    try {
+        await (await import('/scripts/personas.js')).setUserAvatar?.(id);
+    } catch (err) {
+        console.error('[重生成拼接] 切换人设失败', err);
+        return toastr.error('没切过去');
+    }
+    home.personas = false;
+    homeRender();
 }
 
 async function jumpTo(id) {
@@ -15817,10 +15866,7 @@ jQuery(() => {
     window.visualViewport?.addEventListener('resize', () => { if (tap) keepInView(); });
     addWandMenu();
     setTimeout(addWandMenu, 1500);
-    window.visualViewport?.addEventListener('resize', closeBallMenu);
-    window.visualViewport?.addEventListener('scroll', closeBallMenu);
     window.addEventListener('resize', () => {
-        closeBallMenu();
         const el = document.getElementById('rs_ball');
         if (el) placeBall(el.offsetLeft, el.offsetTop);
     });
