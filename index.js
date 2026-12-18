@@ -14652,7 +14652,7 @@ function tocLabel(m) {
         if (label) return { label, by: r.tag };
     }
     const plain = tocClean(String(m.mes).replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' '));
-    const first = plain.split(/(?<=[。！？!?…])/)[0] || plain;
+    const first = plain.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || plain;
     return { label: first.slice(0, TOC_LABEL_MAX), by: '' };
 }
 
@@ -14689,9 +14689,9 @@ function tocRender() {
         picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格当标题（都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
     }
     const list = tocEntries();
-    const rows = list.map(e => `<div class="rs_pz_row rs_toc_row" data-f="${e.from}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_toc_no">${e.from === e.to ? `${e.from}` : `${e.from}–${e.to}`}</span><span class="rs_pz_nm">${escapeHtml(e.label)}</span></div></div></div>`).join('');
+    const rows = list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><span class="rs_toc_no">${e.from === e.to ? `${e.from}` : `${e.from}–${e.to}`}</span><span class="rs_toc_t">${escapeHtml(e.label)}</span></div>`).join('');
     const scroll = $box.find('.rs_pz_list').scrollTop();
-    $box.html(`<details class="rs_toc_src"${toc.open ? ' open' : ''}><summary>标题从哪来 · ${rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句'}</summary>
+    $box.html(`<details class="rs_toc_src"${toc.open ? ' open' : ''}><summary><span>标题来源</span><b>${rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句'}</b></summary>
   <div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。有点亮标签的楼用它的内容当标题，没有的楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div>
   <div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}
 </details>
@@ -14699,7 +14699,7 @@ function tocRender() {
     if (scroll == null) {
         const at = topFloor(chatEl());
         const row = Number.isInteger(at) ? [...$box.find('.rs_toc_row')].reverse().find(r => Number(r.dataset.f) <= at) : null;
-        row?.classList.add('rs_pz_sel');
+        row?.classList.add('rs_on');
         row?.scrollIntoView({ block: 'center' });
     } else $box.find('.rs_pz_list').scrollTop(scroll);
 }

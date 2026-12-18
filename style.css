@@ -5147,17 +5147,55 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 
 #rs_panel .rs_toc_src {
     flex: none;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--rs-line);
+    margin: 10px 12px 4px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: var(--rs-soft);
 }
 
 #rs_panel .rs_toc_src > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    list-style: none;
     cursor: pointer;
     font-size: 13px;
-    opacity: 0.75;
+}
+
+#rs_panel .rs_toc_src > summary::-webkit-details-marker {
+    display: none;
+}
+
+#rs_panel .rs_toc_src > summary span {
+    flex: none;
+    opacity: 0.55;
+}
+
+#rs_panel .rs_toc_src > summary b {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: 600;
+}
+
+#rs_panel .rs_toc_src > summary::after {
+    content: "\f054";
+    font-family: "Font Awesome 6 Free", "Font Awesome 7 Free", "FontAwesome";
+    font-weight: 900;
+    font-size: 10px;
+    opacity: 0.4;
+    transition: transform 0.15s;
+}
+
+#rs_panel .rs_toc_src[open] > summary::after {
+    transform: rotate(90deg);
+}
+
+#rs_panel .rs_toc_src[open] {
+    padding-bottom: 8px;
 }
 
 #rs_panel .rs_toc_tags,
@@ -5178,20 +5216,45 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     overflow-y: auto;
 }
 
-#rs_panel .rs_toc_row .rs_pz_name {
-    gap: 10px;
+#rs_panel .rs_toc_row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 11px 16px;
+    cursor: pointer;
+}
+
+#rs_panel .rs_toc_row + .rs_toc_row {
+    border-top: 1px solid var(--rs-line);
+}
+
+#rs_panel .rs_toc_row:active {
+    background: var(--rs-soft);
+}
+
+#rs_panel .rs_toc_row.rs_on {
+    background: color-mix(in srgb, var(--rs-accent) 10%, transparent);
+}
+
+#rs_panel .rs_toc_row.rs_on .rs_toc_no {
+    color: var(--rs-accent);
+    opacity: 1;
 }
 
 #rs_panel .rs_toc_no {
     flex: none;
-    min-width: 3.6em;
+    width: 4.2em;
     font-size: 12px;
-    opacity: 0.5;
+    opacity: 0.45;
+    text-align: right;
     font-variant-numeric: tabular-nums;
 }
 
-#rs_panel .rs_toc_row .rs_pz_nm {
-    white-space: normal;
+#rs_panel .rs_toc_t {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.55;
     overflow: hidden;
     display: -webkit-box;
     -webkit-line-clamp: 2;
