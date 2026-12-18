@@ -6703,8 +6703,12 @@ function fmtScripts() {
     const c = ctx();
     const es = c.extensionSettings || {};
     const ch = currentChar();
-    const list = [...(Array.isArray(es.regex) ? es.regex : [])];
-    if (ch && (es.character_allowed_regex || []).includes(ch.avatar)) list.push(...(ch.data?.extensions?.regex_scripts || []));
+    let list = null;
+    try { list = fmtEngine?.getRegexScripts?.({ allowedOnly: true }) || null; } catch { }
+    if (!Array.isArray(list)) {
+        list = [...(Array.isArray(es.regex) ? es.regex : [])];
+        if (ch && (es.character_allowed_regex || []).includes(ch.avatar)) list.push(...(ch.data?.extensions?.regex_scripts || []));
+    }
     return list.filter(x => x && !x.disabled && x.findRegex && (x.placement || []).includes(2) && !x.promptOnly);
 }
 
@@ -6752,10 +6756,15 @@ function fmtFix(text, scripts = fmtScripts()) {
 
 let fmtEngine;
 
-async function fmtApplyScripts(text, scripts) {
+async function fmtEngineLoad() {
     if (fmtEngine === undefined) {
         try { fmtEngine = await import('/scripts/extensions/regex/engine.js'); } catch { fmtEngine = null; }
     }
+    return fmtEngine;
+}
+
+async function fmtApplyScripts(text, scripts) {
+    await fmtEngineLoad();
     let out = text;
     for (const sc of scripts.filter(x => !x.markdownOnly)) {
         try { out = fmtEngine?.runRegexScript ? fmtEngine.runRegexScript(sc, out) : rxRun(sc, out) ?? out; } catch { }
@@ -6764,6 +6773,7 @@ async function fmtApplyScripts(text, scripts) {
 }
 
 async function fmtFixFloor(id) {
+    await fmtEngineLoad();
     const c = ctx();
     const m = c.chat[id];
     if (!m || m.is_user || m.is_system || typeof m.mes !== 'string') return null;
