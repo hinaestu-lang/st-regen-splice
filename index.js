@@ -14232,6 +14232,11 @@ function ancFix() {
     anc.st = el.scrollTop;
 }
 
+function chatEditing() {
+    const a = document.activeElement;
+    return !!(a && a.tagName === 'TEXTAREA' && a.closest('#chat')) || !!document.querySelector('#chat .edit_textarea');
+}
+
 function ancSoon() {
     if (!anc.raf && anc.id) anc.raf = requestAnimationFrame(ancFix);
 }
@@ -14325,7 +14330,8 @@ function smInChat(sel) {
 
 function smSel() {
     const sel = window.getSelection();
-    if (!settings().selMerge || !sel || sel.isCollapsed || !smInChat(sel)) {
+    const a = document.activeElement;
+    if (!settings().selMerge || !sel || sel.isCollapsed || a?.tagName === 'TEXTAREA' || a?.tagName === 'INPUT' || !smInChat(sel)) {
         if (!sm.press) smStop();
         return;
     }
@@ -14533,6 +14539,11 @@ function onChatScroll() {
         return;
     }
     const now = Date.now();
+    if (chatEditing()) {
+        anc.id = null;
+        scr.top = el.scrollTop;
+        return jumpSoon();
+    }
     if (scrJumped(el, now)) return jumpSoon();
     ancTake(el);
     const d = distBottom(el);
@@ -15375,11 +15386,12 @@ function loUsed(key, corpus) {
 
 const USE_KEY = 'useLog';
 const USE_GRAIN_MS = 10 * 60 * 1000;
+const USE_SKIP_MS = 5000;
 const USE_FLUSH_MS = 60 * 1000;
 const USE_RECENT_DAYS = 7;
 const USE_TRUST_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const use = { log: { since: 0, set: {}, ls: {}, db: {} }, dirty: false, quiet: 0, ready: false, wrapped: new Set(), frames: new WeakSet() };
+const use = { log: { since: 0, set: {}, ls: {}, db: {} }, dirty: false, quiet: 0, ready: false, wrapped: new Set(), frames: new WeakSet(), skip: new Map() };
 
 function useWho() {
     const all = String(new Error().stack || '').split('\n').filter(l => /\S/.test(l) && !/^Error\b/.test(l.trim()));
@@ -15400,8 +15412,10 @@ function useMark(src, key) {
     const old = book[key];
     const now = Date.now();
     if (old && now - old.t < USE_GRAIN_MS) return;
+    const sk = `${src}:${key}`;
+    if (now - (use.skip.get(sk) || 0) < USE_SKIP_MS) return;
     const who = useWho();
-    if (who === null) return;
+    if (who === null) return void use.skip.set(sk, now);
     book[key] = { t: now, by: who || old?.by || '' };
     use.dirty = true;
 }
@@ -15959,6 +15973,7 @@ jQuery(() => {
         ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'pointerdown', 'keydown']
             .forEach(t => chatBox.addEventListener(t, scrUser, { passive: true }));
         new MutationObserver(() => {
+            if (chatEditing()) return;
             scrAnchorSoon();
             ancSoon();
         }).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
