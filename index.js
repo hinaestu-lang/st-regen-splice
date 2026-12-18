@@ -14616,7 +14616,7 @@ const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s
 const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
-const TOC_HEAD_MAX = 16;
+const TOC_HEAD_MAX = 14;
 const TOC_DEF_MAX = 80;
 const HOME_PREVIEW = 40;
 const HOME_ICONS = { msg: 'fa-pen', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
@@ -14663,12 +14663,22 @@ function tocLabel(m) {
         if (!x) continue;
         const fields = tocFields(x[1]);
         const pick = (Array.isArray(r.fields) && r.fields.length ? r.fields.map(i => fields[i]).filter(Boolean) : fields).map(f => f.slice(0, TOC_LABEL_MAX));
-        if (pick.length) return { head: pick[0], tags: pick.slice(1), def: body.slice(0, TOC_DEF_MAX), by: r.tag };
+        if (!pick.length) continue;
+        const h = tocHead(pick[0]);
+        return { head: h.head, tags: pick.slice(1), def: [h.rest, body].filter(Boolean).join(' ').slice(0, TOC_DEF_MAX), by: r.tag };
     }
     const first = body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body;
-    const clause = first.match(/^.*?[，,；;：:。！？!?…]/)?.[0] || first;
-    const head = clause.length <= TOC_HEAD_MAX ? clause.replace(/[，,；;：:。.]$/, '') : clause.slice(0, TOC_HEAD_MAX) + '…';
-    return { head, tags: [], def: body.slice(clause.length, clause.length + TOC_DEF_MAX).trim(), by: '' };
+    const h = tocHead(first);
+    return { head: h.head, tags: [], def: [h.rest, body.slice(first.length)].join(' ').trim().slice(0, TOC_DEF_MAX), by: '' };
+}
+
+function tocHead(text) {
+    const t = String(text).replace(/^[“"「『‘'（(]+/, '');
+    const clause = t.match(/^.*?[，,；;：:。！？!?…]/)?.[0] || t;
+    const head = clause.replace(/[，,；;：:。.”’"」』）)]+$/, '');
+    const tidy = x => x.replace(/^[”’"」』）)\s]+|[”’"」』）)\s]+$/g, '').trim();
+    if (head.length <= TOC_HEAD_MAX) return { head, rest: tidy(t.slice(clause.length)) };
+    return { head: head.slice(0, TOC_HEAD_MAX) + '…', rest: tidy(t.slice(TOC_HEAD_MAX)) };
 }
 
 function tocEntries() {
