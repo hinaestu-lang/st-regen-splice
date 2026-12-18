@@ -5251,15 +5251,16 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 }
 
 #rs_panel .rs_toc_chip {
-    padding: 0 6px;
-    border-radius: 2px;
-    background: color-mix(in srgb, currentColor 15%, transparent);
-    font-family: var(--rs-toc-serif);
-    font-size: 12px;
+    padding: 1px 6px 0;
+    border-radius: 3px;
+    background: color-mix(in srgb, currentColor 22%, transparent);
+    font-family: Georgia, "Times New Roman", var(--rs-toc-serif);
+    font-size: 13px;
+    font-style: italic;
+    font-synthesis: none;
     font-weight: 700;
-    line-height: 1.6;
-    letter-spacing: 0.02em;
-    opacity: 0.8;
+    line-height: 1.5;
+    white-space: nowrap;
 }
 
 #rs_panel .rs_toc_field em {

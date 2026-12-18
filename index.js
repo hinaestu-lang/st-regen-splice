@@ -14700,7 +14700,8 @@ function tocLabel(m) {
         const roles = tocRolesOf(r, fields);
         const of = role => fields.filter(f => roles[f.k] === role).map(f => f.v);
         const many = role => of(role).flatMap(v => v.split(/\s*[|｜、，,]\s*/)).filter(Boolean);
-        const e = { title: of('title').map(f => f.replace(TOC_TITLE_RE, '').replace(/\s+[-–—]+\s+[^-–—]+$/, '')).join(' · '), quote: of('quote').join(' '), chips: many('chip'), tags: many('tag'), by: r.tag };
+        const titles = of('title').map(f => f.replace(TOC_TITLE_RE, '').replace(/\s+[-–—]+\s+[^-–—]+$/, '')).filter(Boolean);
+        const e = { title: titles[0] || '', quote: of('quote').join(' '), chips: [...titles.slice(1), ...many('chip')], tags: many('tag'), by: r.tag };
         if (e.title || e.quote || e.chips.length || e.tags.length) return e;
     }
     if (rules.some(r => r?.on)) return null;
