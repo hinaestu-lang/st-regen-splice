@@ -13112,6 +13112,14 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
         .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(this.dataset.k); })
         .on('click', '#rs_panel .rs_toc_auto', tocAutoReset)
+        .on('change', '#rs_panel .rs_toc_sep', function () {
+            const r = (settings().tocRules || []).find(x => x.tag === toc.pick);
+            if (!r) return;
+            r.sep = this.value.replace(/\s/g, '');
+            delete r.roles;
+            ctx().saveSettingsDebounced();
+            tocRender();
+        })
         .on('click', '#rs_panel .rs_toc_cfg', () => {
             toc.open = !toc.open;
             tocRender();
@@ -14625,10 +14633,11 @@ function tocClean(t) {
     return String(t || '').replace(/<[^>]+>/g, ' ').replace(/[*_`#>~]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function tocFields(text) {
+function tocFields(text, sep) {
     const raw = String(text).replace(/<br\s*\/?>/gi, '\n');
     if (!tocClean(raw)) return [];
     const flat = raw.replace(/<[^>]+>/g, '\n');
+    if (sep) return flat.split(new RegExp(`[${sep.replace(/[\]\\^-]/g, '\\$&')}\n]+`)).map(tocClean).filter(Boolean).map((v, i) => ({ k: String(i), v }));
     const br = [...flat.matchAll(/\[\s*([^\[\]:：\n]{1,24}?)\s*[:：]\s*([\s\S]*?)\](?=\s*(?:\[|$))/g)].map(x => ({ k: tocClean(x[1]), v: tocClean(x[2]) })).filter(f => f.k && f.v);
     if (br.length) return br;
     const lines = flat.split('\n').map(l => l.trim()).filter(Boolean);
@@ -14687,7 +14696,7 @@ function tocLabel(m) {
         const re = new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${t}\\s*>`);
         const x = re.exec(m.mes);
         if (!x) continue;
-        const fields = tocFields(x[1]);
+        const fields = tocFields(x[1], r.sep);
         const roles = tocRolesOf(r, fields);
         const of = role => fields.filter(f => roles[f.k] === role).map(f => f.v);
         const many = role => of(role).flatMap(v => v.split(/\s*[|｜、，,]\s*/)).filter(Boolean);
@@ -14741,11 +14750,12 @@ function tocRender() {
     let picker = '';
     const cur = tags.find(t => t.tag === toc.pick);
     if (cur && ruleOf(cur.tag)?.on) {
-        const fields = tocFields(cur.sample);
         const r = ruleOf(cur.tag);
+        const fields = tocFields(cur.sample, r.sep);
         const roles = tocRolesOf(r, fields);
+        const raw = Array.from(String(cur.sample).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').trim()).slice(0, 300).join('');
         const auto = !(r.roles && Object.keys(r.roles).length);
-        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 色块 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map(f => `<span class="rs_chip rs_toc_field${roles[f.k] ? ' rs_on' : ''}" data-k="${escapeHtml(f.k)}">${roles[f.k] ? `<b>${TOC_ROLE_NAME[roles[f.k]]}</b>` : ''}${/^\d+$/.test(f.k) ? '' : `<em>${escapeHtml(f.k)}</em>`}${escapeHtml(Array.from(f.v).slice(0, 24).join(''))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 每一格点一下换样式：标题 → 色块 → 引言 → 小标签 → 不显示。${auto ? '现在是自动认的。' : '<span class="rs_toc_auto">恢复自动</span>'}</div><div class="rs_toc_fields">${fields.map(f => `<span class="rs_chip rs_toc_field${roles[f.k] ? ' rs_on' : ''}" data-k="${escapeHtml(f.k)}">${roles[f.k] ? `<b>${TOC_ROLE_NAME[roles[f.k]]}</b>` : ''}${/^\d+$/.test(f.k) ? '' : `<em>${escapeHtml(f.k)}</em>`}${escapeHtml(Array.from(f.v).slice(0, 24).join(''))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div><div class="rs_set_note">最近一楼的原文：</div><pre class="rs_toc_raw">${escapeHtml(raw)}</pre><label class="rs_toc_seprow"><span>按这些符号分格</span><input class="text_pole rs_toc_sep" placeholder="空着就自动，比如 | 】 ：" value="${escapeHtml(r.sep || '')}"></label></div>`;
     }
     toc.list = tocEntries();
     const old = $box.find('.rs_toc_list')[0];
@@ -14785,7 +14795,7 @@ function tocToggleField(k) {
     const r = (settings().tocRules || []).find(x => x.tag === toc.pick);
     if (!r) return;
     const sample = tocTags(ctx().chat || []).find(t => t.tag === r.tag)?.sample || '';
-    const roles = { ...tocRolesOf(r, tocFields(sample)) };
+    const roles = { ...tocRolesOf(r, tocFields(sample, r.sep)) };
     const next = TOC_ROLES[(TOC_ROLES.indexOf(roles[k] || '') + 1) % TOC_ROLES.length];
     if (next) roles[k] = next;
     else delete roles[k];
