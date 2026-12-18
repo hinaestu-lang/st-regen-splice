@@ -14632,7 +14632,7 @@ function tocFields(text) {
 function tocTags(chat) {
     const found = new Map();
     chat.forEach((m, i) => {
-        if (!m || m.is_user || m.is_system || typeof m.mes !== 'string') return;
+        if (!m || m.is_user || (m.is_system && m.extra?.type) || typeof m.mes !== 'string') return;
         for (const x of m.mes.matchAll(TOC_TAG_RE)) {
             const tag = x[1];
             if (TOC_SKIP_TAGS.has(tag.toLowerCase()) || !tocClean(x[2])) continue;
@@ -14692,7 +14692,7 @@ function tocEntries() {
     const chat = ctx().chat || [];
     const out = [];
     chat.forEach((m, i) => {
-        if (!m || m.is_user || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
+        if (!m || m.is_user || (m.is_system && m.extra?.type) || typeof m.mes !== 'string' || !m.mes.trim()) return;
         const e = tocLabel(m);
         if (!e) return;
         const key = [e.title, e.quote, ...e.tags].join('|');
