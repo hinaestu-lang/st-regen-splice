@@ -61,6 +61,7 @@ const DEFAULTS = {
     fmtFix: true,
     welcomeSort: true,
     welcomeNoAsst: true,
+    tocRules: [],
     selMerge: true,
     fastOpen: true,
     fastFirst: 8,
@@ -3506,7 +3507,7 @@ const isDirty = () => {
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
@@ -3519,6 +3520,7 @@ const PANEL_LABELS = {
     "regex": "正则",
     "css": "美化",
     "fav": "收藏",
+    "toc": "目录",
     "gen": "生成记录",
     "tree": "分支管理",
     "api": "API",
@@ -3659,6 +3661,7 @@ function ensureShell() {
     <div class="rs_gen"></div>
     <div class="rs_api"></div>
     <div class="rs_ext"></div>
+    <div class="rs_toc"></div>
     <div class="rs_tree"></div>
     <div class="rs_bz"></div>
     <div class="rs_rx">
@@ -3783,8 +3786,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'tree') {
+        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_toc', t.kind === 'toc').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'tree') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -3801,6 +3804,7 @@ function showTarget(t) {
             api.draft = null;
             apiRender();
         } else if (t.kind === 'ext') extLoad();
+        else if (t.kind === 'toc') tocRender();
         else binRender();
         return;
     }
@@ -12708,6 +12712,7 @@ const LOADERS = {
         return { kind: 'tree', subtitle: character.name, character, avatar: character.avatar, cur, initial: '' };
     },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
+    toc: async () => ({ kind: 'toc', subtitle: '按状态栏或首句列出楼层', initial: '' }),
     ext: async () => ({ kind: 'ext', subtitle: '更新、删除插件，清理残留', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
@@ -13107,6 +13112,14 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ext_all', extUpdateAll)
         .on('click', '#rs_panel .rs_ext_check', () => extCheck(true))
         .on('click', '#rs_panel .rs_ext_reload_btn', () => location.reload())
+        .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
+        .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(Number(this.dataset.i)); })
+        .on('click', '#rs_panel .rs_toc_src > summary', function () { toc.open = !this.parentElement.open; })
+        .on('click', '#rs_panel .rs_toc_row', async function () {
+            const f = Number(this.dataset.f);
+            await closePanel(true);
+            jumpTo(f);
+        })
         .on('click', '#rs_panel .rs_ext_tabs span', function () {
             ext.tab = this.dataset.t;
             extRender();
@@ -14608,6 +14621,124 @@ function waitMore(el, before) {
         };
         tick();
     });
+}
+
+const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s\S]*?)<\/\1\s*>/g;
+const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
+const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
+const TOC_LABEL_MAX = 60;
+const TOC_SAMPLE_MAX = 2;
+const toc = { pick: null, open: false };
+
+function tocClean(t) {
+    return String(t || '').replace(/<[^>]+>/g, ' ').replace(/[*_`#>~]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function tocFields(text) {
+    return tocClean(String(text).replace(/<br\s*\/?>/gi, '\n')).length ? String(text).replace(/<[^>]+>/g, '\n').split(/[|｜\n]+/).map(tocClean).filter(Boolean) : [];
+}
+
+function tocTags(chat) {
+    const found = new Map();
+    chat.forEach((m, i) => {
+        if (!m || m.is_user || m.is_system || typeof m.mes !== 'string') return;
+        for (const x of m.mes.matchAll(TOC_TAG_RE)) {
+            const tag = x[1];
+            if (TOC_SKIP_TAGS.has(tag.toLowerCase()) || !tocClean(x[2])) continue;
+            const f = found.get(tag) || { tag, n: 0, last: -1, sample: '' };
+            if (f.last !== i) f.n++;
+            f.last = i;
+            f.sample = x[2];
+            found.set(tag, f);
+        }
+    });
+    return [...found.values()].sort((a, b) => b.n - a.n);
+}
+
+function tocLabel(m) {
+    const rules = settings().tocRules || [];
+    for (const r of rules) {
+        if (!r?.on) continue;
+        const t = r.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${t}\\s*>`);
+        const x = re.exec(m.mes);
+        if (!x) continue;
+        const fields = tocFields(x[1]);
+        const pick = Array.isArray(r.fields) && r.fields.length ? r.fields.map(i => fields[i]).filter(Boolean) : fields;
+        const label = pick.join(' · ').slice(0, TOC_LABEL_MAX);
+        if (label) return { label, by: r.tag };
+    }
+    const plain = tocClean(String(m.mes).replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' '));
+    const first = plain.split(/(?<=[。！？!?…])/)[0] || plain;
+    return { label: first.slice(0, TOC_LABEL_MAX), by: '' };
+}
+
+function tocEntries() {
+    const chat = ctx().chat || [];
+    const out = [];
+    chat.forEach((m, i) => {
+        if (!m || m.is_user || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
+        const { label, by } = tocLabel(m);
+        if (!label) return;
+        const prev = out.at(-1);
+        if (prev && by && prev.by === by && prev.label === label) {
+            prev.to = i;
+            return;
+        }
+        out.push({ from: i, to: i, label, by });
+    });
+    return out;
+}
+
+function tocRender() {
+    const $box = $('#rs_panel .rs_toc');
+    if (!$box.length) return;
+    const chat = ctx().chat || [];
+    const rules = settings().tocRules || [];
+    const tags = tocTags(chat);
+    const ruleOf = tag => rules.find(r => r.tag === tag);
+    const chips = tags.map(t => `<span class="rs_chip rs_toc_tag${ruleOf(t.tag)?.on ? ' rs_on' : ''}" data-tag="${escapeHtml(t.tag)}">&lt;${escapeHtml(t.tag)}&gt; <small>${t.n} 楼</small></span>`).join('');
+    let picker = '';
+    const cur = tags.find(t => t.tag === toc.pick);
+    if (cur && ruleOf(cur.tag)?.on) {
+        const fields = tocFields(cur.sample);
+        const sel = ruleOf(cur.tag).fields || [];
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格当标题（都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+    }
+    const list = tocEntries();
+    const rows = list.map(e => `<div class="rs_pz_row rs_toc_row" data-f="${e.from}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_toc_no">${e.from === e.to ? `${e.from}` : `${e.from}–${e.to}`}</span><span class="rs_pz_nm">${escapeHtml(e.label)}</span></div></div></div>`).join('');
+    const scroll = $box.find('.rs_pz_list').scrollTop();
+    $box.html(`<details class="rs_toc_src"${toc.open ? ' open' : ''}><summary>标题从哪来 · ${rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句'}</summary>
+  <div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。有点亮标签的楼用它的内容当标题，没有的楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div>
+  <div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}
+</details>
+<div class="rs_pz_list rs_toc_list">${rows || '<div class="rs_empty">这个聊天还没有内容</div>'}</div>`);
+    if (scroll == null) {
+        const at = topFloor(chatEl());
+        const row = Number.isInteger(at) ? [...$box.find('.rs_toc_row')].reverse().find(r => Number(r.dataset.f) <= at) : null;
+        row?.classList.add('rs_pz_sel');
+        row?.scrollIntoView({ block: 'center' });
+    } else $box.find('.rs_pz_list').scrollTop(scroll);
+}
+
+function tocToggleTag(tag) {
+    const s = settings();
+    s.tocRules = Array.isArray(s.tocRules) ? s.tocRules : [];
+    const r = s.tocRules.find(x => x.tag === tag);
+    if (!r) s.tocRules.push({ tag, on: true, fields: [] });
+    else if (toc.pick === tag || !r.on) r.on = !r.on;
+    toc.pick = s.tocRules.find(x => x.tag === tag)?.on ? tag : null;
+    ctx().saveSettingsDebounced();
+    tocRender();
+}
+
+function tocToggleField(i) {
+    const r = (settings().tocRules || []).find(x => x.tag === toc.pick);
+    if (!r) return;
+    r.fields = Array.isArray(r.fields) ? r.fields : [];
+    r.fields = r.fields.includes(i) ? r.fields.filter(x => x !== i) : [...r.fields, i].sort((a, b) => a - b);
+    ctx().saveSettingsDebounced();
+    tocRender();
 }
 
 async function jumpTo(id) {
