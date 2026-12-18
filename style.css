@@ -5292,6 +5292,16 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     -webkit-box-orient: vertical;
 }
 
+#rs_panel .rs_toc_q1.rs_toc_en {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 13px;
+    font-style: italic;
+    line-height: 1.5;
+    letter-spacing: 0;
+    opacity: 0.6;
+    -webkit-line-clamp: 2;
+}
+
 #rs_panel .rs_toc_side {
     flex: none;
     width: 4.6em;

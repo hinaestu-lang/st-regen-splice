@@ -14717,10 +14717,16 @@ function tocEntries() {
     return out;
 }
 
+function tocQuoteParts(q) {
+    if (!q) return [];
+    const parts = q.match(/[“"「『‘][^”"」』’]*[”"」』’]/g);
+    return parts && parts.length > 1 && parts.join('').length >= q.replace(/\s/g, '').length * 0.8 ? parts : [q];
+}
+
 function tocRowsHtml() {
     const q = toc.q.trim().toLowerCase();
     const list = toc.list.filter(e => !q || e.key.toLowerCase().includes(q));
-    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main">${e.title || e.chips.length ? `<div class="rs_toc_tl">${e.title ? `<span class="rs_toc_title">${escapeHtml(e.title)}</span>` : ''}${e.chips.map(t => `<span class="rs_toc_chip">${escapeHtml(t)}</span>`).join('')}</div>` : ''}${e.quote ? `<div class="rs_toc_q1">${escapeHtml(e.quote)}</div>` : ''}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '还没有楼层带点亮的状态栏'}</div>`;
+    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main">${e.title || e.chips.length ? `<div class="rs_toc_tl">${e.title ? `<span class="rs_toc_title">${escapeHtml(e.title)}</span>` : ''}${e.chips.map(t => `<span class="rs_toc_chip">${escapeHtml(t)}</span>`).join('')}</div>` : ''}${tocQuoteParts(e.quote).map(q => `<div class="rs_toc_q1${/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(q) ? '' : ' rs_toc_en'}">${escapeHtml(q)}</div>`).join('')}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '还没有楼层带点亮的状态栏'}</div>`;
 }
 
 function tocRender() {
