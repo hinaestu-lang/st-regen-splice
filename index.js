@@ -14666,8 +14666,7 @@ function tocAutoRoles(fields) {
 }
 
 function tocRolesOf(r, fields) {
-    const set = r.roles && Object.keys(r.roles).length ? r.roles : tocAutoRoles(fields);
-    return set;
+    return r.roles && Object.keys(r.roles).length ? r.roles : tocAutoRoles(fields);
 }
 
 function tocLabel(m) {
@@ -14680,7 +14679,7 @@ function tocLabel(m) {
         if (!x) continue;
         const fields = tocFields(x[1]);
         const roles = tocRolesOf(r, fields);
-        const of = role => fields.filter((f, k) => roles[k] === role);
+        const of = role => fields.filter((_, k) => roles[k] === role);
         const e = { title: of('title').map(f => f.replace(TOC_TITLE_RE, '')).join(' · '), quote: of('quote').join(' '), tags: of('tag'), by: r.tag };
         if (e.title || e.quote || e.tags.length) return e;
     }
