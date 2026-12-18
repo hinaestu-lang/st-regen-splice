@@ -13766,6 +13766,7 @@ function bindPanelEvents() {
             if (e.target === this && this.dataset.downOnSelf === '1') closePanel();
         })
         .on('click', '#rs_panel .rs_close', () => closePanel())
+        .on('click', '#rs_overlay.rs_side', function (e) { if (e.target === this) closePanel(); })
         .on('change', '#rs_panel .rs_ref', function () {
             state.ref = Number(this.value);
             state.used = new Set();
@@ -14716,7 +14717,8 @@ function applyLook() {
     el.style.setProperty('--rs-sw', lookNum('sideWidth') + 'px');
     ov.classList.toggle('rs_side', !!side);
     ov.classList.toggle('rs_side_l', side === 'left');
-    ov.style.background = side ? '' : `rgba(0, 0, 0, ${lookNum('dim') / 100})`;
+    ov.style.background = `rgba(0, 0, 0, ${lookNum('dim') / 100})`;
+    ov.classList.toggle('rs_side_open', !!side && lookNum('dim') === 0);
     ov.classList.toggle('rs_center', !side && lookNum('panelHeight') < 100);
     applySplitRatio();
 }
@@ -15390,7 +15392,7 @@ function renderSettings() {
 <div class="rs_set_body">
       <div class="rs_set_h">外观</div>
       <div class="rs_set_color"><span>面板位置</span><span class="rs_set_side">${[['bottom', '底部弹出'], ['left', '左侧边栏'], ['right', '右侧边栏']].map(([v, t]) => `<span class="rs_chip${(s.panelSide || 'bottom') === v ? ' rs_on' : ''}" data-side="${v}">${t}</span>`).join('')}</span></div>
-      <div class="rs_set_note">侧边栏不挡聊天，开着面板也能翻楼、点按钮。</div>
+      <div class="rs_set_note">侧边栏时点旁边变暗的地方就收起；「背景变暗」调到 0，旁边不变暗也不挡聊天，开着面板也能翻楼、点按钮。</div>
       ${range('sideWidth', '侧边栏宽度', 'px')}
       ${range('panelWidth', '面板宽度', 'px')}
       ${range('panelHeight', '面板高度', '%')}

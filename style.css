@@ -5134,10 +5134,12 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 }
 
 #rs_overlay.rs_side {
-    pointer-events: none;
-    background: transparent !important;
     align-items: stretch !important;
     justify-content: flex-end;
+}
+
+#rs_overlay.rs_side.rs_side_open {
+    pointer-events: none;
 }
 
 #rs_overlay.rs_side.rs_side_l {
@@ -5146,20 +5148,32 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 
 #rs_overlay.rs_side #rs_panel {
     pointer-events: auto;
-    width: min(var(--rs-sw, 420px), 100vw);
-    height: 100% !important;
-    border-radius: 0 !important;
-    border-left: 1px solid var(--rs-line);
-    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.16);
     box-sizing: border-box;
+    width: min(var(--rs-sw, 420px), calc(100vw - clamp(36px, 12vw, 68px)));
+    height: 100% !important;
+    border-radius: 20px 0 0 20px !important;
+    box-shadow: -12px 0 45px rgba(19, 23, 35, 0.22);
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: rs-side-in-r 0.18s ease-out;
 }
 
 #rs_overlay.rs_side.rs_side_l #rs_panel {
-    border-left: 0;
-    border-right: 1px solid var(--rs-line);
-    box-shadow: 10px 0 28px rgba(0, 0, 0, 0.16);
+    border-radius: 0 20px 20px 0 !important;
+    box-shadow: 12px 0 45px rgba(19, 23, 35, 0.22);
+    animation-name: rs-side-in-l;
+}
+
+@keyframes rs-side-in-r {
+    from { transform: translateX(100%); }
+}
+
+@keyframes rs-side-in-l {
+    from { transform: translateX(-100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #rs_overlay.rs_side #rs_panel { animation: none; }
 }
 
 #rs_panel .rs_set_side {
