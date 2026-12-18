@@ -19,6 +19,7 @@ const DEFAULTS = {
     panelWidth: 720,
     panelHeight: 94,
     panelSide: 'bottom',
+    ballOpacity: 100,
     sideWidth: 420,
     editFont: 15,
     accent: '',
@@ -13984,7 +13985,7 @@ function renderBall() {
     if (!s.ball) return;
 
     const $b = $('<div id="rs_ball" role="button" tabindex="0" aria-label="打开插件首页" title="打开插件首页"></div>').appendTo('body');
-    $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px' });
+    $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px', opacity: lookNum('ballOpacity') / 100 });
     if (s.ballDock) {
         $b.addClass('rs_ball_docked').attr('data-edge', s.ballDock).attr('title', '选择插件面板，长按展开悬浮球').text(s.ballDock === 'left' ? '›' : '‹');
     } else if (s.ballImage && s.ballShape !== 'original') {
@@ -14599,6 +14600,7 @@ const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
 const HOME_PREVIEW = 40;
+const HOME_ICONS = { msg: 'fa-pen', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
 const toc = { pick: null, open: false };
 
 function tocClean(t) {
@@ -14723,7 +14725,8 @@ async function homeChats(avatar) {
     return (Array.isArray(list) ? list : Object.values(list || {})).map(x => {
         const file = String(x.file_name || '').replace(/\.jsonl$/i, '');
         const t = wlTime(x.last_mes, file, x.create_date);
-        return { file, count: Number(x.chat_items ?? x.mes_count ?? 0), t, last: tocClean(x.mes || '').slice(0, HOME_PREVIEW) };
+        const last = tocClean(String(x.mes || '').replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' ')).slice(0, HOME_PREVIEW);
+        return { file, count: Number(x.chat_items ?? x.mes_count ?? 0), t, last };
     }).filter(x => x.file).sort((a, b) => b.t.n - a.t.n || b.file.localeCompare(a.file));
 }
 
@@ -14734,9 +14737,9 @@ async function homeRender() {
     const ch = currentChar();
     const pid = await homePersonaNow();
     const pname = c.powerUserSettings?.personas?.[pid] || '没选人设';
-    const card = (kind, id, name, sub, act) => `<div class="rs_home_card" data-a="${act}">${id ? `<img src="${escapeHtml(shelfThumb(kind, id))}" alt="">` : '<span class="rs_home_noimg fa-solid fa-user"></span>'}<div><small>${sub}</small><b>${escapeHtml(name)}</b></div><span class="fa-solid fa-chevron-right"></span></div>`;
+    const card = (kind, id, name, sub, act) => `<div class="rs_home_card" data-a="${act}">${id ? `<img src="${escapeHtml(shelfThumb(kind, id))}" alt="">` : '<span class="rs_home_noimg fa-solid fa-user"></span>'}<div><small>${sub}</small><b>${escapeHtml(name)}</b></div></div>`;
     const personas = home.personas ? `<div class="rs_home_pp">${Object.entries(c.powerUserSettings?.personas || {}).map(([id, name]) => `<div class="rs_home_p${id === pid ? ' rs_on' : ''}" data-p="${escapeHtml(id)}"><img src="${escapeHtml(shelfThumb('persona', id))}" alt="" loading="lazy"><span>${escapeHtml(name)}</span></div>`).join('')}</div>` : '';
-    const grid = Object.entries(PANEL_LABELS).filter(([k]) => k !== 'home').map(([k, label]) => `<button type="button" class="rs_home_go" data-kind="${k}">${label}</button>`).join('');
+    const grid = Object.entries(PANEL_LABELS).filter(([k]) => k !== 'home').map(([k, label]) => `<button type="button" class="rs_home_go" data-kind="${k}"><i class="fa-solid ${HOME_ICONS[k] || 'fa-circle'}"></i><span>${label}</span></button>`).join('');
     $box.html(`<div class="rs_home_body">
   <div class="rs_home_cards">${ch ? card('char', ch.avatar, ch.name, '当前角色', 'char') : '<div class="rs_home_card rs_home_none"><span class="rs_home_noimg fa-solid fa-house"></span><div><small>当前角色</small><b>还没进聊天</b></div></div>'}${card('persona', pid, pname, '当前人设', 'persona')}</div>
   ${personas}
@@ -14760,7 +14763,7 @@ function homeList() {
     const q = home.q.trim().toLowerCase();
     const rows = home.chats.filter(r => !q || r.file.toLowerCase().includes(q) || r.last.toLowerCase().includes(q));
     $box.find('.rs_home_cnt').text(` · ${home.chats.length} 个`);
-    $box.find('.rs_home_list').html(rows.map(r => `<div class="rs_pz_row rs_home_chat${r.file === cur ? ' rs_pz_sel' : ''}" data-file="${escapeHtml(r.file)}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(r.file)}</span>${r.file === cur ? '<span class="rs_pz_cat_tag">正在聊</span>' : ''}</div><div class="rs_pz_pv">${[r.count ? `${r.count} 条` : '', r.t.s, r.last].filter(Boolean).map(escapeHtml).join(' · ')}</div></div></div>`).join('') || '<div class="rs_empty">没有匹配的存档</div>');
+    $box.find('.rs_home_list').html(rows.map(r => `<div class="rs_home_chat${r.file === cur ? ' rs_on' : ''}" data-file="${escapeHtml(r.file)}"><div class="rs_home_ct"><b>${escapeHtml(r.file)}</b><time>${escapeHtml(r.t.s)}</time></div><div class="rs_home_cs">${r.file === cur ? '<em>正在聊</em>' : ''}${r.count ? `<span>${r.count} 条</span>` : ''}${r.last ? `<span>${escapeHtml(r.last)}</span>` : ''}</div></div>`).join('') || '<div class="rs_empty">没有匹配的存档</div>');
 }
 
 async function homeOpenChat(file) {
@@ -14872,7 +14875,7 @@ function imageToDataUrl(file, max = Math.max(64, parseInt(settings().ballImageSi
     });
 }
 
-const LOOK_RANGE = { panelWidth: [320, 1400], panelHeight: [50, 100], sideWidth: [280, 900], editFont: [12, 24], dim: [0, 90] };
+const LOOK_RANGE = { ballOpacity: [10, 100], panelWidth: [320, 1400], panelHeight: [50, 100], sideWidth: [280, 900], editFont: [12, 24], dim: [0, 90] };
 
 function lookNum(k) {
     const [lo, hi] = LOOK_RANGE[k];
@@ -15563,80 +15566,82 @@ async function loAct(a, src, key) {
     toastr.success(src === 'db' ? '删了' : '删了，回收站里能找回');
 }
 
+const setOpen = new Set(['look']);
+
 function renderSettings() {
     const s = settings();
     const color = (k, label) => `<div class="rs_set_color"><span>${label}</span><span class="rs_rx_sw rs_set_sw" data-look="${k}" style="--c:${/^#[0-9a-f]{6}$/i.test(s[k]) ? s[k] : 'transparent'}"></span><span class="rs_set_reset${s[k] ? '' : ' rs_on'}" data-reset="${k}">跟随主题</span></div>`;
-    const range = (k, label, unit) => `<label class="rs_set_range"><span>${label}</span><input type="range" data-look="${k}" min="${LOOK_RANGE[k][0]}" max="${LOOK_RANGE[k][1]}" value="${lookNum(k)}"><b>${lookNum(k)}${unit}</b></label>`;
+    const range = (k, label, unit) => `<label class="rs_set_range"><span>${label}</span><input type="range" class="rs_set_rng" data-look="${k}" min="${LOOK_RANGE[k][0]}" max="${LOOK_RANGE[k][1]}" value="${lookNum(k)}"><b>${lookNum(k)}${unit}</b></label>`;
+    const side = ['left', 'right'].includes(s.panelSide);
+    const sec = (key, title, body) => `<details class="rs_set_sec" data-sec="${key}"${setOpen.has(key) ? ' open' : ''}><summary>${title}</summary><div class="rs_set_in">${body}</div></details>`;
+    const chk = (id, label) => `<label class="checkbox_label"><input type="checkbox" id="${id}"> ${label}</label>`;
     $('#rs_panel .rs_set').html(`
 <div class="rs_set_body">
-      <div class="rs_set_h">外观</div>
-      <div class="rs_set_color"><span>面板位置</span><span class="rs_set_side">${[['bottom', '底部弹出'], ['left', '左侧边栏'], ['right', '右侧边栏']].map(([v, t]) => `<span class="rs_chip${(s.panelSide || 'bottom') === v ? ' rs_on' : ''}" data-side="${v}">${t}</span>`).join('')}</span></div>
-      <div class="rs_set_note">侧边栏时点旁边变暗的地方就收起；「背景变暗」调到 0，旁边不变暗也不挡聊天，开着面板也能翻楼、点按钮。</div>
-      ${range('sideWidth', '侧边栏宽度', 'px')}
-      ${range('panelWidth', '面板宽度', 'px')}
-      ${range('panelHeight', '面板高度', '%')}
-      ${range('editFont', '编辑区字号', 'px')}
+${sec('look', '面板', `
+      <div class="rs_set_color"><span>位置</span><span class="rs_set_side">${[['bottom', '底部'], ['left', '左侧栏'], ['right', '右侧栏']].map(([v, t]) => `<span class="rs_chip${(s.panelSide || 'bottom') === v ? ' rs_on' : ''}" data-side="${v}">${t}</span>`).join('')}</span></div>
+      ${side ? range('sideWidth', '宽度', 'px') : `${range('panelWidth', '宽度', 'px')}${range('panelHeight', '高度', '%')}`}
       ${range('dim', '背景变暗', '%')}
+      ${side ? '<div class="rs_set_note">变暗调到 0：旁边不挡聊天，开着面板也能翻楼。</div>' : ''}
+      ${range('editFont', '编辑字号', 'px')}
       ${color('accent', '强调色')}
-      ${color('panelBg', '面板底色')}
-      ${color('panelText', '文字颜色')}
-      <div class="rs_set_h">悬浮球</div>
-      <label class="checkbox_label"><input type="checkbox" id="rs_ball_on"> 显示悬浮球</label>
-      <label>悬浮球大小（像素，30–300）<input type="number" id="rs_ball_size" class="text_pole" min="30" max="300"></label>
-      <div>悬浮球图片</div>
+      ${color('panelBg', '底色')}
+      ${color('panelText', '文字')}`)}
+${sec('ball', '悬浮球', `
+      ${chk('rs_ball_on', '显示悬浮球')}
+      ${range('ballOpacity', '透明度', '%')}
+      <label class="rs_set_inline">大小<input type="number" id="rs_ball_size" class="text_pole" min="30" max="300"><span>px</span></label>
+      <label class="rs_set_inline">形状<select id="rs_ball_shape" class="text_pole"><option value="square">正方形</option><option value="original">原图形状</option></select></label>
       <div class="rs_ball_img_row">
-        <div class="menu_button" id="rs_ball_upload">上传图片</div>
+        <div class="menu_button" id="rs_ball_upload">换图片</div>
         <div class="menu_button" id="rs_ball_clear">恢复默认</div>
         <input type="file" accept="image/*" id="rs_ball_file" hidden>
       </div>
-      <input type="text" id="rs_ball_url" class="text_pole" placeholder="或者粘贴图片链接">
-      <label>图片形状
-        <select id="rs_ball_shape" class="text_pole">
-          <option value="square">正方形</option>
-          <option value="original">原图形状</option>
-        </select>
-      </label>
-      <div class="rs_set_h">聊天</div>
-      <label class="checkbox_label"><input type="checkbox" id="rs_enabled"> 重新生成时保留旧版本</label>
-      <label>每条消息最多保留版本数<input type="number" id="rs_max" class="text_pole" min="2"></label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_tap_on"> 双击聊天里的段落直接编辑</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_selguard_on"> 聊天里选字只选在同一楼（防止乱跳、选太多）</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_selmerge_on"> 选中文字后，各插件弹出的菜单合成一条</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_vchip_on"> 有多个版本的楼层显示版本切换</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_bchip_on"> 有分支的楼层显示分支切换</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_jump_on"> 往上翻时显示楼层跳转（最上 / 第几楼 / 最下）</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_hold_on"> 生成时往上翻，不把我拉回底部</label>
-      <div class="rs_set_h">自动重试</div>
-      <label class="checkbox_label"><input type="checkbox" id="rs_fast_on"> 快速打开聊天：先只显示最近 <input type="number" id="rs_fast_first" class="text_pole" min="2" max="100" step="1" style="width:4em;display:inline-block;margin:0 4px"> 楼，其余的在后台一点点补到 <input type="number" id="rs_fast_target" class="text_pole" min="0" max="2000" step="10" style="width:5em;display:inline-block;margin:0 4px"> 楼（0 = 全部），看的位置不会跳</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_wsort_on"> 欢迎页最近聊天按角色归到一起，同名角色按 1、2、3 排</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_wasst_on"> 欢迎页不显示助手那条消息</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_fmt_on"> 生成完自动修格式（标签全角、多空格、少结尾标签、被代码块包住时，改到能被已启用的正则匹配）</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_jumpguard_on"> 聊天防乱跳（不是你自己点的，突然跳回很前面的楼层就拉回来）</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_ime_on"> 手机输入法保护（不让键盘自己弹出来，输入框没了就收起键盘）</label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_retry_on"> API 报错或者回空的时候自动重试</label>
-      <label>重试几次（1–${RETRY_MAX}）<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"></label>
-      <label>每次隔几秒（1–${RETRY_DELAY_MAX}）<input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"></label>
-      <label class="checkbox_label"><input type="checkbox" id="rs_retry_next"> 都失败了就换到下一个 API 再试（按「API」页里的顺序）</label>
-      <div class="rs_set_h">编辑</div>
-
-      <label>正文标签（“只编辑正文”时只留这个标签里的内容，比如 content）<input type="text" id="rs_body_tag" class="text_pole"></label>
-      <label>每一项最多留存的存档数<input type="number" id="rs_snap_keep" class="text_pole" min="2"></label>
-      <div class="rs_set_h">聊天文件</div>
-      
+      <input type="text" id="rs_ball_url" class="text_pole" placeholder="或者粘贴图片链接">`)}
+${sec('read', '看聊天', `
+      ${chk('rs_vchip_on', '楼层上显示版本切换')}
+      ${chk('rs_bchip_on', '楼层上显示分支切换')}
+      ${chk('rs_jump_on', '往上翻时显示楼层跳转')}
+      ${chk('rs_hold_on', '生成时往上翻不拉回底部')}
+      ${chk('rs_jumpguard_on', '防止突然跳回很前面的楼层')}
+      <label class="checkbox_label"><input type="checkbox" id="rs_fast_on"> 快速打开：先显示 <input type="number" id="rs_fast_first" class="text_pole rs_set_num" min="2" max="100" step="1"> 楼，后台补到 <input type="number" id="rs_fast_target" class="text_pole rs_set_num" min="0" max="2000" step="10"> 楼（0 = 全部）</label>`)}
+${sec('edit', '编辑和选字', `
+      ${chk('rs_tap_on', '双击段落直接编辑')}
+      ${chk('rs_selguard_on', '选字只选在同一楼')}
+      ${chk('rs_selmerge_on', '各插件的选字菜单合成一条')}
+      <label class="rs_set_inline">正文标签<input type="text" id="rs_body_tag" class="text_pole" placeholder="比如 content"></label>
+      <label class="rs_set_inline">每项存档最多<input type="number" id="rs_snap_keep" class="text_pole" min="2"><span>份</span></label>`)}
+${sec('gen', '生成', `
+      ${chk('rs_enabled', '重新生成时保留旧版本')}
+      <label class="rs_set_inline">每楼最多<input type="number" id="rs_max" class="text_pole" min="2"><span>个版本</span></label>
+      ${chk('rs_fmt_on', '生成完自动修格式，让正则能匹配上')}
+      ${chk('rs_retry_on', 'API 报错或回空时自动重试')}
+      <label class="rs_set_inline">重试<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"><span>次，每次隔</span><input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"><span>秒</span></label>
+      ${chk('rs_retry_next', '都失败就换下一个 API')}`)}
+${sec('more', '欢迎页和手机', `
+      ${chk('rs_wsort_on', '欢迎页按角色归类，同名按 1、2、3 排')}
+      ${chk('rs_wasst_on', '欢迎页不显示助手消息')}
+      ${chk('rs_ime_on', '输入法保护（键盘不乱弹）')}`)}
+${sec('files', '聊天文件', `
       <div class="menu_button rs_cc_load">聊天文件管理</div>
-      <div class="rs_cc"></div>
+      <div class="rs_cc"></div>`)}
 </div>`);
 
     $('#rs_panel .rs_set .rs_set_side .rs_chip').on('click', function () {
         settings().panelSide = this.dataset.side;
-        $(this).addClass('rs_on').siblings().removeClass('rs_on');
         applyLook();
         ctx().saveSettingsDebounced();
+        renderSettings();
+    });
+    $('#rs_panel .rs_set .rs_set_sec > summary').on('click', function () {
+        const k = this.parentElement.dataset.sec;
+        if (this.parentElement.open) setOpen.delete(k);
+        else setOpen.add(k);
     });
     $('#rs_panel .rs_set input[data-look]').on('input', function () {
         const k = this.dataset.look;
         settings()[k] = Number(this.value);
         $(this).next('b').text(this.value + (k === 'panelWidth' || k === 'sideWidth' || k === 'editFont' ? 'px' : '%'));
+        if (k === 'ballOpacity') $('#rs_ball').css('opacity', lookNum('ballOpacity') / 100);
         applyLook();
         ctx().saveSettingsDebounced();
     });
