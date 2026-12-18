@@ -14616,8 +14616,6 @@ const TOC_TAG_RE = /<([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff-]*)(?:\s[^>]*)?>([\s
 const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'q', 'a', 'font', 'small', 'code', 'pre', 'img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li']);
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
-const TOC_HEAD_MAX = 14;
-const TOC_DEF_MAX = 80;
 const HOME_PREVIEW = 40;
 const HOME_ICONS = { msg: 'fa-pen', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
 const toc = { pick: null, open: false, q: '', list: [] };
@@ -14663,22 +14661,10 @@ function tocLabel(m) {
         if (!x) continue;
         const fields = tocFields(x[1]);
         const pick = (Array.isArray(r.fields) && r.fields.length ? r.fields.map(i => fields[i]).filter(Boolean) : fields).map(f => f.slice(0, TOC_LABEL_MAX));
-        if (!pick.length) continue;
-        const h = tocHead(pick[0]);
-        return { head: h.head, tags: pick.slice(1), def: [h.rest, body].filter(Boolean).join(' ').slice(0, TOC_DEF_MAX), by: r.tag };
+        if (pick.length) return { text: pick.join(' · '), by: r.tag };
     }
-    const first = body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body;
-    const h = tocHead(first);
-    return { head: h.head, tags: [], def: [h.rest, body.slice(first.length)].join(' ').trim().slice(0, TOC_DEF_MAX), by: '' };
-}
-
-function tocHead(text) {
-    const t = String(text).replace(/^[“"「『‘'（(]+/, '');
-    const clause = t.match(/^.*?[，,；;：:。！？!?…]/)?.[0] || t;
-    const head = clause.replace(/[，,；;：:。.”’"」』）)]+$/, '');
-    const tidy = x => x.replace(/^[”’"」』）)\s]+|[”’"」』）)\s]+$/g, '').trim();
-    if (head.length <= TOC_HEAD_MAX) return { head, rest: tidy(t.slice(clause.length)) };
-    return { head: head.slice(0, TOC_HEAD_MAX) + '…', rest: tidy(t.slice(TOC_HEAD_MAX)) };
+    if (rules.some(r => r?.on)) return { text: '', by: '' };
+    return { text: (body.match(/^.*?[。！？!?…]+[”’"」』）)]*/)?.[0] || body).slice(0, TOC_LABEL_MAX), by: '' };
 }
 
 function tocEntries() {
@@ -14687,22 +14673,21 @@ function tocEntries() {
     chat.forEach((m, i) => {
         if (!m || m.is_user || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
         const e = tocLabel(m);
-        if (!e.head) return;
-        const key = [e.head, ...e.tags].join('|');
+        if (!e.text) return;
         const prev = out.at(-1);
-        if (prev && e.by && prev.by === e.by && prev.key === key) {
+        if (prev && e.by && prev.by === e.by && prev.text === e.text) {
             prev.to = i;
             return;
         }
-        out.push({ from: i, to: i, key, ...e });
+        out.push({ from: i, to: i, ...e });
     });
     return out;
 }
 
 function tocRowsHtml() {
     const q = toc.q.trim().toLowerCase();
-    const list = toc.list.filter(e => !q || [e.head, ...e.tags, e.def].some(x => x.toLowerCase().includes(q)));
-    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_main"><div class="rs_toc_hw"><b>${escapeHtml(e.head)}</b>${e.tags.map(t => `<i>${escapeHtml(t)}</i>`).join('')}</div>${e.def ? `<div class="rs_toc_def">${escapeHtml(e.def)}</div>` : ''}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '这个聊天还没有内容'}</div>`;
+    const list = toc.list.filter(e => !q || e.text.toLowerCase().includes(q));
+    return list.map(e => `<div class="rs_toc_row" data-f="${e.from}"><div class="rs_toc_q1">${escapeHtml(e.text)}</div><div class="rs_toc_side"><b>${e.from}</b>${e.to !== e.from ? `<small>至 ${e.to}</small>` : ''}</div></div>`).join('') || `<div class="rs_empty">${q ? '没有搜到' : '还没有楼层带这个状态栏'}</div>`;
 }
 
 function tocRender() {
@@ -14719,7 +14704,7 @@ function tocRender() {
     if (cur && ruleOf(cur.tag)?.on) {
         const fields = tocFields(cur.sample);
         const sel = ruleOf(cur.tag).fields || [];
-        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格（第一格当大标题，其余做小标签；都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
+        picker = `<div class="rs_toc_pick"><div class="rs_set_note">&lt;${escapeHtml(cur.tag)}&gt; 里取哪几格（都不选就全取）：</div><div class="rs_toc_fields">${fields.map((f, i) => `<span class="rs_chip rs_toc_field${sel.includes(i) ? ' rs_on' : ''}" data-i="${i}">${escapeHtml(f.slice(0, 24))}</span>`).join('') || '<span class="rs_set_note">最近一楼这个标签是空的</span>'}</div></div>`;
     }
     toc.list = tocEntries();
     const src = rules.filter(r => r.on).map(r => `&lt;${escapeHtml(r.tag)}&gt;`).join('、') || '每楼第一句';
@@ -14728,7 +14713,7 @@ function tocRender() {
     $box.html(`<div class="rs_toc_list"><div class="rs_toc_in">
   <div class="rs_toc_search"><input type="search" class="text_pole rs_toc_q" placeholder="搜索目录" value="${escapeHtml(toc.q)}"></div>
   <div class="rs_toc_head"><div><h2>目录</h2><small>${[escapeHtml(favChatLabel() || c.getCurrentChatId?.() || ''), `${toc.list.length} 条`, `来自 ${src}`].filter(Boolean).join(' · ')}</small></div><span class="rs_icon rs_toc_cfg fa-solid fa-sliders${toc.open ? ' rs_on' : ''}" title="标题来源"></span></div>
-  ${toc.open ? `<div class="rs_toc_src"><div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。有点亮标签的楼用它的内容当标题，没有的楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div><div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}</div>` : ''}
+  ${toc.open ? `<div class="rs_toc_src"><div class="rs_set_note">点一下标签就点亮它并选取哪几格，再点一下熄灭。点亮后目录只列有这个标签的楼；都不点亮时，每楼用第一句。点亮过的都记着，换卡、换状态栏后哪个标签出现就用哪个。</div><div class="rs_toc_tags">${chips || '<span class="rs_set_note">这个聊天里没找到成对的标签</span>'}</div>${picker}</div>` : ''}
   <div class="rs_toc_rows">${tocRowsHtml()}</div>
 </div></div>`);
     const list = $box.find('.rs_toc_list')[0];
