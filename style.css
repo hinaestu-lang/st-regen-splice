@@ -719,10 +719,16 @@
     color: var(--rs-accent);
 }
 
-#chat .mes_text :is(q, .rsty-say, .rsty-think) {
+#chat:not(.rs_selecting) .mes_text,
+#chat:not(.rs_selecting) .mes_text *,
+#chat .rs_sel_mes .mes_text,
+#chat .rs_sel_mes .mes_text * {
     -webkit-user-select: text !important;
     user-select: text !important;
     -webkit-touch-callout: default !important;
+}
+
+#chat .mes_text :is(q, .rsty-say, .rsty-think) {
     pointer-events: auto !important;
 }
 
