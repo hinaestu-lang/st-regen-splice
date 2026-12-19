@@ -1546,6 +1546,13 @@
     gap: 10px;
 }
 
+#rs_panel label.rs_ty_bubble_row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 2px 0 12px;
+}
+
 #rs_panel .rs_set_range span {
     flex: none;
     width: 76px;

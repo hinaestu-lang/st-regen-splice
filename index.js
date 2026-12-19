@@ -8596,19 +8596,37 @@ function tyCss(st) {
         rule('#chat .mes_text p, .rsty-sample p', { gap: 'margin-bottom', indent: 'text-indent' }),
         ...[...TY_ROLES, ...TY_MD].map(([r]) => rule(roleSel[r], { [`${r}-color`]: 'color', [`${r}-weight`]: 'font-weight', [`${r}-style`]: 'font-style', [tyFontKey(r)]: 'font-family' })),
     ];
+    if (st.bubble) {
+        ['c', 'u'].forEach(r => {
+            const at = st[`bubble-${r}-at`];
+            const rgb = st[`bubble-${r}-rgb`];
+            if (!at || !rgb) return;
+            const [cls, pseudo = ''] = at.split('::');
+            const base = `#chat .mes[is_user="${r === 'u'}"]`;
+            const sel = `${cls === 'mes' ? base : `${base} .${cls}`}${pseudo ? `::${pseudo}` : ''}`;
+            const a0 = parseFloat(st[`bubble-${r}-a`]) || 1;
+            parts.push(`${sel} {\n  background-color: rgb(${rgb} / calc(var(--rsty-bubble) * ${a0})) !important;\n}`);
+        });
+    }
     if (st['paper-image']) parts.push('#chat .mes_text, .rsty-sample { background-size: cover; background-position: center; background-repeat: no-repeat; }');
     if (st.gap) parts.push('#chat .mes_text p, .rsty-sample p {\n  margin-top: 0;\n}');
     return parts.filter(Boolean).join('\n');
 }
 
 function tySet(k, val, live) {
+    tySetMany({ [k]: val }, live);
+}
+
+function tySetMany(map, live) {
     const st = tyState();
-    const next = val === null || val === undefined || val === '' ? '' : String(val);
-    if (tyOf(st, k) === next) return;
+    const changes = Object.entries(map).map(([k, val]) => [k, val === null || val === undefined || val === '' ? '' : String(val)]).filter(([k, next]) => tyOf(st, k) !== next);
+    if (!changes.length) return;
     if (!live || !bz.varLive) bzPush();
     bz.varLive = !!live;
-    if (next) st[k] = next;
-    else delete st[k];
+    changes.forEach(([k, next]) => {
+        if (next) st[k] = next;
+        else delete st[k];
+    });
     const css = tyCss(st);
     const at = bz.blocks.findIndex(b => b.name === TY_BLOCK);
     if (!css) {
@@ -8737,6 +8755,59 @@ function tyMdRowHtml(st, [r, label, hint], fonts) {
     };
     const markRow = marks.length ? `<div class="rs_tf_li rs_tf_marks" data-r="${r}"><span class="rs_tf_hint">${r === 'think' ? '算作括号的' : '也算对话的'}</span>${marks.map(m => `<span class="rs_chip rs_ty_mark${has(m) ? ' rs_on' : ''}" data-m="${escapeHtml(m)}">${escapeHtml(m)}</span>`).join('')}</div>` : '';
     return `<div class="rs_tf_li rs_tf_md" data-r="${r}" title="${escapeHtml(hint)}"><span class="rs_tf_lab"><${tag} class="rs_tf_mdname">${label}</${tag}></span><span class="rs_tf_mdctl"><span class="rs_tf_swbox"><button type="button" class="rs_rx_sw rs_ty_sw" data-k="${r}-color" style="--c:${escapeHtml(color || 'transparent')}" aria-label="${label}颜色"></button>${color ? `<button type="button" class="rs_tf_swclr rs_ty_clr" data-k="${r}-color" aria-label="颜色跟随主题">×</button>` : ''}</span>${tri('weight', 'bold', '粗体')}${tri('style', 'italic', '斜体')}${tyFontPick(st, tyFontKey(r), fonts, '默认', ' rs_tf_mdfont')}</span></div>${markRow}`;
+}
+
+const BUBBLE_PARTS = ['mes_text', 'mes_block', 'mes'];
+
+function bubbleFind(user) {
+    const list = document.querySelectorAll(`#chat .mes[is_user="${user}"]`);
+    const mes = list[list.length - 1];
+    if (!mes) return null;
+    for (const cls of BUBBLE_PARTS) {
+        const el = cls === 'mes' ? mes : mes.querySelector(`:scope .${cls}`);
+        if (!el) continue;
+        for (const pseudo of ['', 'before', 'after']) {
+            const cs = getComputedStyle(el, pseudo ? `::${pseudo}` : null);
+            if (pseudo && (cs.content === 'none' || cs.content === 'normal')) continue;
+            const m = cs.backgroundColor.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?/);
+            if (!m) continue;
+            const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+            if (a < 0.3) continue;
+            return { at: pseudo ? `${cls}::${pseudo}` : cls, rgb: `${m[1]} ${m[2]} ${m[3]}`, a: +a.toFixed(3) };
+        }
+    }
+    return null;
+}
+
+function tyBubble(v, live) {
+    const st = tyState();
+    const map = { bubble: v >= 100 ? '' : String(+(v / 100).toFixed(2)) };
+    if (map.bubble) {
+        [['c', false], ['u', true]].forEach(([r, user]) => {
+            if (st[`bubble-${r}-at`]) return;
+            const f = bubbleFind(user);
+            if (!f) return;
+            map[`bubble-${r}-at`] = f.at;
+            map[`bubble-${r}-rgb`] = f.rgb;
+            map[`bubble-${r}-a`] = String(f.a);
+        });
+        if (!st['bubble-c-at'] && !st['bubble-u-at'] && !map['bubble-c-at'] && !map['bubble-u-at']) {
+            toastr.info('当前聊天里没找到带底色的气泡');
+            return false;
+        }
+    } else {
+        ['c', 'u'].forEach(r => ['at', 'rgb', 'a'].forEach(x => { map[`bubble-${r}-${x}`] = ''; }));
+    }
+    tySetMany(map, live);
+    return true;
+}
+
+function tyBubbleHtml(st) {
+    const bubble = Math.round((parseFloat(tyOf(st, 'bubble')) || 1) * 100);
+    return `<div class="rs_ty_role rs_ty_bubble_box">
+      <div class="rs_ty_rh"><b>气泡不透明度</b>${tyOf(st, 'bubble') ? '<button type="button" class="rs_plain_action rs_ty_bubble_clr">恢复</button>' : ''}</div>
+      <label class="rs_set_range rs_ty_bubble_row"><input type="range" class="rs_set_rng rs_ty_bubble" min="0" max="100" step="1" value="${bubble}"><b>${bubble}%</b></label>
+    </div>`;
 }
 
 function tyAppearanceHtml(st) {
@@ -8992,6 +9063,7 @@ function tyRender() {
     const layoutOpen = $m.find('.rs_ty_extra').prop('open');
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
+  ${tyBubbleHtml(st)}
   <details class="rs_ty_role rs_ty_assets"${assetsOpen ? ' open' : ''}><summary>CSS 颜色、图片和文字样式</summary><div class="rs_ty_asset_list"></div>
     <details class="rs_ty_extra"${layoutOpen ? ' open' : ''}><summary>正文底色和底图</summary>${tyAppearanceHtml(st)}</details>
   </details>
@@ -13403,6 +13475,20 @@ function bindPanelEvents() {
             bzRootRender();
         })
         .on('click', '#rs_panel .rs_ty_sw', function () { tyPickColor(this); })
+        .on('input', '#rs_panel .rs_ty_bubble', function () {
+            this.nextElementSibling.textContent = `${this.value}%`;
+            tyBubble(Number(this.value), true);
+        })
+        .on('change', '#rs_panel .rs_ty_bubble', function () {
+            bz.varLive = false;
+            if (!tyBubble(Number(this.value), false)) this.value = '100';
+            bzRender();
+        })
+        .on('click', '#rs_panel .rs_ty_bubble_clr', function () {
+            bz.varLive = false;
+            tyBubble(100, false);
+            bzRender();
+        })
         .on('click', '#rs_panel .rs_ty_clr', function () {
             bz.varLive = false;
             tySet(this.dataset.k, '');
