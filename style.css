@@ -34,7 +34,7 @@
 
 #rs_overlay.rs_kb #rs_panel .rs_body_back,
 #rs_overlay.rs_kb #rs_panel .rs_body_text {
-    padding-bottom: 12px !important;
+    padding-bottom: 35vh !important;
 }
 
 @media (min-width: 760px) {

@@ -3728,9 +3728,11 @@ function fitToViewport() {
     if (!ov) return;
     const vv = window.visualViewport;
     if (vv) {
+        const kb = window.innerHeight - vv.height > KEYBOARD_MIN;
+        if (kb && window.scrollY > 0 && ov.contains(document.activeElement)) window.scrollTo(0, 0);
         ov.style.top = vv.offsetTop + 'px';
         ov.style.height = vv.height + 'px';
-        ov.classList.toggle('rs_kb', window.innerHeight - vv.height > KEYBOARD_MIN);
+        ov.classList.toggle('rs_kb', kb);
     }
     const frame = androidFixedFrame();
     if (frame) {
