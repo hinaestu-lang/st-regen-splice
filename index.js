@@ -14689,7 +14689,7 @@ function tocAutoRoles(fields) {
     const named = fields.some(f => !/^\d+$/.test(f.k));
     let title = fields.find(f => /^(?:标题|章节|章|回|title|chapter)$/i.test(f.k) || TOC_TITLE_RE.test(f.v));
     let quote = fields.find(f => f !== title && /^(?:quote|引言|引用|语录|题记)$/i.test(f.k)) || fields.find(f => f !== title && /^[“「『"‘]/.test(f.v));
-    if (!quote && !title && !named) quote = fields.reduce((a, f) => !a || f.v.length > a.v.length ? f : a, null);
+    if (!quote && !named) quote = fields.filter(f => f !== title && f.v.length >= 6).reduce((a, f) => !a || f.v.length > a.v.length ? f : a, null);
     if (title) roles[title.k] = 'title';
     if (quote) roles[quote.k] = 'quote';
     fields.filter(f => /^(?:tags?|标签|关键词)$/i.test(f.k)).forEach(f => { roles[f.k] = 'chip'; });
@@ -14713,7 +14713,9 @@ function tocLabel(m) {
         const of = role => fields.filter(f => roles[f.k] === role).map(f => f.v);
         const many = role => of(role).flatMap(v => v.split(/\s*[|｜、，,]\s*/)).filter(Boolean);
         const titles = of('title').map(f => f.replace(TOC_TITLE_RE, '').replace(/\s+[-–—]+\s+[^-–—]+$/, '')).filter(Boolean);
-        const e = { title: titles[0] || '', quote: of('quote').join(' '), chips: [...titles.slice(1), ...many('chip')], tags: many('tag'), by: r.tag };
+        const free = fields.filter(f => !roles[f.k] && f.v.length >= 6);
+        const quote = of('quote').join(' ') || (free.find(f => /^[“「『"‘]/.test(f.v)) || free.reduce((a, f) => !a || f.v.length > a.v.length ? f : a, null))?.v || '';
+        const e = { title: titles[0] || '', quote, chips: [...titles.slice(1), ...many('chip')], tags: many('tag'), by: r.tag };
         if (e.title || e.quote || e.chips.length || e.tags.length) return e;
     }
     if (rules.some(r => r?.on)) return null;
