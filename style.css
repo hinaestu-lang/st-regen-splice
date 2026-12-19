@@ -1546,11 +1546,34 @@
     gap: 10px;
 }
 
-#rs_panel label.rs_ty_bubble_row {
+#rs_panel .rs_ty_bubble_row {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 2px 0 12px;
+    margin: 4px 0 8px;
+}
+
+#rs_panel .rs_ty_bubble_row > span {
+    flex: none;
+    width: 2.6em;
+    opacity: 0.75;
+}
+
+#rs_panel .rs_ty_bubble_row input {
+    flex: 1;
+    min-width: 0;
+}
+
+#rs_panel .rs_ty_bubble_row b {
+    flex: none;
+    width: 3em;
+    text-align: right;
+    font-weight: normal;
+    opacity: 0.7;
+}
+
+#rs_panel input[type="range"] {
+    touch-action: none;
 }
 
 #rs_panel .rs_set_range span {

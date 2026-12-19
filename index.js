@@ -8596,16 +8596,16 @@ function tyCss(st) {
         rule('#chat .mes_text p, .rsty-sample p', { gap: 'margin-bottom', indent: 'text-indent' }),
         ...[...TY_ROLES, ...TY_MD].map(([r]) => rule(roleSel[r], { [`${r}-color`]: 'color', [`${r}-weight`]: 'font-weight', [`${r}-style`]: 'font-style', [tyFontKey(r)]: 'font-family' })),
     ];
-    if (st.bubble) {
+    {
         ['c', 'u'].forEach(r => {
             const at = st[`bubble-${r}-at`];
             const rgb = st[`bubble-${r}-rgb`];
-            if (!at || !rgb) return;
+            if (!at || !rgb || !(st[`bubble-${r}`] || st.bubble)) return;
             const [cls, pseudo = ''] = at.split('::');
             const base = `#chat .mes[is_user="${r === 'u'}"]`;
             const sel = `${cls === 'mes' ? base : `${base} .${cls}`}${pseudo ? `::${pseudo}` : ''}`;
             const a0 = parseFloat(st[`bubble-${r}-a`]) || 1;
-            parts.push(`${sel} {\n  background-color: rgb(${rgb} / calc(var(--rsty-bubble) * ${a0})) !important;\n}`);
+            parts.push(`${sel} {\n  background-color: rgb(${rgb} / calc(var(--rsty-bubble-${r}, var(--rsty-bubble, 1)) * ${a0})) !important;\n}`);
         });
     }
     if (st['paper-image']) parts.push('#chat .mes_text, .rsty-sample { background-size: cover; background-position: center; background-repeat: no-repeat; }');
@@ -8779,34 +8779,48 @@ function bubbleFind(user) {
     return null;
 }
 
-function tyBubble(v, live) {
+function tyBubble(r, v, live) {
     const st = tyState();
-    const map = { bubble: v >= 100 ? '' : String(+(v / 100).toFixed(2)) };
-    if (map.bubble) {
-        [['c', false], ['u', true]].forEach(([r, user]) => {
-            if (st[`bubble-${r}-at`]) return;
-            const f = bubbleFind(user);
-            if (!f) return;
+    const map = { [`bubble-${r}`]: v >= 100 ? '' : String(+(v / 100).toFixed(2)) };
+    if (st.bubble) {
+        map.bubble = '';
+        const o = r === 'c' ? 'u' : 'c';
+        if (!st[`bubble-${o}`] && st[`bubble-${o}-at`]) map[`bubble-${o}`] = st.bubble;
+    }
+    if (map[`bubble-${r}`]) {
+        if (!st[`bubble-${r}-at`]) {
+            const f = bubbleFind(r === 'u');
+            if (!f) {
+                toastr.info(`当前聊天里没找到${r === 'u' ? ' u ' : '角色'}带底色的气泡，先停在有${r === 'u' ? ' u ' : '角色'}楼层的聊天里`);
+                return false;
+            }
             map[`bubble-${r}-at`] = f.at;
             map[`bubble-${r}-rgb`] = f.rgb;
             map[`bubble-${r}-a`] = String(f.a);
-        });
-        if (!st['bubble-c-at'] && !st['bubble-u-at'] && !map['bubble-c-at'] && !map['bubble-u-at']) {
-            toastr.info('当前聊天里没找到带底色的气泡');
-            return false;
         }
     } else {
-        ['c', 'u'].forEach(r => ['at', 'rgb', 'a'].forEach(x => { map[`bubble-${r}-${x}`] = ''; }));
+        ['at', 'rgb', 'a'].forEach(x => { map[`bubble-${r}-${x}`] = ''; });
     }
     tySetMany(map, live);
     return true;
 }
 
+function tyBubbleLive(r, v) {
+    const key = `--rsty-bubble-${r}`;
+    if (!tyOf(tyState(), `bubble-${r}-at`)) return tyBubble(r, v, true);
+    document.documentElement.style.setProperty(key, String(+(v / 100).toFixed(2)));
+    return true;
+}
+
 function tyBubbleHtml(st) {
-    const bubble = Math.round((parseFloat(tyOf(st, 'bubble')) || 1) * 100);
+    const row = (r, label) => {
+        const raw = tyOf(st, `bubble-${r}`) || (tyOf(st, `bubble-${r}-at`) ? tyOf(st, 'bubble') : '');
+        const v = Math.round((parseFloat(raw) || 1) * 100);
+        return `<div class="rs_ty_bubble_row"><span>${label}</span><input type="range" class="rs_set_rng rs_ty_bubble" data-r="${r}" min="0" max="100" step="1" value="${v}"><b>${v}%</b>${raw ? `<button type="button" class="rs_plain_action rs_ty_bubble_clr" data-r="${r}">恢复</button>` : ''}</div>`;
+    };
     return `<div class="rs_ty_role rs_ty_bubble_box">
-      <div class="rs_ty_rh"><b>气泡不透明度</b>${tyOf(st, 'bubble') ? '<button type="button" class="rs_plain_action rs_ty_bubble_clr">恢复</button>' : ''}</div>
-      <label class="rs_set_range rs_ty_bubble_row"><input type="range" class="rs_set_rng rs_ty_bubble" min="0" max="100" step="1" value="${bubble}"><b>${bubble}%</b></label>
+      <div class="rs_ty_rh"><b>气泡不透明度</b></div>
+      ${row('c', '角色')}${row('u', 'u')}
     </div>`;
 }
 
@@ -9350,18 +9364,29 @@ function rangeDrag(e) {
     const min = Number(el.min || 0);
     const max = Number(el.max || 100);
     const step = Number(el.step) || 1;
+    const box = el.getBoundingClientRect();
+    let raf = 0;
+    let fire = false;
+    const flush = () => {
+        raf = 0;
+        if (!fire) return;
+        fire = false;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
     const set = x => {
-        const r = el.getBoundingClientRect();
-        const f = Math.min(1, Math.max(0, (x - r.left) / (r.width || 1)));
+        const f = Math.min(1, Math.max(0, (x - box.left) / (box.width || 1)));
         const v = Math.min(max, Math.max(min, min + Math.round((f * (max - min)) / step) * step));
         if (Number(el.value) === v) return;
         el.value = String(+v.toFixed(6));
-        el.dispatchEvent(new Event('input', { bubbles: true }));
+        fire = true;
+        if (!raf) raf = requestAnimationFrame(flush);
     };
     set(e.clientX);
     try { el.setPointerCapture(e.pointerId); } catch { }
     const move = ev => set(ev.clientX);
     const up = () => {
+        cancelAnimationFrame(raf);
+        flush();
         el.removeEventListener('pointermove', move);
         el.removeEventListener('pointerup', up);
         el.removeEventListener('pointercancel', up);
@@ -13477,16 +13502,17 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_ty_sw', function () { tyPickColor(this); })
         .on('input', '#rs_panel .rs_ty_bubble', function () {
             this.nextElementSibling.textContent = `${this.value}%`;
-            tyBubble(Number(this.value), true);
+            if (!tyBubbleLive(this.dataset.r, Number(this.value))) this.value = '100';
         })
         .on('change', '#rs_panel .rs_ty_bubble', function () {
+            document.documentElement.style.removeProperty(`--rsty-bubble-${this.dataset.r}`);
             bz.varLive = false;
-            if (!tyBubble(Number(this.value), false)) this.value = '100';
+            tyBubble(this.dataset.r, Number(this.value), false);
             bzRender();
         })
         .on('click', '#rs_panel .rs_ty_bubble_clr', function () {
             bz.varLive = false;
-            tyBubble(100, false);
+            tyBubble(this.dataset.r, 100, false);
             bzRender();
         })
         .on('click', '#rs_panel .rs_ty_clr', function () {
