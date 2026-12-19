@@ -14107,6 +14107,7 @@ function selRelease(chat) {
 
 const imeField = el => el instanceof HTMLElement && (el.matches('textarea, [contenteditable=""], [contenteditable="true"]')
     || (el.matches('input') && /^(?:text|search|url|email|tel|number|password|)$/.test(el.type || '')));
+const imeGuarded = el => settings().imeGuard && imeField(el) && !el.closest('#chat .mes');
 let imeTap = 0;
 let imeFocusAt = 0;
 
@@ -14120,7 +14121,7 @@ function installImeGuard() {
     ['pointerdown', 'touchstart', 'keydown'].forEach(t => document.addEventListener(t, mark, { capture: true, passive: true }));
     const orig = HTMLElement.prototype.focus;
     const guarded = function (...args) {
-        if (settings().imeGuard && imeField(this) && document.activeElement !== this && Date.now() - imeTap > 1200) return;
+        if (imeGuarded(this) && document.activeElement !== this && Date.now() - imeTap > 1200) return;
         return orig.apply(this, args);
     };
     guarded.rsIme = true;
@@ -14128,7 +14129,7 @@ function installImeGuard() {
     document.addEventListener('focusin', e => { if (imeField(e.target)) imeFocusAt = Date.now(); }, true);
     const origBlur = HTMLElement.prototype.blur;
     HTMLElement.prototype.blur = function (...args) {
-        if (settings().imeGuard && imeField(this) && document.activeElement === this && this.getClientRects().length
+        if (imeGuarded(this) && document.activeElement === this && this.getClientRects().length
             && Date.now() - imeFocusAt < 1000 && imeTap <= imeFocusAt) return;
         return origBlur.apply(this, args);
     };
