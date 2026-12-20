@@ -14349,15 +14349,31 @@ function ancFix() {
 
 const HOLD_VIEW_MS = 1500;
 
-function holdView() {
+const view = { id: null, off: 0, bottom: true, raf: 0, holdTo: 0 };
+
+function viewMeasure() {
     const el = chatEl();
-    if (!el) return;
-    const bottom = distBottom(el) < 30;
-    const ct = el.getBoundingClientRect().top;
-    const m = [...el.querySelectorAll('.mes')].find(x => x.getBoundingClientRect().bottom > ct + 1);
-    const id = m?.getAttribute('mesid');
-    const off = m ? m.getBoundingClientRect().top - ct : 0;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const m = document.elementFromPoint(r.left + r.width / 2, r.top + 2)?.closest?.('#chat .mes') || [...el.querySelectorAll('.mes')].find(x => x.getBoundingClientRect().bottom > r.top + 1);
+    return { id: m?.getAttribute('mesid') || null, off: m ? m.getBoundingClientRect().top - r.top : 0, bottom: distBottom(el) < 30 };
+}
+
+function viewSave() {
+    if (view.raf || Date.now() < view.holdTo) return;
+    view.raf = requestAnimationFrame(() => {
+        view.raf = 0;
+        const v = viewMeasure();
+        if (v) Object.assign(view, v);
+    });
+}
+
+function holdView(v = viewMeasure()) {
+    const el = chatEl();
+    if (!el || !v || Date.now() < view.holdTo) return;
+    const { bottom, id, off } = v;
     const end = Date.now() + HOLD_VIEW_MS;
+    view.holdTo = end;
     const tick = () => {
         if (scr.touch || Date.now() > end) return;
         const was = el.scrollTop;
@@ -14679,6 +14695,7 @@ function scrUser(e) {
 function onChatScroll() {
     const el = chatEl();
     if (!el) return;
+    viewSave();
     if (scr.fixing) {
         scr.fixing = false;
         scr.top = el.scrollTop;
@@ -16121,7 +16138,8 @@ jQuery(() => {
         chatBox.addEventListener('scroll', onChatScroll, { passive: true });
         ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'pointerdown', 'keydown']
             .forEach(t => chatBox.addEventListener(t, scrUser, { passive: true }));
-        new MutationObserver(() => {
+        new MutationObserver(recs => {
+            if (recs.some(r => r.attributeName === 'style' && r.target.classList?.contains('del_checkbox'))) holdView({ ...view });
             if (chatEditing()) return;
             scrAnchorSoon();
             ancSoon();
@@ -16129,8 +16147,9 @@ jQuery(() => {
     }
     chatBox?.addEventListener('load', ancSoon, true);
     document.addEventListener('click', e => {
-        if (!settings().jumpGuard || !(e.target instanceof Element)) return;
+        if (!(e.target instanceof Element)) return;
         if (e.target.closest('#option_delete_mes, #dialogue_del_mes_cancel, #dialogue_del_mes_ok') || (e.target.closest('#chat .mes') && document.getElementById('dialogue_del_mes')?.style.display === 'block')) holdView();
+        else viewSave();
     }, true);
     document.addEventListener('pointerdown', scrNav, { capture: true, passive: true });
     document.addEventListener('keydown', scrNav, { capture: true, passive: true });
