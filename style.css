@@ -5533,10 +5533,60 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 }
 
 #rs_panel .rs_home_h {
+    display: flex;
+    align-items: baseline;
     padding: 18px 2px 8px;
     font-size: 12px;
     font-weight: 600;
-    opacity: 0.6;
+}
+
+#rs_panel .rs_home_h,
+#rs_panel .rs_home_h .rs_home_cnt {
+    color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+#rs_panel .rs_home_mg {
+    margin-left: auto;
+    color: var(--rs-accent);
+    font-size: 13px;
+}
+
+#rs_panel .rs_home_bar {
+    display: flex;
+    justify-content: space-between;
+    margin: 0 2px 8px;
+}
+
+#rs_panel .rs_home_bar[hidden] {
+    display: none;
+}
+
+#rs_panel .rs_home_del {
+    color: #e5484d;
+}
+
+#rs_panel .rs_home_del.rs_off {
+    opacity: 0.4;
+}
+
+#rs_panel .rs_home_ck {
+    flex: none;
+    align-self: center;
+    font-size: 17px;
+    opacity: 0.55;
+}
+
+#rs_panel .rs_home_ck.rs_off {
+    opacity: 0.15;
+}
+
+#rs_panel .rs_home_chat.rs_pick .rs_home_ck {
+    color: var(--rs-accent);
+    opacity: 1;
+}
+
+#rs_panel .rs_home_chat.rs_pick {
+    background: color-mix(in srgb, var(--rs-accent) 8%, transparent);
 }
 
 #rs_panel .rs_home_q {

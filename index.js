@@ -13206,7 +13206,30 @@ function bindPanelEvents() {
             home.q = this.value;
             homeList();
         })
-        .on('click', '#rs_panel .rs_home_chat', function () { homeOpenChat(this.dataset.file); })
+        .on('click', '#rs_panel .rs_home_chat', function () {
+            const f = this.dataset.file;
+            if (!home.manage) return homeOpenChat(f);
+            if (f === (ctx().getCurrentChatId?.() || '')) return toastr.info('正在聊的存档不能删，先切到别的存档');
+            if (home.sel.has(f)) home.sel.delete(f);
+            else home.sel.add(f);
+            homeList();
+        })
+        .on('click', '#rs_panel .rs_home_mg', () => {
+            home.manage = !home.manage;
+            home.sel.clear();
+            $('#rs_panel .rs_home_mg').text(home.manage ? '完成' : '管理');
+            $('#rs_panel .rs_home_bar').prop('hidden', !home.manage);
+            homeList();
+        })
+        .on('click', '#rs_panel .rs_home_all', () => {
+            const cur = ctx().getCurrentChatId?.() || '';
+            const q = home.q.trim().toLowerCase();
+            const rows = (home.chats || []).filter(r => r.file !== cur && (!q || r.file.toLowerCase().includes(q) || r.last.toLowerCase().includes(q)));
+            const all = rows.length && rows.every(r => home.sel.has(r.file));
+            rows.forEach(r => (all ? home.sel.delete(r.file) : home.sel.add(r.file)));
+            homeList();
+        })
+        .on('click', '#rs_panel .rs_home_del', homeDelete)
         .on('click', '#rs_panel .rs_home_go', function () { switchTarget(LOADERS[this.dataset.kind]); })
         .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
         .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(this.dataset.k); })
@@ -14991,7 +15014,7 @@ function tocAutoReset() {
     tocRender();
 }
 
-const home = { q: '', chats: null, personas: false };
+const home = { q: '', chats: null, personas: false, manage: false, sel: new Set(), busy: false };
 
 async function homePersonaNow() {
     try { return (await import('/scripts/personas.js')).user_avatar || (await import('/script.js')).user_avatar || ''; } catch { return ''; }
@@ -15020,7 +15043,7 @@ async function homeRender() {
     $box.html(`<div class="rs_home_body">
   <div class="rs_home_cards">${ch ? card('char', ch.avatar, ch.name, '当前角色', 'char') : '<div class="rs_home_card rs_home_none"><span class="rs_home_noimg fa-solid fa-house"></span><div><small>当前角色</small><b>还没进聊天</b></div></div>'}${card('persona', pid, pname, '当前人设', 'persona')}</div>
   ${personas}
-  ${ch ? `<div class="rs_home_h">聊天存档<span class="rs_home_cnt"></span></div><input type="search" class="text_pole rs_home_q" placeholder="搜存档名" value="${escapeHtml(home.q)}"><div class="rs_home_list"><div class="rs_empty">读取中…</div></div>` : ''}
+  ${ch ? `<div class="rs_home_h">聊天存档<span class="rs_home_cnt"></span><button type="button" class="rs_plain_action rs_home_mg">${home.manage ? '完成' : '管理'}</button></div><div class="rs_home_bar"${home.manage ? '' : ' hidden'}><button type="button" class="rs_plain_action rs_home_all">全选</button><button type="button" class="rs_plain_action rs_home_del">删除</button></div><input type="search" class="text_pole rs_home_q" placeholder="搜存档名" value="${escapeHtml(home.q)}"><div class="rs_home_list"><div class="rs_empty">读取中…</div></div>` : ''}
   <div class="rs_home_h">全部功能</div>
   <div class="rs_home_grid">${grid}</div>
 </div>`);
@@ -15040,7 +15063,35 @@ function homeList() {
     const q = home.q.trim().toLowerCase();
     const rows = home.chats.filter(r => !q || r.file.toLowerCase().includes(q) || r.last.toLowerCase().includes(q));
     $box.find('.rs_home_cnt').text(` · ${home.chats.length} 个`);
-    $box.find('.rs_home_list').html(rows.map(r => `<div class="rs_home_chat${r.file === cur ? ' rs_on' : ''}" data-file="${escapeHtml(r.file)}"><div class="rs_home_ct"><b>${escapeHtml(r.file)}</b><time>${escapeHtml(r.t.s)}</time></div><div class="rs_home_cs">${r.file === cur ? '<em>正在聊</em>' : ''}${r.count ? `<span>${r.count} 条</span>` : ''}${r.last ? `<span>${escapeHtml(r.last)}</span>` : ''}</div></div>`).join('') || '<div class="rs_empty">没有匹配的存档</div>');
+    [...home.sel].forEach(f => { if (f === cur || !home.chats.some(r => r.file === f)) home.sel.delete(f); });
+    $box.find('.rs_home_del').text(home.sel.size ? `删除 ${home.sel.size} 个` : '删除').toggleClass('rs_off', !home.sel.size);
+    $box.find('.rs_home_list').html(rows.map(r => `<div class="rs_home_chat${r.file === cur ? ' rs_on' : ''}${home.sel.has(r.file) ? ' rs_pick' : ''}" data-file="${escapeHtml(r.file)}"><div class="rs_home_ct">${home.manage ? `<i class="rs_home_ck fa-${home.sel.has(r.file) ? 'solid fa-circle-check' : 'regular fa-circle'}${r.file === cur ? ' rs_off' : ''}"></i>` : ''}<b>${escapeHtml(r.file)}</b><time>${escapeHtml(r.t.s)}</time></div><div class="rs_home_cs">${r.file === cur ? '<em>正在聊</em>' : ''}${r.count ? `<span>${r.count} 条</span>` : ''}${r.last ? `<span>${escapeHtml(r.last)}</span>` : ''}</div></div>`).join('') || '<div class="rs_empty">没有匹配的存档</div>');
+}
+
+async function homeDelete() {
+    const ch = currentChar();
+    if (!ch || home.busy || !home.sel.size) return;
+    const files = [...home.sel];
+    if (!(await askConfirm(`删掉选中的 ${files.length} 个聊天存档？可以在回收站找回`))) return;
+    home.busy = true;
+    let ok = 0;
+    const bad = [];
+    try {
+        for (const file of files) {
+            const x = { file_id: file, avatar: ch.avatar, owner: ch.name, group: null };
+            const r = await ccRemove(x);
+            if (r === 'unreadable') bad.push(x);
+            else if (r) ok++;
+        }
+        if (bad.length && await askConfirm(`有 ${bad.length} 个存档读不到内容（${bad.slice(0, 5).map(x => `「${x.file_id}」`).join('')}），没法备份进回收站。要直接删掉吗？删了找不回。`)) {
+            for (const x of bad) if (await ccRemove(x, true)) ok++;
+        }
+        toastr[ok === files.length ? 'success' : 'warning'](`删掉了 ${ok} 个${ok < files.length ? `，${files.length - ok} 个没删成` : ''}`);
+    } finally {
+        home.busy = false;
+        home.sel.clear();
+        homeRender();
+    }
 }
 
 async function homeOpenChat(file) {
