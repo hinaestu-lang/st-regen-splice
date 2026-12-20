@@ -14347,6 +14347,38 @@ function ancFix() {
     anc.st = el.scrollTop;
 }
 
+const HOLD_VIEW_MS = 1500;
+
+function holdView() {
+    const el = chatEl();
+    if (!el) return;
+    const bottom = distBottom(el) < 30;
+    const ct = el.getBoundingClientRect().top;
+    const m = [...el.querySelectorAll('.mes')].find(x => x.getBoundingClientRect().bottom > ct + 1);
+    const id = m?.getAttribute('mesid');
+    const off = m ? m.getBoundingClientRect().top - ct : 0;
+    const end = Date.now() + HOLD_VIEW_MS;
+    const tick = () => {
+        if (scr.touch || Date.now() > end) return;
+        const was = el.scrollTop;
+        if (bottom) el.scrollTop = el.scrollHeight;
+        else {
+            const t = id && el.querySelector(`.mes[mesid="${id}"]`);
+            if (t) {
+                const d = t.getBoundingClientRect().top - el.getBoundingClientRect().top - off;
+                if (Math.abs(d) > 1) el.scrollTop = was + d;
+            }
+        }
+        if (el.scrollTop !== was) {
+            scr.fixing = true;
+            scr.top = el.scrollTop;
+            anc.id = null;
+        }
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+}
+
 function chatEditing() {
     const a = document.activeElement;
     return !!(a && a.tagName === 'TEXTAREA' && a.closest('#chat')) || !!document.querySelector('#chat .edit_textarea');
@@ -16096,6 +16128,10 @@ jQuery(() => {
         }).observe(chatBox, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'class'] });
     }
     chatBox?.addEventListener('load', ancSoon, true);
+    document.addEventListener('click', e => {
+        if (!settings().jumpGuard || !(e.target instanceof Element)) return;
+        if (e.target.closest('#option_delete_mes, #dialogue_del_mes_cancel, #dialogue_del_mes_ok') || (e.target.closest('#chat .mes') && document.getElementById('dialogue_del_mes')?.style.display === 'block')) holdView();
+    }, true);
     document.addEventListener('pointerdown', scrNav, { capture: true, passive: true });
     document.addEventListener('keydown', scrNav, { capture: true, passive: true });
     $(document).on('click', '#rs_jump [data-j]', function () { jumpAct(this.dataset.j); });
