@@ -15208,6 +15208,41 @@ function updateBallToggle() {
         .find('i').attr('class', `fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}`);
 }
 
+const ANIM_MAX_BYTES = 3 * 1024 * 1024;
+
+async function isAnimated(file) {
+    if (/gif|webp/i.test(file.type)) return true;
+    if (!/png/i.test(file.type)) return false;
+    try {
+        const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+        return new TextDecoder('latin1').decode(head).includes('acTL');
+    } catch {
+        return false;
+    }
+}
+
+async function imageForIcon(file, max) {
+    if (!await isAnimated(file)) return imageToDataUrl(file, max);
+    if (file.size > ANIM_MAX_BYTES) throw new Error('动图太大');
+    const data = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result));
+        r.onerror = rej;
+        r.readAsDataURL(file);
+    });
+    const ext = (file.type.split('/')[1] || 'gif').replace(/[^a-z]/gi, '') || 'gif';
+    try {
+        const path = (await postJson('/api/files/upload', { name: `rsicon_${Date.now()}.${ext}`, data: data.split(',')[1] || '' })).path || '';
+        if (path && !/^[a-z]:[\\/]/i.test(path)) {
+            const url = /^https?:\/\//i.test(path) ? path : '/' + path.replace(/\\/g, '/').replace(/^\/+/, '');
+            if (await fetch(url, { method: 'HEAD', cache: 'no-cache' }).then(r => r.ok).catch(() => false)) return url;
+        }
+    } catch (e) {
+        console.error('[重生成拼接] 动图上传失败', e);
+    }
+    return data;
+}
+
 function imageToDataUrl(file, max = Math.max(64, parseInt(settings().ballImageSize) || DEFAULTS.ballImageSize), format = 'image/png') {
     return new Promise((res, rej) => {
         const reader = new FileReader();
@@ -16014,9 +16049,9 @@ ${sec('files', '聊天文件', `
         this.value = '';
         if (!file) return;
         try {
-            setBarIcon(await imageToDataUrl(file, BAR_ICON_PX));
-        } catch {
-            toastr.error('这张图片读取失败，换一张试试');
+            setBarIcon(await imageForIcon(file, BAR_ICON_PX));
+        } catch (e) {
+            toastr.error(e?.message === '动图太大' ? '动图超过 3MB，压小一点再传' : '这张图片读取失败，换一张试试');
         }
     });
     $('#rs_panel .rs_set .rs_set_side .rs_chip').on('click', function () {
@@ -16097,10 +16132,11 @@ ${sec('files', '聊天文件', `
         this.value = '';
         if (!file) return;
         try {
-            setBallImage(await imageToDataUrl(file));
+            setBallImage(await imageForIcon(file));
             $('#rs_ball_url').val('');
             toastr.success('悬浮球图片已更换');
-        } catch {
+        } catch (e) {
+            if (e?.message === '动图太大') return toastr.error('动图超过 3MB，压小一点再传');
             toastr.error('这张图片读取失败，换一张试试');
         }
     });
