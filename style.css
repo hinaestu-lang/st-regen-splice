@@ -5755,3 +5755,32 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     color: var(--rs-accent);
     opacity: 1;
 }
+
+#leftSendForm > #rs_barbtn {
+    order: 5;
+    font-size: var(--bottomFormIconSize, 1.2em);
+}
+
+#rs_barbtn img {
+    width: 70%;
+    height: 70%;
+    object-fit: contain;
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+#rs_panel .rs_bar_icons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 8px;
+}
+
+#rs_panel .rs_chip.rs_bar_ic {
+    display: inline-flex;
+    flex: none;
+    width: 42px;
+    min-width: 0;
+    padding: 0;
+    justify-content: center;
+}

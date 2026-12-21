@@ -20,6 +20,8 @@ const DEFAULTS = {
     panelHeight: 94,
     panelSide: 'bottom',
     ballOpacity: 100,
+    ballSpot: 'float',
+    barIcon: '',
     sideWidth: 420,
     editFont: 15,
     accent: '',
@@ -14141,11 +14143,38 @@ function placeBall(x, y) {
     return p;
 }
 
+const BAR_ICONS = ['fa-pen-nib', 'fa-feather', 'fa-scissors', 'fa-code-branch', 'fa-star', 'fa-heart', 'fa-moon', 'fa-bookmark', 'fa-ghost', 'fa-cat', 'fa-music', 'fa-seedling'];
+
+function barIconHtml(v) {
+    const icon = String(v || '').trim();
+    if (/^(data:image\/|https?:\/\/|\/)/.test(icon)) return `<img src="${escapeHtml(icon)}" alt="" draggable="false">`;
+    const fa = icon.replace(/^fa-(solid|regular|brands)\s+/, '').replace(/^(?!fa-)/, 'fa-');
+    return `<i class="fa-solid ${escapeHtml(/^fa-[\w-]+$/.test(fa) ? fa : 'fa-pen-nib')}"></i>`;
+}
+
+function renderBarButton() {
+    $('#rs_barbtn').remove();
+    const s = settings();
+    if (!s.ball || s.ballSpot !== 'bar') return;
+    const host = document.getElementById('leftSendForm');
+    if (!host) return;
+    const $b = $(`<div id="rs_barbtn" class="interactable" role="button" tabindex="0" title="打开重生成拼接">${barIconHtml(s.barIcon)}</div>`);
+    const wand = document.getElementById('extensionsMenuButton');
+    if (wand?.parentElement === host) $b.insertAfter(wand);
+    else $b.appendTo(host);
+    $b.on('click', () => openFromBall('home')).on('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        openFromBall('home');
+    });
+}
+
 function renderBall() {
     $('#rs_ball').remove();
     updateBallToggle();
+    renderBarButton();
     const s = settings();
-    if (!s.ball) return;
+    if (!s.ball || s.ballSpot === 'bar') return;
 
     const $b = $('<div id="rs_ball" role="button" tabindex="0" aria-label="打开插件首页" title="打开插件首页"></div>').appendTo('body');
     $b.css({ width: s.ballSize + 'px', height: s.ballSize + 'px', fontSize: Math.round(s.ballSize * 0.4) + 'px', opacity: lookNum('ballOpacity') / 100 });
@@ -14226,6 +14255,7 @@ function renderBall() {
 }
 
 const BALL_LONG_PRESS = 700;
+const BAR_ICON_PX = 96;
 
 function setBallVisible(on) {
     settings().ball = on;
@@ -15918,7 +15948,14 @@ ${sec('look', '面板', `
       ${color('panelBg', '底色')}
       ${color('panelText', '文字')}`)}
 ${sec('ball', '悬浮球', `
-      ${chk('rs_ball_on', '显示悬浮球')}
+      ${chk('rs_ball_on', '显示入口')}
+      <div class="rs_set_color"><span>放在</span><span class="rs_set_spot">${[['float', '悬浮球'], ['bar', '底栏魔棒右边']].map(([v, t]) => `<span class="rs_chip${(s.ballSpot || 'float') === v ? ' rs_on' : ''}" data-spot="${v}">${t}</span>`).join('')}</span></div>
+      ${s.ballSpot === 'bar' ? `<div class="rs_bar_icons">${BAR_ICONS.map(ic => `<span class="rs_chip rs_bar_ic${(s.barIcon || 'fa-pen-nib') === ic ? ' rs_on' : ''}" data-ic="${ic}"><i class="fa-solid ${ic}"></i></span>`).join('')}</div>
+      <div class="rs_ball_img_row">
+        <div class="menu_button" id="rs_bar_upload">用图片当图标</div>
+        <input type="file" accept="image/*" id="rs_bar_file" hidden>
+      </div>
+      <input type="text" id="rs_bar_icon" class="text_pole" placeholder="或填图标名（如 fa-feather）或图片链接" value="${escapeHtml(String(s.barIcon || '').startsWith('data:') ? '' : s.barIcon || '')}">` : `
       ${range('ballOpacity', '透明度', '%')}
       <label class="rs_set_inline">大小<input type="number" id="rs_ball_size" class="text_pole" min="30" max="300"><span>px</span></label>
       <label class="rs_set_inline">形状<select id="rs_ball_shape" class="text_pole"><option value="square">正方形</option><option value="original">原图形状</option></select></label>
@@ -15927,7 +15964,7 @@ ${sec('ball', '悬浮球', `
         <div class="menu_button" id="rs_ball_clear">恢复默认</div>
         <input type="file" accept="image/*" id="rs_ball_file" hidden>
       </div>
-      <input type="text" id="rs_ball_url" class="text_pole" placeholder="或者粘贴图片链接">`)}
+      <input type="text" id="rs_ball_url" class="text_pole" placeholder="或者粘贴图片链接">`}`)}
 ${sec('read', '看聊天', `
       ${chk('rs_vchip_on', '楼层上显示版本切换')}
       ${chk('rs_bchip_on', '楼层上显示分支切换')}
@@ -15957,6 +15994,31 @@ ${sec('files', '聊天文件', `
       <div class="rs_cc"></div>`)}
 </div>`);
 
+    $('#rs_panel .rs_set .rs_set_spot .rs_chip').on('click', function () {
+        settings().ballSpot = this.dataset.spot;
+        ctx().saveSettingsDebounced();
+        renderBall();
+        renderSettings();
+    });
+    const setBarIcon = v => {
+        settings().barIcon = v;
+        ctx().saveSettingsDebounced();
+        renderBall();
+        renderSettings();
+    };
+    $('#rs_panel .rs_set .rs_bar_ic').on('click', function () { setBarIcon(this.dataset.ic); });
+    $('#rs_bar_icon').on('change', function () { setBarIcon(this.value.trim()); });
+    $('#rs_bar_upload').on('click', () => $('#rs_bar_file').trigger('click'));
+    $('#rs_bar_file').on('change', async function () {
+        const file = this.files?.[0];
+        this.value = '';
+        if (!file) return;
+        try {
+            setBarIcon(await imageToDataUrl(file, BAR_ICON_PX));
+        } catch {
+            toastr.error('这张图片读取失败，换一张试试');
+        }
+    });
     $('#rs_panel .rs_set .rs_set_side .rs_chip').on('click', function () {
         settings().panelSide = this.dataset.side;
         applyLook();
