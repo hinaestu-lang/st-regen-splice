@@ -8109,10 +8109,13 @@ function bzSnip(text, q) {
 function bzSections(groups) {
     const out = [];
     let sec = null;
+    const bare = (g, i) => g.list.length === 1 && g.list[0].title && !g.list[0].text.trim() && !g.list[0].off && i + 1 < groups.length;
+    const numbered = g => /^\s*\d{1,2}\s*[.、．]/.test(g.name) && g.list.some(b => b.title);
+    const useNumbers = groups.some((g, i) => bare(g, i) && numbered(g));
     groups.forEach((g, i) => {
-        const head = g.list.length === 1 && g.list[0].title && !g.list[0].text.trim() && !g.list[0].off && i + 1 < groups.length;
-        if (head) {
-            sec = { name: g.name, list: [], g };
+        const head = bare(g, i);
+        if (head || (useNumbers && numbered(g))) {
+            sec = { name: g.name, list: head ? [] : [g], g };
             out.push(sec);
         } else if (sec) sec.list.push(g);
         else out.push({ name: null, list: [g] });
@@ -8934,7 +8937,8 @@ function tyCssHits(block) {
 function tyCssAssetsRender(box) {
     if (!box.open || !box.isConnected) return;
     const open = new Set([...box.querySelectorAll('.rs_ty_asset_block[open]')].map(row => row.dataset.block));
-    const groups = bz.blocks.map((block, index) => {
+    const openSecs = new Set([...box.querySelectorAll('.rs_ty_asset_sec[open]')].map(row => row.dataset.sec));
+    const entry = (block, index) => {
         if (block.name === TY_BLOCK || TF_OWN.has(block.name)) return '';
         const hits = tyCssHits(block);
         const colors = rtGroup(hits.color)
@@ -8955,6 +8959,12 @@ function tyCssAssetsRender(box) {
         return '<details class="rs_ty_asset_block" data-block="' + index + '"' + (open.has(String(index)) ? ' open' : '') + '><summary>' + escapeHtml(name) + ' · ' +
             [colors.length ? colors.length + ' 色' : '', images.length ? images.length + ' 图' : '', rules ? '文字样式' : ''].filter(Boolean).join(' · ') +
             '</summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + rules + '</details>';
+    };
+    const groups = bzSections(bzGroups()).map(sec => {
+        const rows = sec.list.flatMap(g => g.list).map(block => entry(block, bz.blocks.indexOf(block))).filter(Boolean);
+        if (!sec.name || !rows.length) return rows.join('');
+        return '<details class="rs_ty_asset_sec" data-sec="' + escapeHtml(sec.name) + '"' + (openSecs.has(sec.name) ? ' open' : '') + '><summary>' +
+            escapeHtml(sec.name) + ' · ' + rows.length + ' 段</summary>' + rows.join('') + '</details>';
     }).join('');
     box.querySelector('.rs_ty_asset_list').innerHTML = groups || '<div class="rs_empty">这份 CSS 里没有找到这些样式</div>';
     tyCssRulePreviews(box);
@@ -9075,7 +9085,8 @@ function tyRender() {
     const $m = $('#rs_panel .rs_bz_main');
     const scroll = $m.find('.rs_ty_body').scrollTop() || 0;
     const assetsOpen = $m.find('.rs_ty_assets').prop('open') ?? true;
-    const blockStates = [...$m.find('.rs_ty_asset_list > details[open]')].map(row => row.dataset.block);
+    const blockStates = [...$m.find('.rs_ty_asset_block[open]')].map(row => row.dataset.block);
+    const secStates = new Set([...$m.find('.rs_ty_asset_sec[open]')].map(row => row.dataset.sec));
     const layoutOpen = $m.find('.rs_ty_extra').prop('open');
     $m.html(`<div class="rs_ty_body">
   <div class="rs_ty_sample rsty-sample">${TY_SAMPLE}</div>
@@ -9088,9 +9099,10 @@ function tyRender() {
     if (assets.open) {
         tyCssAssetsRender(assets);
         for (const index of blockStates) {
-            const row = assets.querySelector(`.rs_ty_asset_list > details[data-block="${index}"]`);
+            const row = assets.querySelector(`.rs_ty_asset_block[data-block="${index}"]`);
             if (row) row.open = true;
         }
+        assets.querySelectorAll('.rs_ty_asset_sec').forEach(row => { if (secStates.has(row.dataset.sec)) row.open = true; });
     }
     tyCssRulePreviews($m[0]);
     $m.find('.rs_ty_body').scrollTop(scroll);
