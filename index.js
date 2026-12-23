@@ -364,7 +364,7 @@ const BIN_KEY = 'bin';
 const BIN_DAYS = 30;
 const BIN_MAX = 300;
 const BIN_PREVIEW = 60;
-const BIN_TYPES = { preset: '预设', extset: '插件设置', ls: '本地存储', api: 'API', ext: '插件', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
+const BIN_TYPES = { preset: '预设', extset: '插件设置', ls: '本地存储', api: 'API', ext: '插件', theme: '主题', css: '美化 CSS', fav: '收藏', card: '角色卡', persona: '用户人设', chat: '聊天文件', mes: '楼层', book: '世界书', pz: '预设条目', wi: '世界书条目', rx: '正则', swipe: '楼层版本', ver: '★版本', snap: '存档' };
 
 const activeBinItems = list => list.filter(item => item.time >= Date.now() - BIN_DAYS * 864e5);
 
@@ -3510,13 +3510,14 @@ const isDirty = () => {
     if (t.kind === 'regex') return rx.dirty;
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home') return false;
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home' || t.kind === 'cut') return false;
     return !!bodyEl() && bodyEl().value !== t.initial;
 };
 
 const PANEL_LABELS = {
     "home": "首页",
     "msg": "楼层",
+    "cut": "删楼层",
     "char": "角色卡",
     "persona": "用户人设",
     "world": "世界书",
@@ -3666,6 +3667,7 @@ function ensureShell() {
     <div class="rs_api"></div>
     <div class="rs_ext"></div>
     <div class="rs_toc"></div>
+    <div class="rs_cut"></div>
     <div class="rs_home"></div>
     <div class="rs_tree"></div>
     <div class="rs_bz"></div>
@@ -3793,8 +3795,8 @@ function showTarget(t) {
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
     if (state.target?.kind === 'css' && t.kind !== 'css') bzReset();
     $('#rs_panel').toggleClass('rs_mode_preset', t.kind === 'preset').toggleClass('rs_mode_regex', t.kind === 'regex')
-        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_toc', t.kind === 'toc').toggleClass('rs_mode_home', t.kind === 'home').toggleClass('rs_mode_css', t.kind === 'css');
-    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home' || t.kind === 'tree') {
+        .toggleClass('rs_mode_tree', t.kind === 'tree').toggleClass('rs_mode_set', t.kind === 'set').toggleClass('rs_mode_bin', t.kind === 'bin').toggleClass('rs_mode_fav', t.kind === 'fav').toggleClass('rs_mode_gen', t.kind === 'gen').toggleClass('rs_mode_api', t.kind === 'api').toggleClass('rs_mode_ext', t.kind === 'ext').toggleClass('rs_mode_toc', t.kind === 'toc').toggleClass('rs_mode_home', t.kind === 'home').toggleClass('rs_mode_cut', t.kind === 'cut').toggleClass('rs_mode_css', t.kind === 'css');
+    if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home' || t.kind === 'cut' || t.kind === 'tree') {
         state.target = t;
         $('#rs_panel .rs_kind').val(t.kind);
         $('#rs_panel .rs_title').text(t.subtitle);
@@ -3813,6 +3815,7 @@ function showTarget(t) {
         } else if (t.kind === 'ext') extLoad();
         else if (t.kind === 'toc') tocRender();
         else if (t.kind === 'home') homeRender();
+        else if (t.kind === 'cut') cutOpen();
         else binRender();
         return;
     }
@@ -10336,6 +10339,20 @@ async function binRestore(x) {
             return [...list, ...d.items.filter(item => !have.has(JSON.stringify([item.time, item.text])))].sort((a, b) => a.time - b.time);
         });
     }
+    if (x.type === 'mes') {
+        if (c.getCurrentChatId?.() !== d.chat) {
+            toastr.warning('先打开原来那个聊天再恢复');
+            return false;
+        }
+        const before = c.chat.slice();
+        for (const { i, m } of d.items) c.chat.splice(Math.min(i, c.chat.length), 0, structuredClone(m));
+        if (await c.saveChat() === false) {
+            c.chat.splice(0, c.chat.length, ...before);
+            throw new Error('聊天保存失败');
+        }
+        await c.reloadCurrentChat?.();
+        return true;
+    }
     if (x.type === 'swipe') {
         const m = c.chat?.[d.mes];
         if (c.getCurrentChatId?.() !== d.chat || !m) {
@@ -12840,6 +12857,13 @@ const LOADERS = {
     },
     api: async () => ({ kind: 'api', subtitle: '一键切换', initial: '' }),
     home: async () => ({ kind: 'home', subtitle: '当前角色和人设', initial: '' }),
+    cut: async () => {
+        if (!ctx().chat?.length) {
+            toastr.info('先打开一个聊天');
+            return null;
+        }
+        return { kind: 'cut', subtitle: '点楼层或输入楼号', initial: '' };
+    },
     toc: async () => ({ kind: 'toc', subtitle: '按状态栏或首句列出楼层', initial: '' }),
     ext: async () => ({ kind: 'ext', subtitle: '更新、删除插件，清理残留', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
@@ -13244,6 +13268,28 @@ function bindPanelEvents() {
             homeList();
         })
         .on('click', '#rs_panel .rs_home_del', homeDelete)
+        .on('click', '#rs_panel .rs_cut_row', function () {
+            const i = Number(this.dataset.i);
+            if (!cut.sel.delete(i)) cut.sel.add(i);
+            cut.text = cutRanges(cut.sel);
+            $('#rs_panel .rs_cut_q').val(cut.text);
+            cutMark();
+        })
+        .on('input', '#rs_panel .rs_cut_q', function () {
+            cut.text = this.value;
+            cut.sel = cutParse(this.value, ctx().chat?.length || 0);
+            cutMark();
+        })
+        .on('keydown', '#rs_panel .rs_cut_q', e => {
+            if (e.key === 'Enter' && cut.sel.size) $(`#rs_panel .rs_cut_row[data-i="${Math.min(...cut.sel)}"]`)[0]?.scrollIntoView({ block: 'center' });
+        })
+        .on('click', '#rs_panel .rs_cut_clear', () => {
+            cut.sel.clear();
+            cut.text = '';
+            $('#rs_panel .rs_cut_q').val('');
+            cutMark();
+        })
+        .on('click', '#rs_panel .rs_cut_del', cutDelete)
         .on('click', '#rs_panel .rs_home_go', function () { switchTarget(LOADERS[this.dataset.kind]); })
         .on('click', '#rs_panel .rs_toc_tag', function () { tocToggleTag(this.dataset.tag); })
         .on('click', '#rs_panel .rs_toc_field', function () { tocToggleField(this.dataset.k); })
@@ -14866,7 +14912,7 @@ const TOC_HTML = new Set(['p', 'br', 'div', 'span', 'b', 'i', 'em', 'strong', 'u
 const TOC_SKIP_TAGS = new Set([...TOC_HTML, 'details', 'summary', 'think', 'thinking', 'style', 'script']);
 const TOC_LABEL_MAX = 60;
 const HOME_PREVIEW = 40;
-const HOME_ICONS = { msg: 'fa-pen', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
+const HOME_ICONS = { msg: 'fa-pen', cut: 'fa-scissors', char: 'fa-id-card', persona: 'fa-user', world: 'fa-book', preset: 'fa-sliders', regex: 'fa-code', css: 'fa-palette', fav: 'fa-bookmark', toc: 'fa-list-ul', gen: 'fa-clock-rotate-left', tree: 'fa-code-branch', api: 'fa-plug', ext: 'fa-puzzle-piece', bin: 'fa-trash-can', set: 'fa-gear' };
 const toc = { pick: null, open: false, q: '', list: [] };
 
 function tocClean(t) {
@@ -15057,6 +15103,94 @@ function tocAutoReset() {
 }
 
 const home = { q: '', chats: null, personas: false, manage: false, sel: new Set(), busy: false };
+
+const cut = { sel: new Set(), text: '', busy: false };
+
+function cutParse(text, count) {
+    const out = new Set();
+    for (const part of String(text).replace(/[～~—–]|到|至/g, '-').replace(/\s*-\s*/g, '-').split(/[,，、;；\s]+/)) {
+        const m = part.match(/^(\d*)(-?)(\d*)$/);
+        if (!m || (!m[1] && !m[3])) continue;
+        const a = m[1] ? Number(m[1]) : 0;
+        const b = m[2] ? (m[3] ? Number(m[3]) : count - 1) : a;
+        for (let i = Math.min(a, b); i <= Math.min(Math.max(a, b), count - 1); i++) out.add(i);
+    }
+    return out;
+}
+
+function cutRanges(set) {
+    const out = [];
+    for (const i of [...set].sort((a, b) => a - b)) {
+        const last = out.at(-1);
+        if (last && last[1] === i - 1) last[1] = i;
+        else out.push([i, i]);
+    }
+    return out.map(([a, b]) => (a === b ? String(a) : `${a}-${b}`)).join(', ');
+}
+
+function cutOpen() {
+    cut.sel.clear();
+    cut.text = '';
+    $('#rs_panel .rs_cut').empty();
+    cutRender();
+}
+
+function cutRender() {
+    const $box = $('#rs_panel .rs_cut');
+    if (!$box.length) return;
+    const chat = ctx().chat || [];
+    const old = $box.find('.rs_cut_list')[0];
+    const scroll = old ? old.scrollTop : null;
+    $box.html(`<div class="rs_cut_top"><input type="text" class="text_pole rs_cut_q" placeholder="删哪几楼，比如 3, 8-12, 90-" value="${escapeHtml(cut.text)}"></div>
+<div class="rs_cut_list">${chat.map((m, i) => `<div class="rs_cut_row" data-i="${i}"><i class="rs_cut_ck"></i><b>${i}</b><div><small>${escapeHtml(m.name || '')}${m.is_system ? ' · 已隐藏' : ''}</small><span>${escapeHtml(tocClean(String(m.mes || '').replace(TOC_TAG_RE, (all, tag) => TOC_HTML.has(tag.toLowerCase()) ? all : ' ')).slice(0, HOME_PREVIEW) || '（空）')}</span></div></div>`).join('')}</div>
+<div class="rs_cut_foot"><button type="button" class="rs_plain_action rs_cut_clear">清除选择</button><button type="button" class="rs_plain_action rs_cut_del">删除</button></div>`);
+    const list = $box.find('.rs_cut_list')[0];
+    list.scrollTop = scroll ?? list.scrollHeight;
+    cutMark();
+}
+
+function cutMark() {
+    const $box = $('#rs_panel .rs_cut');
+    $box.find('.rs_cut_row').each(function () {
+        const on = cut.sel.has(Number(this.dataset.i));
+        this.classList.toggle('rs_pick', on);
+        this.firstElementChild.className = `rs_cut_ck fa-${on ? 'solid fa-circle-check' : 'regular fa-circle'}`;
+    });
+    $box.find('.rs_cut_del').text(cut.sel.size ? `删除 ${cut.sel.size} 层` : '删除').toggleClass('rs_off', !cut.sel.size);
+}
+
+async function cutDelete() {
+    const c = ctx();
+    const chatId = c.getCurrentChatId?.();
+    const ids = [...cut.sel].sort((a, b) => a - b);
+    if (cut.busy || !chatId || !ids.length) return;
+    if ($('#mes_stop').is(':visible')) return toastr.warning('正在生成，等停下来再删');
+    cut.busy = true;
+    try {
+        if (!(await askConfirm(`删掉第 ${cutRanges(cut.sel)} 楼，共 ${ids.length} 层？可以在回收站找回`))) return;
+        if (ctx().getCurrentChatId?.() !== chatId || ids.at(-1) >= c.chat.length) return toastr.warning('聊天变了，重新选一下');
+        const items = ids.map(i => ({ i, m: structuredClone(c.chat[i]) }));
+        const name = currentChar()?.name || chatId;
+        if (!(await binAdd({ type: 'mes', label: `${name} 的 ${ids.length} 层`, sub: `第 ${cutRanges(cut.sel)} 楼`, data: { chat: chatId, items } }))) return toastr.error('回收站写不进去，没删');
+        const before = c.chat.slice();
+        for (const i of [...ids].reverse()) c.chat.splice(i, 1);
+        if (await c.saveChat() === false) {
+            c.chat.splice(0, c.chat.length, ...before);
+            return toastr.error('聊天保存失败，没删');
+        }
+        await c.eventSource.emit(c.eventTypes.MESSAGE_DELETED, c.chat.length);
+        cut.sel.clear();
+        cut.text = '';
+        await c.reloadCurrentChat?.();
+        toastr.success(`删掉了 ${ids.length} 层`);
+    } catch (err) {
+        console.error('[重生成拼接] 删楼层失败', err);
+        toastr.error(`删除失败：${err?.message || err}`);
+    } finally {
+        cut.busy = false;
+        cutRender();
+    }
+}
 
 async function homePersonaNow() {
     try { return (await import('/scripts/personas.js')).user_avatar || (await import('/script.js')).user_avatar || ''; } catch { return ''; }
@@ -16392,6 +16526,7 @@ jQuery(() => {
         pending = null;
         scr.held = false;
         setTimeout(jumpRender, 300);
+        if (state.target?.kind === 'cut' && !cut.busy) cutOpen();
         injectButtons();
         if (state.target?.kind === 'msg') {
             closePanel(true, true);

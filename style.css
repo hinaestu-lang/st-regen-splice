@@ -5789,3 +5789,99 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     padding: 0;
     justify-content: center;
 }
+
+#rs_panel.rs_mode_cut > :not(.rs_top):not(.rs_cut) {
+    display: none !important;
+}
+
+#rs_panel .rs_cut {
+    display: none;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+#rs_panel.rs_mode_cut .rs_cut {
+    display: flex;
+}
+
+#rs_panel .rs_cut_top {
+    padding: 10px 14px;
+}
+
+#rs_panel .rs_cut_q {
+    width: 100%;
+    margin: 0;
+}
+
+#rs_panel .rs_cut_list {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+#rs_panel .rs_cut_row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--rs-line);
+    cursor: pointer;
+}
+
+#rs_panel .rs_cut_row.rs_pick {
+    background: color-mix(in srgb, var(--rs-accent) 8%, transparent);
+}
+
+#rs_panel .rs_cut_ck {
+    flex: none;
+    font-size: 17px;
+    opacity: 0.5;
+}
+
+#rs_panel .rs_cut_row.rs_pick .rs_cut_ck {
+    color: var(--rs-accent);
+    opacity: 1;
+}
+
+#rs_panel .rs_cut_row b {
+    flex: none;
+    min-width: 2.4em;
+    font-variant-numeric: tabular-nums;
+}
+
+#rs_panel .rs_cut_row div {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+#rs_panel .rs_cut_row small {
+    font-size: 12px;
+    opacity: 0.55;
+}
+
+#rs_panel .rs_cut_row span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+#rs_panel .rs_cut_foot {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--rs-line);
+}
+
+#rs_panel .rs_cut_del {
+    color: #e5484d;
+}
+
+#rs_panel .rs_cut_del.rs_off {
+    opacity: 0.4;
+}
