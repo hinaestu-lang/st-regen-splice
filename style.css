@@ -5885,3 +5885,7 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 #rs_panel .rs_cut_del.rs_off {
     opacity: 0.4;
 }
+
+#chat .mes_button.mes_swipe_picker {
+    display: none !important;
+}
