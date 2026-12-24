@@ -3778,7 +3778,6 @@ function ensureShell() {
           <button type="button" class="rs_plain_action rs_pz_undo" title="撤回" aria-label="撤回"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_redo" title="重做" aria-label="重做"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
 
-          <button type="button" class="rs_plain_action rs_pz_tokbtn" title="统计" aria-label="统计"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></button>
           <button type="button" class="rs_plain_action rs_pz_schbtn" title="方案" aria-label="方案"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>
           <button type="button" class="rs_pz_card_btn rs_pz_use" title="把酒馆现在用的预设换成这个">切换到它</button>
           <button type="button" class="rs_plain_action rs_pz_more" title="导入、导出、删除" aria-label="更多"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
@@ -3786,7 +3785,6 @@ function ensureShell() {
         </div>
 
         <div class="rs_pz_tokbar"></div>
-        <div class="rs_pz_tokopts"><span class="rs_chip rs_pz_toksort">按 token 从多到少排</span></div>
         <div class="rs_pz_cats" data-side="tgt"></div>
         <div class="rs_pz_list rs_pz_tgt_list" data-drop="pz"></div>
       </div>
@@ -4475,7 +4473,7 @@ const PZ_DIVIDER = /[━═─—–=~～☆★◆◇■□●○◎▼▲◀▶
 const PZ_DECOR = /[━═─—–=~～☆★◆◇■□●○◎▼▲◀▶✦✧❖❀✿♡♥·•*#【】\[\]〔〕「」『』┌┐└┘├┤┬┴┼│┃‖║╔╗╚╝╠╣═╭╮╰╯|-]+/g;
 const PZ_ROLES = [['system', '系统'], ['user', '用户'], ['assistant', 'AI']];
 
-const pz = { src: null, tgt: null, files: [], last: {}, sel: new Set(), tl: [], open: new Set(), catf: {}, tokOn: false, tokSort: false, tokCache: new Map(), sch: false, cmpTimer: 0, unfold: new Set(), pos: 'end', picking: false, editing: null, clip: null };
+const pz = { src: null, tgt: null, files: [], last: {}, sel: new Set(), tl: [], open: new Set(), catf: {}, tokCache: new Map(), sch: false, cmpTimer: 0, unfold: new Set(), pos: 'end', picking: false, editing: null, clip: null };
 
 const pzNorm = s => String(s ?? '').replace(/\r\n?/g, '\n').trim();
 const pzUid = () => crypto.randomUUID?.() || 'pz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -4998,7 +4996,6 @@ const pzIsOpen = (e, key) => e.sub ? !pz.unfold.has(key) : pz.unfold.has(key);
 function pzVisible(list, side, foldKey) {
     const q = pzQuery(side);
     if (q) return list.filter(e => pzHit(e, q)).map(e => ({ e, flat: true }));
-    if (side === 'tgt' && pz.tokOn && pz.tokSort) return list.filter(e => !e.div && !e.marker).sort((a, b) => (pzTokOf(b) || 0) - (pzTokOf(a) || 0)).map(e => ({ e, flat: true }));
     const ck = pz.catf[side];
     const ci = ck ? list.findIndex(e => e.key === ck && e.div && !e.sub) : -1;
     const rows = ci >= 0 ? list.slice(ci, ci + 1 + pzGroupSize(list, ci)) : list;
@@ -5037,7 +5034,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
     const divEdit = e.div && !x.flat ? '<span class="rs_icon rs_pz_divedit fa-solid fa-pen" title="查看/编辑这条"></span>' : '';
     const allOff = side === 'tgt' && e.div && !x.flat ? '<span class="rs_pz_alloff" title="关掉这一组里的全部条目">全关</span>' : '';
     const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.sub ? pzSubKey(e) : e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
-    const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
+    const tok = side === 'tgt' ? pzTokTag(e, x) : '';
     const targetActions = `${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
     const collectEntry = !e.marker && !e.libId
         ? '<button type="button" class="rs_pz_card_btn rs_pz_entry_collect rs_plain_action" data-a="entry-collect" title="收录整条到句子库" aria-label="收录整条到句子库">收录</button>' : '';
@@ -5055,7 +5052,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button>${toggle}</div>`;
     }
     const remove = e.libId ? '<button type="button" class="rs_pz_library_edit rs_plain_action" title="编辑" aria-label="编辑"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
-    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div>${allOff}</div>${tail}${collectEntry}${remove}</div>`;
+    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${allOff ? '' : tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div>${allOff ? `<div class="rs_pz_grpline">${allOff}${tok}</div>` : ''}</div>${tail}${collectEntry}${remove}</div>`;
 }
 
 function pzOriginalKey(target) {
@@ -5225,8 +5222,7 @@ function pzRender() {
     pzFitCards();
     pzButtons();
     $('#rs_panel .rs_pz_pos').text(pzPosLabel());
-    pzTokUi();
-    if (pz.tokOn) pzRefreshTok();
+    pzRefreshTok();
     if (pz.sch) pzRenderSch();
     if (pz.picking) pzRenderPick();
     pzRenderAct();
@@ -5908,7 +5904,7 @@ async function pzCountTokens() {
         const part = todo.slice(i, i + PZ_TOK_BATCH);
         const ns = await Promise.all(part.map(t => count(t).catch(() => 0)));
         part.forEach((t, j) => pz.tokCache.set(t, Number(ns[j]) || 0));
-        if (pz.tokOn) $('#rs_panel .rs_pz_tokbar').text(`正在统计 token……${Math.min(i + PZ_TOK_BATCH, todo.length)}/${todo.length}`);
+        $('#rs_panel .rs_pz_tokbar').text(`正在统计 token……${Math.min(i + PZ_TOK_BATCH, todo.length)}/${todo.length}`);
     }
     return true;
 }
@@ -5920,27 +5916,11 @@ function pzTokSummary() {
 }
 
 async function pzRefreshTok() {
-    if (!pz.tokOn) return;
     if (await pzCountTokens()) {
         pzRenderList('tgt');
         pzFitCards();
     }
     $('#rs_panel .rs_pz_tokbar').text(pzTokSummary());
-}
-
-function pzTokUi() {
-    $('#rs_panel .rs_pz_tokbtn, #rs_panel .rs_pz_tokbar, #rs_panel .rs_pz_tokopts').toggleClass('rs_on', pz.tokOn);
-    $('#rs_panel .rs_pz_toksort').toggleClass('rs_on', pz.tokSort);
-    $('#rs_panel .rs_pz_tgt_list').toggleClass('rs_pz_toksorted', pz.tokOn && pz.tokSort);
-}
-
-async function pzToggleTok() {
-    pz.tokOn = !pz.tokOn;
-    pzTokUi();
-    $('#rs_panel .rs_pz_tokbar').text('正在统计 token……');
-    pzRenderList('tgt');
-    pzFitCards();
-    await pzRefreshTok();
 }
 
 async function presetSave(pm, name, preset) {
@@ -6626,8 +6606,6 @@ function pzReset() {
     if (!pz.src?.v.startsWith('f:')) pz.src = null;
     pz.sel.clear();
     pz.open.clear();
-    pz.tokOn = false;
-    pz.tokSort = false;
     pz.sch = false;
     pz.picking = false;
     pz.pos = 'end';
@@ -13301,7 +13279,6 @@ function bindPanelEvents() {
         })
         .on('click', '#rs_panel .rs_pz_all', pzSelectAll)
         .on('click', '#rs_panel .rs_pz_libnew', () => pzLibNew())
-        .on('click', '#rs_panel .rs_pz_tokbtn', pzToggleTok)
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
         .on('click', '#rs_panel .rs_del_item', function () { delJump(this.dataset.h); })
@@ -13514,12 +13491,6 @@ function bindPanelEvents() {
             if (!(await askConfirm('清空回收站？里面的东西就真的找不回来了'))) return;
             await idbPut(BIN_KEY, []);
             binRender();
-        })
-        .on('click', '#rs_panel .rs_pz_toksort', function () {
-            pz.tokSort = !pz.tokSort;
-            pzTokUi();
-            pzRenderList('tgt');
-            pzFitCards();
         })
         .on('click', '#rs_panel .rs_pz_schbtn', () => pzOpenSch(true))
         .on('click', '#rs_panel .rs_pz_sch_close', () => pzOpenSch(false))

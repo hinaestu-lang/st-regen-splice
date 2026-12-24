@@ -1836,10 +1836,14 @@
     flex: none;
 }
 
-#rs_panel .rs_pz_alloff {
-    align-self: flex-start;
-    display: inline-block;
+#rs_panel .rs_pz_grpline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin-top: 4px;
+}
+
+#rs_panel .rs_pz_alloff {
     padding: 2px 8px;
     border-radius: 999px;
     border: 1px solid var(--rs-line);
@@ -1877,34 +1881,15 @@
     white-space: nowrap;
 }
 
-#rs_panel .rs_pz_tokbar,
-#rs_panel .rs_pz_tokopts {
-    display: none;
+#rs_panel .rs_pz_tokbar {
     flex: none;
     padding: 4px 12px;
     font-size: 12px;
-}
-
-#rs_panel .rs_pz_tokbar {
     color: var(--rs-accent);
 }
 
-#rs_panel .rs_pz_tokbar.rs_on,
-#rs_panel .rs_pz_tokopts.rs_on {
-    display: flex;
-}
-
-#rs_panel .rs_pz_tokopts .rs_chip {
-    padding: 2px 10px;
-    font-size: 12px;
-}
-
-#rs_panel .rs_pz_tokbtn.rs_on {
-    color: var(--rs-accent);
-}
-
-#rs_panel .rs_pz_toksorted .rs_drag {
-    visibility: hidden;
+#rs_panel .rs_pz_tokbar:empty {
+    display: none;
 }
 
 #rs_panel .rs_bin {
