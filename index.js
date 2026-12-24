@@ -6,6 +6,7 @@ const DEFAULTS = {
     themeNotes: {},
     themeHome: '',
     themeAuto: '',
+    schHome: null,
     enabled: true,
     maxKeep: 20,
     ball: true,
@@ -2608,7 +2609,7 @@ function bindScope(scope) {
 
 function bindGet(scope, id) {
     const b = settings().binds?.[scope]?.[id];
-    return { books: Array.isArray(b?.books) ? b.books : [], theme: String(b?.theme || '') };
+    return { books: Array.isArray(b?.books) ? b.books : [], theme: String(b?.theme || ''), sch: b?.sch?.preset && b.sch.name ? b.sch : null };
 }
 
 function bindSet(scope, id, patch) {
@@ -2616,7 +2617,7 @@ function bindSet(scope, id, patch) {
     s.binds = s.binds && typeof s.binds === 'object' ? s.binds : { chat: {}, char: {} };
     s.binds[scope] = s.binds[scope] || {};
     const next = { ...bindGet(scope, id), ...patch };
-    if (!next.books.length && !next.theme) delete s.binds[scope][id];
+    if (!next.books.length && !next.theme && !next.sch) delete s.binds[scope][id];
     else s.binds[scope][id] = next;
     ctx().saveSettingsDebounced();
 }
@@ -2650,6 +2651,39 @@ async function bindApply() {
         wiSetGlobalNames([...keep, ...here.books.filter(n => names.includes(n))]);
     }
     await bindTheme(here.theme);
+    const chat = bindScope('chat');
+    await bindSch(chat ? bindGet('chat', chat.id).sch : null);
+}
+
+async function bindSch(want) {
+    const s = settings();
+    if (!want && !s.schHome) return;
+    const pm = await pzPM();
+    if (!pm) return;
+    let preset, on;
+    if (want) {
+        const x = s.pzSchemes?.[want.preset]?.find(y => y.name === want.name);
+        if (!x) return;
+        if (!s.schHome) {
+            const name = pm.getSelectedPresetName();
+            const live = await pzLive(pm);
+            if (!Array.isArray(live?.prompt_order)) return;
+            s.schHome = { preset: name, on: pzOrder(live, false)?.order.filter(o => o.enabled).map(o => o.identifier) || [] };
+        }
+        ({ preset } = want);
+        ({ on } = x);
+    } else ({ preset, on } = s.schHome);
+    if (state.target?.kind === 'preset' && pz.tgt?.dirty) return toastr.warning('预设缝合里还有没保存的改动，开关方案先没换');
+    if (!(await presetSwitch(preset))) return;
+    const live = await pzLive(pm);
+    const order = live && pzOrder(live, false)?.order;
+    if (!order) return;
+    const set = new Set(on);
+    order.forEach(o => { o.enabled = set.has(o.identifier); });
+    if (!want) s.schHome = null;
+    ctx().saveSettingsDebounced();
+    try { (await import('/scripts/openai.js')).promptManager?.render?.(false); } catch { }
+    if (state.target?.kind === 'preset' && pz.tgt?.name === preset && await pzSetTarget(preset)) pzRender();
 }
 
 function themeNow() {
@@ -4882,6 +4916,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
     const fold = e.div && !x.flat ? `<span class="rs_pz_fold fa-solid ${x.open ? 'fa-chevron-down' : 'fa-chevron-right'}"></span>` : '';
     const lead = side === 'src' ? `<button type="button" class="rs_cb_hit" style="min-width:36px;min-height:36px;border:0;background:none;color:inherit" aria-label="选中条目" aria-pressed="${sel}"><span class="rs_cb"></span></button>` : '<span class="rs_drag fa-solid fa-grip-lines" title="按住拖动排序"></span>';
     const divEdit = e.div && !x.flat ? '<span class="rs_icon rs_pz_divedit fa-solid fa-pen" title="查看/编辑这条"></span>' : '';
+    const allOff = side === 'tgt' && e.div && !x.flat ? '<span class="rs_pz_alloff" title="关掉这一组里的全部条目">全关</span>' : '';
     const radio = side === 'tgt' && e.div && !x.flat ? `<span class="rs_pz_radio${pzRadioOn(e.sub ? pzSubKey(e) : e.cat) ? ' rs_on' : ''}" title="单选：这一类只能开一条">单选</span>` : '';
     const tok = side === 'tgt' && pz.tokOn ? pzTokTag(e, x) : '';
     const targetActions = `${e.inOrder ? '<span class="rs_pz_here" title="插到这条后面">插到这后</span>' : ''}<span class="rs_icon rs_pz_toggle fa-solid ${e.enabled ? 'fa-toggle-on' : 'fa-toggle-off'}" title="启用或关闭"></span>`;
@@ -4901,7 +4936,7 @@ function pzRowHtml(e, side, x = {}, editing = false) {
         return `<div class="${cls} rs_pz_edit_head">${lead}<input type="text" class="rs_pz_cf" data-f="name" value="${escapeHtml(e.name)}" placeholder="条目名称" aria-label="条目名称"><select class="rs_pz_cf text_pole" data-f="role" aria-label="角色">${roles}</select>${tools}${fromLibrary}${side === 'tgt' ? radio + here : ''}${collectEntry}<button type="button" class="rs_pz_collapse rs_plain_action" title="收起条目" aria-label="收起条目"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button>${toggle}</div>`;
     }
     const remove = e.libId ? '<button type="button" class="rs_pz_library_edit rs_plain_action" title="编辑" aria-label="编辑"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><button type="button" class="rs_pz_library_del rs_plain_action" title="删除这句" aria-label="删除这句"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>' : '';
-    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div></div>${tail}${collectEntry}${remove}</div>`;
+    return `<div class="${cls}">${lead}${fold}<div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(e.name || '（无名）')}</span>${count}${tok}${cat}</div><div class="rs_pz_row_detail">${pzRowDetail(e, side)}</div>${allOff}</div>${tail}${collectEntry}${remove}</div>`;
 }
 
 function pzOriginalKey(target) {
@@ -5150,6 +5185,7 @@ function pzTapItem(item, target) {
         const head = pzEntryOf(side, key);
         return pzToggleRadio(head?.sub ? pzSubKey(head) : head?.cat);
     }
+    if (side === 'tgt' && $t.closest('.rs_pz_alloff').length) return pzGroupOff(key);
     if (side === 'tgt' && $t.closest('.rs_pz_here').length) return pzInsert(pz.tl.find(x => x.key === key)?.id);
     if ($t.closest('.rs_pz_edit_head').length) return;
     const e = pzEntryOf(side, key);
@@ -5696,6 +5732,17 @@ function pzSetEnabled(e, on) {
     else if (on) order.push({ identifier: e.id, enabled: true });
 }
 
+function pzGroupOff(key) {
+    const i = pz.tl.findIndex(x => x.key === key);
+    if (i < 0) return;
+    const list = pz.tl.slice(i + 1, i + 1 + pzGroupSize(pz.tl, i)).filter(x => x.enabled && !x.div && !x.end && !x.subEnd);
+    if (!list.length) return toastr.info('这一组已经都关着了');
+    pzPush();
+    list.forEach(x => pzSetEnabled(x, false));
+    pzChanged();
+    toastr.success(`关掉了 ${list.length} 条，记得点保存`);
+}
+
 function pzToggleEnabled(key) {
     const e = pz.tl.find(x => x.key === key);
     if (!e) return;
@@ -6215,10 +6262,13 @@ function pzOpenSch(on) {
 function pzRenderSch() {
     const list = pzSchemes();
     const cur = pzOnIds().sort().join('\n');
+    const chat = bindScope('chat');
+    const bound = chat ? bindGet('chat', chat.id).sch : null;
+    const isBound = x => bound?.preset === pz.tgt.name && bound.name === x.name;
     $('#rs_panel .rs_pz_sch_title').text(`开关方案 · ${pz.tgt.name}`);
     $('#rs_panel .rs_pz_sch_list').html(list.length ? list.map((x, i) => {
         const now = [...x.on].sort().join('\n') === cur;
-        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条${x.withText ? ' · 含内容' : ''}</div></div><span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
+        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条${x.withText ? ' · 含内容' : ''}${isBound(x) ? ' · 绑了这个聊天' : ''}</div></div><span class="rs_pz_card_btn${isBound(x) ? ' rs_on' : ''}" data-a="bind">${isBound(x) ? '解绑' : '绑聊天'}</span><span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
     }).join('') : '<div class="rs_empty">还没有方案。先在目标里把条目开关调好，再点上面的按钮存成方案。</div>');
 }
 
@@ -6227,10 +6277,24 @@ async function pzSchAct(i, a) {
     const x = list[i];
     if (!x) return;
     const textKey = name => `pzsch:${pz.tgt.name}:${name}`;
+    if (a === 'bind') {
+        const here = bindScope('chat');
+        if (!here) return toastr.warning('先打开一个聊天');
+        const cur = bindGet('chat', here.id).sch;
+        const off = cur?.preset === pz.tgt.name && cur.name === x.name;
+        bindSet('chat', here.id, { sch: off ? null : { preset: pz.tgt.name, name: x.name } });
+        await bindApply();
+        pzRenderSch();
+        return toastr.success(off ? `「${x.name}」不再绑这个聊天` : `「${x.name}」绑到了这个聊天：进来自动换上，离开换回原来的开关`);
+    }
     if (a === 'del') {
         if (!(await askConfirm(`删除方案「${x.name}」？`))) return;
         list.splice(i, 1);
         if (x.withText) idbPut(textKey(x.name), []);
+        for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
+            if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet('chat', id, { sch: null });
+        }
+        await bindApply();
     } else if (a === 'upd') {
         if (!(await askConfirm(`用现在的${x.withText ? '开关和条目内容' : '开关状态'}覆盖方案「${x.name}」？`))) return;
         x.on = pzOnIds();
@@ -6242,6 +6306,9 @@ async function pzSchAct(i, a) {
             const texts = await idbGet(textKey(x.name));
             if (!await idbPut(textKey(name), texts)) return toastr.error('改名失败');
             idbPut(textKey(x.name), []);
+        }
+        for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
+            if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet('chat', id, { sch: { preset: pz.tgt.name, name } });
         }
         x.name = name;
     } else return pzApplySch(x);

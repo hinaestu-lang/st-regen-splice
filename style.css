@@ -1836,6 +1836,19 @@
     flex: none;
 }
 
+#rs_panel .rs_pz_alloff {
+    align-self: flex-start;
+    display: inline-block;
+    margin-top: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--rs-line);
+    font-size: 11px;
+    opacity: 0.55;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
 #rs_panel .rs_pz_radio {
     flex: none;
     padding: 2px 8px;
