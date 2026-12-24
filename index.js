@@ -2325,7 +2325,7 @@ async function worldTarget(book, uid) {
     if (!entries.length) {
         return {
             kind: 'world',
-            pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button>${WI_MORE}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
+            pickers: `<div class="rs_wi_toolbar">${wiBookPick(bookOpts, worldSearchLabel(book, owners))}${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button>${WI_MORE}</div>${roleLine}<span class="rs_wi_none">还没有条目</span>${WI_ADD}`,
             book,
             refs: [{ label: '打开时', text: '' }], ref: 0, initial: '', empty: '这本世界书还没有条目',
             saveLabel: '保存', closeAfterSave: false, save: async () => false,
@@ -2341,7 +2341,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="book" aria-label="世界书">${bookOpts}</select>${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes, book)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar">${wiBookPick(bookOpts, worldSearchLabel(book, owners))}${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes, book)}${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon rs_wi_sort fa-solid fa-arrow-down-1-9${settings().wiByDepth ? ' rs_on' : ''}" title="${settings().wiByDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序'}"></span></div>${wiFields(entry)}`,
         book,
@@ -2842,6 +2842,37 @@ function wiToggleGlobal(book) {
     toastr.success(`${on ? '关掉了' : '打开了'}「${book}」的全局启用${bound ? '。它绑了聊天或角色，切聊天时会按绑定重新开关' : ''}`);
 }
 
+function wiBookPick(options, label) {
+    return `<button type="button" class="rs_wi_book text_pole" aria-label="世界书"><span>${escapeHtml(label)}</span><i class="fa-solid fa-chevron-down"></i></button><select class="rs_pick" data-pick="book" hidden>${options}</select>`;
+}
+
+function wiBookSheet() {
+    const select = document.querySelector('#rs_panel select[data-pick="book"]');
+    if (!select) return;
+    const books = [...select.options].map(o => [o.value, o.textContent]);
+    $('#rs_menu').remove();
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书</b></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜世界书名字"></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">取消</div></div></div>');
+    let q = '';
+    const draw = () => {
+        const shown = books.filter(([, label]) => !q || label.toLowerCase().includes(q));
+        $m.find('.rs_wi_glist').html(shown.map(([n, label]) => `<div class="rs_pz_row rs_wi_grow${n === select.value ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(label)}</div></div></div>`).join('') || '<div class="rs_empty">没找到</div>');
+    };
+    draw();
+    $m.on('input', '.rs_wi_gq', function () {
+        q = this.value.trim().toLowerCase();
+        draw();
+    });
+    $m.on('click', '.rs_wi_grow', function () {
+        const n = this.dataset.n;
+        $m.remove();
+        if (n !== select.value) $(select).val(n).trigger('change');
+    });
+    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $('#rs_panel').append($m);
+    $m.find('.rs_wi_grow.rs_on')[0]?.scrollIntoView({ block: 'center' });
+}
+
 function wiGlobalSheet() {
     const names = worldNames();
     $('#rs_menu').remove();
@@ -3047,7 +3078,7 @@ async function wfindGo(el) {
 
 function wiToggleHtml(on) {
     return `<div class="rs_wi_toggle ${on ? 'rs_on' : ''}" title="启用或禁用这个条目">
-<i class="fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}"></i><span>${on ? '启用' : '禁用'}</span></div>`;
+<i class="fa-solid ${on ? 'fa-toggle-on' : 'fa-toggle-off'}"></i></div>`;
 }
 
 async function toggleWorldEntry() {
@@ -14141,6 +14172,7 @@ function bindPanelEvents() {
             if (!ok && prev !== undefined) $(this).val(prev);
         })
         .on('click', '#rs_panel .rs_wi_toggle', toggleWorldEntry)
+        .on('click', '#rs_panel .rs_wi_book', wiBookSheet)
         .on('click', '#rs_panel .rs_wi_find', wfindToggle)
         .on('click', '#rs_panel .rs_wi_scheme_toggle', function () {
             const box = document.querySelector('#rs_panel .rs_wi_scheme');
