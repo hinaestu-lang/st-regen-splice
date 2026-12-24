@@ -3298,6 +3298,8 @@ body > #rs_cp {
     overflow-wrap: anywhere;
 }
 #rs_panel .rs_wi_owner b { margin-inline-end: 6px; }
+#rs_panel .rs_wi_tok { margin-inline-start: 10px; font-size: 12px; opacity: 0.55; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#rs_panel .rs_wi_owner > .rs_wi_tok:first-child { margin-inline-start: 0; }
 #rs_panel .rs_wi_toolbar { flex-wrap: wrap; }
 #rs_panel .rs_wi_toolbar .rs_pz_card_btn { flex: 0 0 auto; }
 #rs_panel .rs_gen_item .rs_fav_raw {

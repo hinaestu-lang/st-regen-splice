@@ -2321,7 +2321,7 @@ async function worldTarget(book, uid) {
         return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(worldSearchLabel(n, owners))}</option>`;
     }).join('')}</optgroup>`).join('');
     const linked = [...(owners.get(book) || [])];
-    const roleLine = linked.length ? `<div class="rs_wi_owner"><b>关联角色</b> ${escapeHtml(linked.join('、'))}</div>` : '';
+    const roleLine = `<div class="rs_wi_owner">${linked.length ? `<b>关联角色</b> ${escapeHtml(linked.join('、'))}` : ''}<span class="rs_wi_tok"></span></div>`;
     if (!entries.length) {
         return {
             kind: 'world',
@@ -2357,6 +2357,7 @@ ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon 
             try { ctx().reloadWorldInfoEditor?.(book, false); } catch { }
             await addSnaps(key, initial, text);
             toastr.success('世界书条目已保存');
+            wiTokFill(book);
             return true;
         },
     });
@@ -2842,6 +2843,16 @@ function wiToggleGlobal(book) {
     toastr.success(`${on ? '关掉了' : '打开了'}「${book}」的全局启用${bound ? '。它绑了聊天或角色，切聊天时会按绑定重新开关' : ''}`);
 }
 
+async function wiTokFill(book) {
+    const data = await ctx().loadWorldInfo(book);
+    const entries = Object.values(data?.entries || {});
+    const count = ctx().getTokenCountAsync || (t => Promise.resolve(Math.ceil(t.length / 2)));
+    const ns = await Promise.all(entries.map(e => Promise.resolve(count(String(e.content || ''))).catch(() => 0)));
+    if (state.target?.kind !== 'world' || state.target.book !== book) return;
+    const sum = keep => entries.reduce((a, e, i) => a + (keep(e) ? Number(ns[i]) || 0 : 0), 0);
+    $('#rs_panel .rs_wi_tok').text(entries.length ? `共 ${sum(() => true).toLocaleString()} token（启用 ${sum(e => !e.disable).toLocaleString()}）` : '');
+}
+
 function wiBookPick(options, label) {
     return `<button type="button" class="rs_wi_book text_pole" aria-label="世界书"><span>${escapeHtml(label)}</span><i class="fa-solid fa-chevron-down"></i></button><select class="rs_pick" data-pick="book" hidden>${options}</select>`;
 }
@@ -3100,6 +3111,7 @@ async function toggleWorldEntry() {
     const $opt = $(`#rs_panel .rs_pick[data-pick="entry"] option[value="${t.uid}"]`);
     $opt.text($opt.text().replace(/（已禁用）$/, '') + (on ? '' : '（已禁用）'));
     toastr.success(on ? '条目已启用' : '条目已禁用');
+    wiTokFill(t.book);
 }
 
 const escapeRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -3982,6 +3994,7 @@ function showTarget(t) {
     }
     $('#rs_panel .rs_wfind').remove();
     $('#rs_panel .rs_pickers').html(t.pickers).toggle(!!t.pickers);
+    if (t.kind === 'world') wiTokFill(t.book);
     fillRefSelect(t.ref);
     $('#rs_panel .rs_save').text(t.saveLabel);
     const hasRef = !!t.refs[state.ref]?.text?.trim();
