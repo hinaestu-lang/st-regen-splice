@@ -8,6 +8,9 @@ const DEFAULTS = {
     themeAuto: '',
     schHome: null,
     wiHome: {},
+    trcOn: false,
+    trcTags: '',
+    trcHard: true,
     enabled: true,
     maxKeep: 20,
     ball: true,
@@ -12058,6 +12061,83 @@ async function apiAct(a) {
     }
 }
 
+const TRC_TYPES = ['normal', 'regenerate', 'swipe'];
+const trc = { live: null };
+
+function trcTagList() {
+    return [...new Set(String(settings().trcTags || '').split('\n').map(t => t.trim()).filter(Boolean))];
+}
+
+function trcStart(type, _opts, dryRun) {
+    if (dryRun || type === 'quiet') return;
+    const tags = trcTagList();
+    trc.live = settings().trcOn && tags.length && TRC_TYPES.includes(String(type || 'normal'))
+        ? { tags, chat: ctx().chat, cut: false } : null;
+}
+
+function trcRequest(data) {
+    const live = trc.live;
+    if (!live || !settings().trcHard || !TRC_TYPES.includes(String(data?.type || 'normal'))) return;
+    if (/(^|\/)(o\d|gpt-5|grok-3-mini|grok-4)/i.test(String(data.model || ''))) return;
+    const src = String(data.chat_completion_source || '');
+    const limit = src === 'claude' ? Infinity : ['makersuite', 'vertexai', 'cohere'].includes(src) ? 5 : 4;
+    data.stop = [...new Set([...live.tags, ...(Array.isArray(data.stop) ? data.stop : [])])].slice(0, limit);
+}
+
+function trcFind(text, tags) {
+    const blank = m => ' '.repeat(m.length);
+    const masked = text
+        .replace(/<(think|thinking)>[\s\S]*?(<\/\1>|$)/gi, blank)
+        .replace(/^[\s\S]*<\/think(ing)?>/i, blank);
+    let hit = null;
+    for (const tag of tags) {
+        const at = (/think/i.test(tag) ? text : masked).indexOf(tag);
+        if (at >= 0 && (!hit || at < hit.at)) hit = { at, tag };
+    }
+    return hit;
+}
+
+function trcToken(text) {
+    const live = trc.live;
+    if (!live || live.cut || !trcFind(String(text || ''), live.tags)) return;
+    live.cut = true;
+    ctx().stopGeneration?.();
+    toastr.info('碰到截断标签，已停止生成');
+}
+
+function trcTrim(text, tags) {
+    const hit = trcFind(text, tags);
+    if (hit) return text.slice(0, hit.at + (hit.tag.startsWith('</') ? hit.tag.length : 0)).trimEnd();
+    for (const tag of tags) {
+        const name = /^<\/([^\s<>\/]+)>$/.exec(tag)?.[1];
+        if (!name || text.includes(tag)) continue;
+        const open = text.lastIndexOf(`<${name}>`);
+        if (open >= 0 && trcFind(text.slice(open), [`<${name}>`])) return `${text.trimEnd()}\n${tag}`;
+    }
+    return text;
+}
+
+function trcEnd() {
+    const live = trc.live;
+    if (!live) return;
+    let tries = 0;
+    const finish = async () => {
+        if (trc.live !== live || ctx().chat !== live.chat) return;
+        if (rtyBusy() && tries++ < 20) return void setTimeout(finish, 300);
+        trc.live = null;
+        const id = live.chat.length - 1;
+        const msg = live.chat[id];
+        if (!msg || msg.is_user || msg.is_system) return;
+        const next = trcTrim(String(msg.mes ?? ''), live.tags);
+        if (next === msg.mes) return;
+        msg.mes = next;
+        if (Array.isArray(msg.swipes)) msg.swipes[msg.swipe_id ?? 0] = next;
+        ctx().updateMessageBlock?.(id, msg);
+        await ctx().saveChat();
+    };
+    setTimeout(finish, 600);
+}
+
 function rtyStart(type, _opts, dryRun) {
     if (dryRun) return;
     rty.epoch++;
@@ -16326,7 +16406,10 @@ ${sec('gen', '生成', `
       ${chk('rs_fmt_on', '生成完自动修格式，让正则能匹配上')}
       ${chk('rs_retry_on', 'API 报错或回空时自动重试')}
       <label class="rs_set_inline">重试<input type="number" id="rs_retry_n" class="text_pole" min="1" max="${RETRY_MAX}"><span>次，每次隔</span><input type="number" id="rs_retry_d" class="text_pole" min="1" max="${RETRY_DELAY_MAX}"><span>秒</span></label>
-      ${chk('rs_retry_next', '都失败就换下一个 API')}`)}
+      ${chk('rs_retry_next', '都失败就换下一个 API')}
+      ${chk('rs_trc_on', '出现指定标签就截断')}
+      <textarea id="rs_trc_tags" class="text_pole" rows="2" placeholder="一行一个，比如 </content>"></textarea>
+      ${chk('rs_trc_hard', '让模型端直接停（挂后台也有效；思维链里提到标签也会停）')}`)}
 ${sec('more', '欢迎页和手机', `
       ${chk('rs_wsort_on', '欢迎页按角色归类，同名按 1、2、3 排')}
       ${chk('rs_wasst_on', '欢迎页不显示助手消息')}
@@ -16399,6 +16482,18 @@ ${sec('files', '聊天文件', `
         settings()[this.dataset.reset] = '';
         $(this).addClass('rs_on').prevAll('.rs_set_sw').css('--c', 'transparent');
         applyLook();
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_trc_on').prop('checked', s.trcOn).on('change', function () {
+        settings().trcOn = this.checked;
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_trc_tags').val(s.trcTags).on('input', function () {
+        settings().trcTags = this.value;
+        ctx().saveSettingsDebounced();
+    });
+    $('#rs_trc_hard').prop('checked', s.trcHard).on('change', function () {
+        settings().trcHard = this.checked;
         ctx().saveSettingsDebounced();
     });
     $('#rs_enabled').prop('checked', s.enabled).on('change', function () {
@@ -16622,6 +16717,11 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_STARTED, onGenStarted);
     c.eventSource.on(ev.GENERATION_STARTED, genStart);
     c.eventSource.on(ev.GENERATION_STARTED, rtyStart);
+    c.eventSource.on(ev.GENERATION_STARTED, trcStart);
+    if (ev.STREAM_TOKEN_RECEIVED) c.eventSource.on(ev.STREAM_TOKEN_RECEIVED, trcToken);
+    if (ev.CHAT_COMPLETION_SETTINGS_READY) c.eventSource.on(ev.CHAT_COMPLETION_SETTINGS_READY, trcRequest);
+    c.eventSource.on(ev.GENERATION_ENDED, trcEnd);
+    c.eventSource.on(ev.GENERATION_STOPPED, trcEnd);
     c.eventSource.on(ev.GENERATION_STOPPED, rtyStop);
     if (ev.CHAT_RENAMED) c.eventSource.on(ev.CHAT_RENAMED, async ({ avatarId, groupId, oldFileName, newFileName } = {}) => {
         const oldFile = branchFileName(oldFileName);
