@@ -6901,6 +6901,104 @@ function fmtHits(re, text) {
     return ok;
 }
 
+const FMT_HTML = new Set('div span code pre table tbody thead tr td th ul ol li p a b i u s em strong style script details summary font center small big sub sup ruby rt rp br hr img video audio source svg path button input label section header footer main aside nav figure blockquote h1 h2 h3 h4 h5 h6'.split(' '));
+
+function fmtTagNames(scripts) {
+    const names = new Set();
+    for (const sc of scripts) {
+        for (const m of String(sc.findRegex || '').matchAll(/<\\?\/([^\s<>\\/()[\]{}|*+?.^$]{1,30})>/g)) names.add(m[1]);
+    }
+    const body = String(settings().bodyTag || '').trim().replace(/[<>/]/g, '');
+    if (body) names.add(body);
+    return [...names].filter(n => !FMT_HTML.has(n.toLowerCase()));
+}
+
+function fmtNear(a, b) {
+    if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+function fmtMask(text, name) {
+    const blank = m => ' '.repeat(m.length);
+    let out = text.replace(/```[\s\S]*?```/g, blank);
+    if (!/^think(ing)?$/i.test(name)) out = out.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, blank).replace(/^[\s\S]*<\/think(ing)?>/i, blank);
+    return out;
+}
+
+function fmtSpell(text, names) {
+    const byLow = new Map(names.map(n => [n.toLowerCase(), n]));
+    const mask = fmtMask(text, '');
+    return text.replace(/[<＜][ \t]*([/\\／]?)[ \t]*([^\s<>＜＞/\\／="']{1,30})[ \t]*([/／]?)[ \t]*[>＞]/g, (all, pre, raw, post, at) => {
+        if (mask[at] === ' ') return all;
+        const low = raw.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).toLowerCase();
+        const name = byLow.get(low) ?? (FMT_HTML.has(low) ? null : names.find(n => fmtNear(low, n.toLowerCase())));
+        if (!name) return all;
+        const close = !!pre || (!!post && text.slice(0, at).includes(`<${name}>`));
+        if (post && !close) return all;
+        return `<${close ? '/' : ''}${name}>`;
+    });
+}
+
+function fmtBalance(text, names) {
+    let out = text;
+    const esc = n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const any = names.map(esc).join('|');
+    for (const name of names) {
+        const open = `<${name}>`;
+        const close = `</${name}>`;
+        const mask = fmtMask(out, name);
+        const marks = [...mask.matchAll(new RegExp(`<(/?)${esc(name)}>`, 'g'))];
+        if (!marks.length) continue;
+        const edits = [];
+        const closeAt = from => {
+            const next = new RegExp(`<(?!${esc(name)}>)(?:${any})>`, 'g');
+            next.lastIndex = from;
+            const hit = next.exec(mask);
+            const end = hit ? hit.index : out.length;
+            const at = from + out.slice(from, end).trimEnd().length;
+            edits.push([at, 0, `\n${close}`]);
+        };
+        let opened = -1;
+        let last = 0;
+        for (const m of marks) {
+            const end = m.index + m[0].length;
+            if (!m[1]) {
+                if (opened >= 0) {
+                    const between = mask.slice(opened, m.index);
+                    if (marks.filter(x => x.index >= m.index && x[1]).length) edits.push([opened + out.slice(opened, m.index).trimEnd().length, 0, `\n${close}`]);
+                    else if (between.trim()) {
+                        edits.push([m.index, m[0].length, close]);
+                        opened = -1;
+                        last = end;
+                        continue;
+                    }
+                }
+                opened = end;
+            } else if (opened >= 0) {
+                opened = -1;
+                last = end;
+            } else {
+                let from = last;
+                for (const x of mask.slice(0, m.index).matchAll(new RegExp(`</(?:${any}|think|thinking)>`, 'g'))) from = Math.max(from, x.index + x[0].length);
+                const at = from + (out.slice(from, m.index).length - out.slice(from, m.index).trimStart().length);
+                edits.push([at, 0, `${open}\n`]);
+                last = end;
+            }
+        }
+        if (opened >= 0) closeAt(opened);
+        for (const [at, len, str] of edits.sort((a, b) => b[0] - a[0])) out = out.slice(0, at) + str + out.slice(at + len);
+    }
+    return out;
+}
+
+function fmtTags(text, scripts) {
+    const names = fmtTagNames(scripts);
+    return names.length ? fmtBalance(fmtSpell(text, names), names) : text;
+}
+
 function fmtFix(text, scripts = fmtScripts()) {
     let out = text;
     const fixed = [];
@@ -6951,9 +7049,15 @@ async function fmtFixFloor(id) {
     const c = ctx();
     const m = c.chat[id];
     if (!m || m.is_user || m.is_system || typeof m.mes !== 'string') return null;
-    const { text, fixed } = fmtFix(m.mes);
-    if (!fixed.length) return null;
-    return { id, m, before: m.mes, after: await fmtApplyScripts(text, fixed), names: fixed.map(x => x.scriptName || '未命名') };
+    const scripts = fmtScripts();
+    const tagged = fmtTags(m.mes, scripts);
+    const { text, fixed } = fmtFix(tagged, scripts);
+    if (text === m.mes) return null;
+    const run = scripts.filter(sc => {
+        const re = fmtRe(sc);
+        return fixed.includes(sc) || (re && !fmtHits(re, m.mes) && fmtHits(re, text));
+    });
+    return { id, m, before: m.mes, after: await fmtApplyScripts(text, run), names: run.length ? run.map(x => x.scriptName || '未命名') : ['标签'] };
 }
 
 async function fmtAuto() {
@@ -6979,7 +7083,7 @@ async function fmtScanChat() {
     }
     if (!hits.length) return toastr.info('没有找到能修的格式：已启用的正则在每楼都对得上，或者差得太多认不出来');
     const names = [...new Set(hits.flatMap(r => r.names))];
-    if (!await askConfirm(`有 ${hits.length} 楼的格式和正则「${names.join('」「')}」差一点对不上（比如全角括号、标签里多了空格、少了结尾标签、被代码块包住）。要修好这些楼吗？修完可以撤回。`)) return;
+    if (!await askConfirm(`有 ${hits.length} 楼的格式和正则「${names.join('」「')}」差一点对不上（比如标签拼错、少了开头或结尾标签、全角括号、被代码块包住）。要修好这些楼吗？修完可以撤回。`)) return;
     for (const r of hits) setFloorText(r.id, r.after);
     try {
         if (await c.saveChat() === false) throw new Error('聊天保存失败');
