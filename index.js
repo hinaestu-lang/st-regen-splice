@@ -12081,7 +12081,8 @@ function trcRequest(data) {
     if (/(^|\/)(o\d|gpt-5|grok-3-mini|grok-4)/i.test(String(data.model || ''))) return;
     const src = String(data.chat_completion_source || '');
     const limit = src === 'claude' ? Infinity : ['makersuite', 'vertexai', 'cohere'].includes(src) ? 5 : 4;
-    data.stop = [...new Set([...live.tags, ...(Array.isArray(data.stop) ? data.stop : [])])].slice(0, limit);
+    const tags = ['makersuite', 'vertexai'].includes(src) ? live.tags.filter(t => t.length <= 16) : live.tags;
+    data.stop = [...new Set([...tags, ...(Array.isArray(data.stop) ? data.stop : [])])].slice(0, limit);
 }
 
 function trcFind(text, tags) {
