@@ -6210,6 +6210,15 @@ let noteTouch = null;
 let noteSkip = 0;
 let noteWas = null;
 let noteEditing = false;
+const noteView = { w: 0, h: 0 };
+
+function noteKeyboardUp() {
+    const w = window.innerWidth;
+    const h = window.visualViewport?.height ?? window.innerHeight;
+    if (w !== noteView.w) Object.assign(noteView, { w, h });
+    noteView.h = Math.max(noteView.h, h);
+    return noteView.h - h > 150;
+}
 document.addEventListener('scroll', e => {
     const n = document.getElementById('rs_note');
     if (n && !n.contains(e.target)) noteHide();
@@ -13495,7 +13504,8 @@ function bindPanelEvents() {
         })
         .on('pointerdown', function (e) {
             if ($(e.target).closest('#rs_note').length) return;
-            noteEditing = e.target === document.activeElement;
+            const up = noteKeyboardUp();
+            noteEditing = up && e.target === document.activeElement;
             noteWas = $('#rs_panel > #rs_note').data('h') ?? null;
             noteHide();
         })
