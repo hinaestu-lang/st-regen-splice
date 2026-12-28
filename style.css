@@ -3283,7 +3283,7 @@ body > #rs_cp {
     overflow-wrap: anywhere;
 }
 #rs_panel .rs_wi_owner b { margin-inline-end: 6px; }
-#rs_panel .rs_wi_tok { margin-inline-start: 10px; font-size: 12px; opacity: 0.55; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#rs_panel .rs_wi_tok { margin-inline-start: 8px; font-size: 11.5px; opacity: 0.55; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #rs_panel .rs_wi_owner > .rs_wi_tok:first-child { margin-inline-start: 0; }
 #rs_panel .rs_wi_toolbar { flex-wrap: wrap; }
 #rs_panel .rs_wi_toolbar .rs_pz_card_btn { flex: 0 0 auto; }
@@ -5926,4 +5926,63 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
 
 #rs_panel .rs_wi_toolbar select[hidden] {
     display: none;
+}
+
+#rs_panel .rs_wi_fields summary .rs_wi_etok {
+    margin-inline-start: 8px;
+    font-size: 11.5px;
+    font-weight: 400;
+    opacity: 0.55;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+#rs_panel .rs_wi_fields summary { white-space: nowrap; }
+#rs_panel .rs_wi_light {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    margin: 0 0 0 8px;
+    padding: 1px 8px;
+    border: 1px solid var(--rs-line);
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font-size: 11.5px;
+    font-weight: 400;
+    line-height: 1.6;
+    vertical-align: middle;
+}
+#rs_panel .rs_wi_light > i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3b82f6;
+}
+#rs_panel .rs_wi_light.rs_green > i { background: #22c55e; }
+#rs_panel .rs_wi_light.rs_vec > i { background: #9ca3af; }
+#rs_panel .rs_body_tok {
+    align-self: center;
+    font-size: 11px;
+    opacity: 0.55;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+#rs_panel .rs_quick_tools.rs_flat > summary { display: none; }
+#rs_panel .rs_quick_tools.rs_flat > .rs_quick_choices { padding-block: 0; }
+#rs_panel .rs_wi_owner {
+    display: flex;
+    align-items: baseline;
+    white-space: nowrap;
+}
+#rs_panel .rs_wi_owner > b { flex: none; }
+#rs_panel .rs_wi_names {
+    min-width: 2em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#rs_panel .rs_wi_tok { flex: none; }
+#rs_panel .rs_quick_tools.rs_flat .rs_quick_choices > select {
+    flex: 1 1 0;
+    min-width: 0;
 }

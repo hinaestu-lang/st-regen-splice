@@ -2324,7 +2324,7 @@ async function worldTarget(book, uid) {
         return `<option value="${escapeHtml(n)}" ${n === book ? 'selected' : ''}>${escapeHtml(worldSearchLabel(n, owners))}</option>`;
     }).join('')}</optgroup>`).join('');
     const linked = [...(owners.get(book) || [])];
-    const roleLine = `<div class="rs_wi_owner">${linked.length ? `<b>关联角色</b> ${escapeHtml(linked.join('、'))}` : ''}<span class="rs_wi_tok"></span></div>`;
+    const roleLine = `<div class="rs_wi_owner">${linked.length ? `<b>关联角色</b><span class="rs_wi_names">${escapeHtml(linked.join('、'))}</span>` : ''}<span class="rs_wi_tok"></span></div>`;
     if (!entries.length) {
         return {
             kind: 'world',
@@ -2372,7 +2372,7 @@ function wiFields(entry) {
     const options = GEN_WI_POS.map((name, i) => `<option value="${i}" ${position === i ? 'selected' : ''}>${name}</option>`).join('');
     const label = GEN_WI_POS[position] || '未知位置';
     return `<details class="rs_wi_fields" >
-      <summary>嵌入 · ${label} · 深度 ${depth}</summary>
+      <summary><span class="rs_wi_pos">嵌入 · ${label} · 深度 ${depth}</span><span class="rs_wi_etok"></span>${wiLightHtml(entry)}</summary>
       <div class="rs_wi_meta_row"><label>位置 <select class="text_pole rs_wi_position">${options}</select></label>
       <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label></div>
       <label>关键词<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('，'))}</textarea></label>
@@ -2853,7 +2853,53 @@ async function wiTokFill(book) {
     const ns = await Promise.all(entries.map(e => Promise.resolve(count(String(e.content || ''))).catch(() => 0)));
     if (state.target?.kind !== 'world' || state.target.book !== book) return;
     const sum = keep => entries.reduce((a, e, i) => a + (keep(e) ? Number(ns[i]) || 0 : 0), 0);
-    $('#rs_panel .rs_wi_tok').text(entries.length ? `共 ${sum(() => true).toLocaleString()} token（启用 ${sum(e => !e.disable).toLocaleString()}）` : '');
+    const green = sum(e => !e.disable && !e.constant && !e.vectorized);
+    $('#rs_panel .rs_wi_tok').text(entries.length ? `${sum(() => true).toLocaleString()} token（启用 ${sum(e => !e.disable).toLocaleString()}，绿灯 ${green.toLocaleString()}）` : '');
+}
+
+function wiLightHtml(entry) {
+    const [cls, name] = entry.constant ? ['rs_blue', '蓝灯'] : entry.vectorized ? ['rs_vec', '向量'] : ['rs_green', '绿灯'];
+    return `<button type="button" class="rs_wi_light ${cls}" title="点一下切换蓝灯和绿灯"><i></i>${name}</button>`;
+}
+
+async function toggleWorldLight() {
+    const t = state.target;
+    if (t?.kind !== 'world' || t.uid === undefined) return;
+    const c = ctx();
+    const fresh = await c.loadWorldInfo(t.book);
+    const entry = fresh?.entries?.[t.uid];
+    if (!entry) return toastr.error('这个条目已经不存在了');
+    entry.constant = !entry.constant;
+    entry.vectorized = false;
+    if (await c.saveWorldInfo(t.book, fresh, true) === false) return toastr.error('保存世界书失败');
+    try { c.reloadWorldInfoEditor?.(t.book, false); } catch { }
+    $('#rs_panel .rs_wi_light').replaceWith(wiLightHtml(entry));
+    if (!entry.constant && !(entry.key || []).length) toastr.info('改成绿灯了。这个条目还没有关键词，填了才会触发');
+    wiTokFill(t.book);
+}
+
+let bodyTokTimer = 0;
+function bodyTok() {
+    clearTimeout(bodyTokTimer);
+    bodyTokTimer = setTimeout(async () => {
+        const kind = state.target?.kind;
+        const $el = $(kind === 'world' ? '#rs_panel .rs_wi_etok' : '#rs_panel .rs_body_tok');
+        $('#rs_panel .rs_body_tok').toggle(kind === 'char' || kind === 'persona');
+        if (!['char', 'persona', 'world'].includes(kind) || !$el.length) return;
+        const text = bodyEl()?.value ?? '';
+        const count = ctx().getTokenCountAsync || (t => Promise.resolve(Math.ceil(t.length / 2)));
+        const n = await Promise.resolve(count(text)).catch(() => null);
+        if (n === null || bodyEl()?.value !== text) return;
+        $el.text(`${Number(n).toLocaleString()} token`);
+    }, 250);
+}
+
+function quickFlat() {
+    const flat = ['char', 'persona', 'world'].includes(state.target?.kind);
+    const box = $('#rs_panel .rs_editor_tools[data-field=".rs_body_text"] .rs_quick_tools')[0];
+    if (!box || box.classList.contains('rs_flat') === flat) return;
+    box.classList.toggle('rs_flat', flat);
+    box.open = flat;
 }
 
 function wiBookPick(options, label) {
@@ -3137,6 +3183,8 @@ function renderBack() {
 
     const kind = state.target?.kind;
     $('#rs_panel .rs_io_more').toggle(kind === 'char' || kind === 'persona');
+    quickFlat();
+    bodyTok();
     const original = state.target?.original ?? state.target?.initial ?? text;
     const changed = original !== text;
     $('#rs_panel .rs_body_changes').toggle(changed).attr('aria-pressed', String(state.showChanges && changed))
@@ -3718,7 +3766,7 @@ function ensureShell() {
       <div class="rs_bodyonly" title="只编辑正文 / 编辑全文"></div>
 
       <div class="rs_bar_spacer"></div>
-      <div class="rs_icon rs_io_more fa-solid fa-file-export" title="新建、导入、导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
+      <span class="rs_body_tok" style="display:none"></span><div class="rs_icon rs_io_more fa-solid fa-file-export" title="新建、导入、导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
       <div class="rs_icon rs_lib_btn fa-solid fa-box-archive" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤回"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="重做"></div>
@@ -13417,6 +13465,10 @@ function bindPanelEvents() {
             toastr.info(byDepth ? '条目按深度排了' : '条目回到原顺序');
             ctx().saveSettingsDebounced();
         })
+        .on('click', '#rs_panel .rs_wi_light', function (e) {
+            e.preventDefault();
+            toggleWorldLight();
+        })
         .on('click', '#rs_panel .rs_wi_meta_save', async function () {
             const target = state.target;
             if (target?.kind !== 'world') return;
@@ -13434,7 +13486,7 @@ function bindPanelEvents() {
                 if (!entry) return toastr.error('找不到这个条目');
                 Object.assign(entry, { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') });
                 if (!await pzWriteWorld(target.book, data)) return;
-                fields.find('summary').text('嵌入 · ' + GEN_WI_POS[position] + ' · 深度 ' + depth);
+                fields.find('.rs_wi_pos').text('嵌入 · ' + GEN_WI_POS[position] + ' · 深度 ' + depth);
                 if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '')
                     .text(wiName(entry) + (entry.disable ? '（已禁用）' : ''));
                 toastr.success('条目设置已保存');
