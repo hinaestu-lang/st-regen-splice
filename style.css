@@ -3485,13 +3485,6 @@ body > #rs_cp {
 #rs_panel .rs_pz_row.rs_pz_off:has(.rs_changed) .rs_pz_main {
     opacity: .8;
 }
-#rs_panel .rs_body_removed {
-    flex: none;
-    padding: 2px 12px;
-    max-height: 28%;
-    overflow: auto;
-}
-#rs_panel .rs_body_removed[hidden] { display: none; }
 #rs_panel .rs_wi_scheme:not([hidden]) {
     display: flex;
     flex-wrap: wrap;
@@ -4092,33 +4085,6 @@ body > #rs_cp {
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
 }
-
-#rs_panel .rs_note_list > summary {
-    cursor: pointer;
-    font-size: 12px;
-    opacity: .8;
-    padding: 4px 0;
-}
-
-#rs_panel .rs_del_item {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    cursor: pointer;
-}
-
-#rs_panel .rs_note_tag {
-    flex: none;
-    padding: 0 5px;
-    border-radius: 8px;
-    color: #fff;
-    font-size: 11px;
-    line-height: 1.6;
-}
-
-#rs_panel .rs_note_del { background: #d9534f; }
-#rs_panel .rs_note_mod { background: #d98a2b; }
-#rs_panel .rs_note_add { background: #4a9a5b; }
 
 #rs_panel > #rs_note {
     display: block !important;

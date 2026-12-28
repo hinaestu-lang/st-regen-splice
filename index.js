@@ -3191,10 +3191,6 @@ function renderBack() {
         .text('改动').toggleClass('rs_on', !!state.showChanges).attr('title', state.showChanges ? '正在标出改动，点一下不标' : '点一下标出改了哪里');
     const notes = changed && state.showChanges && !find?.length ? changeNotes(original, text) : { ranges: [], dels: [] };
     const dels = notes.dels;
-    const $removed = $('#rs_panel .rs_body_removed');
-    const delHtml = noteListHtml(notes, text);
-    $removed.prop('hidden', !delHtml);
-    if ($removed.data('h') !== delHtml) $removed.data('h', delHtml).html(delHtml);
     const ranges = find?.length ? find : notes.ranges;
     const cls = find?.length ? 'rs_find' : 'rs_changed';
     const caret = state.caret ? Math.min(state.caret.s, text.length) : text.length;
@@ -3773,7 +3769,6 @@ function ensureShell() {
       <div class="rs_icon rs_ver_add fa-solid fa-bookmark" title="存为版本"></div>
       <div class="menu_button rs_save">保存</div>
     </div>
-    <div class="rs_body_removed" hidden></div>
     <div class="rs_lib_box" style="display:none">
       <div class="rs_lib_head">
         <input type="text" class="rs_lib_q" placeholder="搜素材">
@@ -3987,7 +3982,6 @@ function showTarget(t) {
     state.showChanges = true;
     $('#rs_panel .rs_wi_depth').remove();
     $('#rs_panel').removeClass('rs_ref_open');
-    $('#rs_panel .rs_body_removed').prop('hidden', true).removeData('h').empty();
     $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
     $('#rs_panel .rs_find_box, #rs_panel .rs_lib_box').hide();
     $('#rs_panel .rs_find_btn, #rs_panel .rs_lib_btn').removeClass('rs_on');
@@ -6220,16 +6214,6 @@ function changeNotes(before, after) {
     return { ranges, dels };
 }
 
-function noteListHtml(notes, text) {
-    const items = [
-        ...notes.ranges.map(([s, e, h, o]) => ({ at: s, h, old: o, now: text.slice(s, e) })),
-        ...notes.dels.map(d => ({ at: d.at, h: d.h, old: d.text, now: '' })),
-    ].filter(x => x.old.trim() || x.now.trim()).sort((x, y) => x.at - y.at);
-    if (!items.length) return '';
-    const cut = t => escapeHtml(t.length > 60 ? t.slice(0, 60) + '…' : t).replace(/\n/g, '↵');
-    return `<details class="rs_note_list"${state.noteListOpen ? ' open' : ''}><summary>改了 ${items.length} 处 · 点文里标出的地方看批注</summary>${items.map(x => `<div class="rs_pz_dl rs_del_item" data-h="${x.h}"><b class="rs_note_tag rs_note_${!x.now ? 'del' : x.old.trim() ? 'mod' : 'add'}">${!x.now ? '删' : x.old.trim() ? '改' : '加'}</b><span>${x.old.trim() ? `<s>${cut(x.old)}</s>` : ''}${x.old.trim() && x.now ? ' → ' : ''}${x.now ? `<mark class="rs_changed">${cut(x.now)}</mark>` : ''}</span></div>`).join('')}</details>`;
-}
-
 function noteBox(field) {
     return field?.parentElement?.querySelector('.rs_body_back, .rs_pz_text_marks');
 }
@@ -6387,18 +6371,6 @@ function delSlide(d, text) {
         if (good(at, t)) return { at, text: t };
     }
     return d;
-}
-
-function delJump(h) {
-    renderBack();
-    const ta = bodyEl();
-    const back = $('#rs_panel .rs_body_back')[0];
-    const mark = back?.querySelector(`[data-h="${h}"]`);
-    if (!ta || !mark) return;
-    const top = mark.getBoundingClientRect().top - back.getBoundingClientRect().top + back.scrollTop;
-    ta.scrollTop = Math.max(0, top - ta.clientHeight / 3);
-    syncBackScroll();
-    noteShow(mark);
 }
 
 function pzPrompt(id) {
@@ -13528,8 +13500,6 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_pz_libnew', () => pzLibNew())
         .on('click', '#rs_panel .rs_shelf_open', function () { shelfOpen(this.dataset.kind); })
         .on('click', '#rs_panel .rs_io_more', () => ioMore(state.target?.kind))
-        .on('click', '#rs_panel .rs_del_item', function () { delJump(this.dataset.h); })
-        .on('click', '#rs_panel .rs_note_list > summary', function () { state.noteListOpen = !this.parentElement.open; })
         .on('touchstart', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
             const t = e.originalEvent.touches[0];
             noteTouch = t ? { x: t.clientX, y: t.clientY } : null;
