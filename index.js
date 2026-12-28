@@ -6089,7 +6089,7 @@ function changedCharacters(before, after, offset) {
     }
     if (endB === start) return [];
     if (endA === start) return [[offset, offset + B.slice(start, endB).join('').length]];
-    if ((endA - start) * (endB - start) > PZ_CHAR_MAX) return [];
+    if ((endA - start) * (endB - start) > PZ_CHAR_MAX) return [[offset, offset + B.slice(start, endB).join('').length]];
     const ranges = [];
     for (const [op, , pos] of pzLcs(A.slice(start, endA), B.slice(start, endB))) {
         if (op === '-') continue;
@@ -6209,6 +6209,7 @@ function noteHit(field, x, y) {
 let noteTouch = null;
 let noteSkip = 0;
 let noteWas = null;
+let noteEditing = false;
 document.addEventListener('scroll', e => {
     const n = document.getElementById('rs_note');
     if (n && !n.contains(e.target)) noteHide();
@@ -13474,7 +13475,7 @@ function bindPanelEvents() {
         })
         .on('touchend', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
             const t = e.originalEvent.changedTouches[0];
-            if (!t || !noteTouch || Math.hypot(t.clientX - noteTouch.x, t.clientY - noteTouch.y) > 10) return;
+            if (noteEditing || !t || !noteTouch || Math.hypot(t.clientX - noteTouch.x, t.clientY - noteTouch.y) > 10) return;
             const el = noteHit(this, t.clientX, t.clientY);
             if (!el) return;
             if (noteWas === el.dataset.h) {
@@ -13487,13 +13488,14 @@ function bindPanelEvents() {
             noteShow(el);
         })
         .on('click', '#rs_panel .rs_body_text, #rs_panel .rs_pz_ct', function (e) {
-            if (Date.now() - noteSkip < 700) return;
+            if (noteEditing || Date.now() - noteSkip < 700) return;
             const el = noteHit(this, e.clientX, e.clientY);
             if (el && noteWas === el.dataset.h) noteWas = null;
             else if (el) noteShow(el);
         })
         .on('pointerdown', function (e) {
             if ($(e.target).closest('#rs_note').length) return;
+            noteEditing = e.target === document.activeElement;
             noteWas = $('#rs_panel > #rs_note').data('h') ?? null;
             noteHide();
         })
