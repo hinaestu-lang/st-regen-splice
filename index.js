@@ -2349,21 +2349,49 @@ async function worldTarget(book, uid) {
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon rs_wi_sort fa-solid fa-arrow-down-1-9${settings().wiByDepth ? ' rs_on' : ''}" title="${settings().wiByDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序'}"></span></div>${wiFields(entry)}`,
         book,
         uid: entry.uid,
-        save: async text => {
+        save: async function (text) {
+            const meta = this.metaDirty ? wiMetaRead() : null;
+            if (this.metaDirty && !meta) return false;
             const fresh = await ctx().loadWorldInfo(book);
             if (!fresh?.entries?.[entry.uid]) {
                 toastr.error('这个条目已经不存在了');
                 return false;
             }
-            fresh.entries[entry.uid].content = text;
+            Object.assign(fresh.entries[entry.uid], meta, { content: text });
             await ctx().saveWorldInfo(book, fresh, true);
             try { ctx().reloadWorldInfoEditor?.(book, false); } catch { }
+            if (meta) {
+                this.metaDirty = false;
+                wiMetaShow(fresh.entries[entry.uid]);
+            }
             await addSnaps(key, initial, text);
             toastr.success('世界书条目已保存');
             wiTokFill(book);
             return true;
         },
     });
+}
+
+function wiMetaRead() {
+    const fields = $('#rs_panel .rs_wi_fields');
+    const raw = fields.find('.rs_wi_depth').val();
+    const depth = Number(raw);
+    if (!raw || !Number.isInteger(depth) || depth < 0) {
+        toastr.warning('深度须为非负整数');
+        return null;
+    }
+    const position = Number(fields.find('.rs_wi_position').val());
+    const keys = selector => (String(fields.find(selector).val()).match(/(?:^|[,，\n])\s*(\/(?:\\.|[^/\n])+\/[dgimsuvy]*|[^,，\n]+)\s*/g) || [])
+        .map(value => value.replace(/^[,，\n]/, '').trim()).filter(Boolean);
+    return { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') };
+}
+
+function wiMetaShow(entry) {
+    const position = Number(entry.position ?? 0);
+    const depth = Number(entry.depth ?? 4);
+    $('#rs_panel .rs_wi_pos').text(`嵌入 · ${GEN_WI_POS[position] || '未知位置'} · 深度 ${depth}`);
+    $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '')
+        .text(wiName(entry) + (entry.disable ? '（已禁用）' : ''));
 }
 
 function wiFields(entry) {
@@ -2377,7 +2405,6 @@ function wiFields(entry) {
       <label>深度 <input class="text_pole rs_wi_depth" type="number" min="0" value="${depth}"></label></div>
       <label>关键词<textarea class="text_pole rs_wi_keys" rows="2">${escapeHtml((entry.key || []).join('，'))}</textarea></label>
       <label>辅助关键词<textarea class="text_pole rs_wi_secondary" rows="2">${escapeHtml((entry.keysecondary || []).join('，'))}</textarea></label>
-      <button type="button" class="menu_button rs_wi_meta_save">保存条目设置</button>
     </details>`;
 }
 
@@ -2440,7 +2467,7 @@ function wiSchemeControls(schemes, book) {
 }
 
 function wiHasSettingsEdits() {
-    return $('#rs_panel .rs_wi_fields :is(input,select,textarea)').filter(function () {
+    return $('#rs_panel .rs_wi_fields input, #rs_panel .rs_wi_fields select, #rs_panel .rs_wi_fields textarea').filter(function () {
         return this.matches('select') ? [...this.options].some(o => o.selected !== o.defaultSelected) : this.value !== this.defaultValue;
     }).length > 0;
 }
@@ -2896,10 +2923,18 @@ function bodyTok() {
 
 function quickFlat() {
     const flat = ['char', 'persona', 'world'].includes(state.target?.kind);
-    const box = $('#rs_panel .rs_editor_tools[data-field=".rs_body_text"] .rs_quick_tools')[0];
-    if (!box || box.classList.contains('rs_flat') === flat) return;
-    box.classList.toggle('rs_flat', flat);
-    box.open = flat;
+    const tools = $('#rs_panel .rs_editor_tools[data-field=".rs_body_text"]')[0];
+    if (!tools) return;
+    if (flat && !expandedEditor && document.activeElement?.tagName !== 'TEXTAREA') {
+        focusedEditor = bodyEl();
+        $('#rs_panel .rs_active_full').prop('hidden', false);
+    }
+    if (tools.classList.contains('rs_in_bar') === flat) return;
+    if (expandedEditor) shrinkEditor();
+    tools.classList.toggle('rs_in_bar', flat);
+    tools.querySelector('.rs_quick_tools').open = flat;
+    if (flat) $('#rs_panel .rs_save').parent().find('.rs_bar_spacer').before(tools);
+    else $('#rs_panel .rs_body_wrap').before(tools);
 }
 
 function wiBookPick(options, label) {
@@ -3710,7 +3745,7 @@ const isDirty = () => {
     if (t.kind === 'css') return bzDirty();
     if (t.kind === 'tree') return !!t.dirty;
     if (t.kind === 'set' || t.kind === 'bin' || t.kind === 'fav' || t.kind === 'gen' || t.kind === 'api' || t.kind === 'ext' || t.kind === 'toc' || t.kind === 'home' || t.kind === 'cut') return false;
-    return !!bodyEl() && bodyEl().value !== t.initial;
+    return !!t.metaDirty || (!!bodyEl() && bodyEl().value !== t.initial);
 };
 
 const PANEL_LABELS = {
@@ -3754,7 +3789,7 @@ function ensureShell() {
       <div class="rs_icon rs_use fa-solid fa-repeat" title="整篇换成这一版"></div>
       <button type="button" class="rs_plain_action rs_ver_del" title="删除所选存档">删存档</button>
       <div class="rs_icon rs_snap_clear fa-solid fa-broom" title="清空全部存档"></div>
-      <select class="rs_ref text_pole"></select>
+      <button type="button" class="rs_ref_open_list text_pole"><span></span><i class="fa-solid fa-chevron-down"></i></button><select class="rs_ref" hidden></select>
     </div>
     <div class="rs_ref_pane"></div>
     <div class="rs_grip rs_ref_grip"><span></span></div>
@@ -4084,10 +4119,39 @@ function fillRefSelect(idx) {
     $('#rs_panel .rs_ref').html(html).val(String(idx));
 }
 
+function refSheet() {
+    const t = state.target;
+    if (!t?.refs.length) return;
+    $('#rs_menu').remove();
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>参考</b></div></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">取消</div></div></div>');
+    $m.find('.rs_wi_glist').html(t.refs.map((r, i) => {
+        const del = r.verId || r.snapIdx !== undefined || r.swipe !== undefined;
+        return `<div class="rs_pz_row rs_wi_grow rs_ref_row${i === state.ref ? ' rs_on' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(r.group ? `${r.group} · ${r.label}` : r.label)}</div></div>${del ? '<button type="button" class="rs_icon rs_ref_del fa-solid fa-trash-can" title="删除" aria-label="删除"></button>' : ''}</div>`;
+    }).join(''));
+    const pick = i => $('#rs_panel .rs_ref').val(String(i)).trigger('change');
+    $m.on('click', '.rs_ref_row', async function (e) {
+        const i = Number(this.dataset.i);
+        const del = $(e.target).closest('.rs_ref_del').length;
+        const top = $m.find('.rs_wi_glist').scrollTop();
+        $m.remove();
+        if (state.target !== t) return;
+        pick(i);
+        if (!del) return;
+        await deleteVersion();
+        if (state.target !== t) return;
+        refSheet();
+        $('#rs_menu .rs_wi_glist').scrollTop(top);
+    });
+    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $('#rs_panel').append($m);
+}
+
 function updateRefButtons() {
     const t = state.target;
     const r = t?.refs[state.ref];
     const label = r?.snapIdx !== undefined ? '删存档' : '删版本';
+    $('#rs_panel .rs_ref_open_list span').text(r?.label ?? '');
     $('#rs_panel .rs_ver_del').toggle(!!r && (!!r.verId || r.snapIdx !== undefined || r.swipe !== undefined)).text(label);
     $('#rs_panel .rs_snap_clear').toggle(!!t?.refs.some(x => x.snapIdx !== undefined));
 }
@@ -4462,7 +4526,7 @@ async function onSave() {
     if (!t || saving) return;
     const text = String(bodyEl().value);
     if (t.empty) return;
-    if (text === t.initial) {
+    if (text === t.initial && !t.metaDirty) {
         toastr.info('没有改动');
         return;
     }
@@ -13311,13 +13375,15 @@ function quickInsert(selector, values, summary = '快捷插入') {
         if (!groups.has(group)) groups.set(group, []);
         groups.get(group).push(`<option value="${encodeURIComponent(value)}">${escapeHtml(label)}</option>`);
     }
-    const menus = [...groups].map(([label, options]) => `<select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select>`);
+    const icons = { '符号与变量': 'fa-quote-right', Markdown: 'fa-hashtag', YAML: 'fa-list-ul' };
+    const menus = [...groups].map(([label, options]) => `<span class="rs_qi" title="${label}"><i class="fa-solid ${icons[label] || 'fa-plus'}"></i><select class="text_pole rs_quick_format" aria-label="${label}"><option value="">${label}</option>${options.join('')}</select></span>`);
     return `<div class="rs_editor_tools" data-field="${escapeHtml(selector)}"><details class="rs_quick_tools"><summary>${summary}</summary><div class="rs_quick_choices">${menus.join('')}</div></details><button type="button" class="rs_icon rs_editor_full fa-solid fa-expand" aria-pressed="false" title="放大" aria-label="放大"></button></div>`;
 }
 
 function quickField(control) {
     const tools = control.closest('.rs_editor_tools');
     if (!tools) return null;
+    if (tools.classList.contains('rs_in_bar')) return bodyEl();
     const head = tools.closest('.rs_pz_edit_head');
     if (head) return head.nextElementSibling?.querySelector(tools.dataset.field) || null;
     for (let el = tools.nextElementSibling; el; el = el.nextElementSibling) {
@@ -13409,7 +13475,7 @@ function bindPanelEvents() {
         .on('focusin', '#rs_panel textarea', function () {
             if (expandedEditor || this.readOnly || this.disabled) return;
             focusedEditor = this;
-            const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => quickField(tools) === this);
+            const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => !tools.classList.contains('rs_in_bar') && quickField(tools) === this);
             $('#rs_panel .rs_active_full').prop('hidden', hasLocal);
         })
         .on('change', '#rs_panel .rs_quick_format', function () {
@@ -13441,31 +13507,10 @@ function bindPanelEvents() {
             e.preventDefault();
             toggleWorldLight();
         })
-        .on('click', '#rs_panel .rs_wi_meta_save', async function () {
-            const target = state.target;
-            if (target?.kind !== 'world') return;
-            const fields = $(this).closest('.rs_wi_fields');
-            const raw = fields.find('.rs_wi_depth').val();
-            const depth = Number(raw);
-            if (!raw || !Number.isInteger(depth) || depth < 0) return toastr.warning('深度须为非负整数');
-            const position = Number(fields.find('.rs_wi_position').val());
-            const keys = selector => (String(fields.find(selector).val()).match(/(?:^|[,，\n])\s*(\/(?:\\.|[^/\n])+\/[dgimsuvy]*|[^,，\n]+)\s*/g) || [])
-                .map(value => value.replace(/^[,，\n]/, '').trim()).filter(Boolean);
-            this.disabled = true;
-            try {
-                const data = structuredClone(await ctx().loadWorldInfo(target.book));
-                const entry = data?.entries?.[target.uid];
-                if (!entry) return toastr.error('找不到这个条目');
-                Object.assign(entry, { position, depth, key: keys('.rs_wi_keys'), keysecondary: keys('.rs_wi_secondary') });
-                if (!await pzWriteWorld(target.book, data)) return;
-                fields.find('.rs_wi_pos').text('嵌入 · ' + GEN_WI_POS[position] + ' · 深度 ' + depth);
-                if (state.target === target) $('#rs_panel [data-pick="entry"] option:selected').attr('data-depth', position === 4 ? depth : '')
-                    .text(wiName(entry) + (entry.disable ? '（已禁用）' : ''));
-                toastr.success('条目设置已保存');
-            } catch (error) {
-                console.error(error);
-                toastr.error('保存条目设置失败');
-            } finally { this.disabled = false; }
+        .on('input change', '#rs_panel .rs_wi_fields input, #rs_panel .rs_wi_fields select, #rs_panel .rs_wi_fields textarea', function () {
+            if (state.target?.kind !== 'world') return;
+            state.target.metaDirty = true;
+            if (!saving) $('#rs_panel .rs_save').text(state.target.saveLabel);
         })
         .on('change', '#rs_panel .rs_pz_rule', function () {
             const box = this.closest('.rs_pz_rules');
@@ -14401,6 +14446,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_wfind_row', function () { wfindGo(this); })
         .on('click', '#rs_panel .rs_ver_add', saveAsVersion)
         .on('click', '#rs_panel .rs_ver_del', deleteVersion)
+        .on('click', '#rs_panel .rs_ref_open_list', refSheet)
         .on('click', '#rs_panel .rs_snap_clear', clearSnaps)
         .on('click', '#rs_panel .rs_use', useRefWhole)
         .on('click', '#rs_panel .rs_s', function (e) {
