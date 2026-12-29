@@ -9273,6 +9273,111 @@ async function tyUploadImage(file, input) {
     }
 }
 
+const TY_WHERE = [
+    [/\.mes_reasoning/, '思维链'],
+    [/(?:\.mes_text|\.mes)\b[^,]*[\s>]q\b|(?:^|[\s>])q(?![-\w])/, '引号对话'],
+    [/(?:^|[\s>])(?:em|i)(?![-\w])/, '斜体'],
+    [/(?:^|[\s>])(?:strong|b)(?![-\w])/, '加粗'],
+    [/(?:^|[\s>])(?:u)(?![-\w])/, '下划线文字'],
+    [/(?:^|[\s>])h[1-6](?![-\w])/, '标题'],
+    [/blockquote/, '引用块'],
+    [/(?:^|[\s>.])(?:pre|code)(?![-\w])|\.hljs/, '代码块'],
+    [/(?:^|[\s>])hr(?![-\w])/, '分隔线'],
+    [/(?:^|[\s>])a(?![-\w])/, '链接'],
+    [/(?:^|[\s>])(?:table|td|th)(?![-\w])/, '表格'],
+    [/\.name_text|\.ch_name/, '名字'],
+    [/\.avatar/, '头像'],
+    [/\.mesIDDisplay/, '楼层号'],
+    [/\.mes_timer/, '生成用时'],
+    [/\.tokenCounterDisplay/, 'token 数'],
+    [/\.timestamp/, '时间'],
+    [/\.mes_buttons|\.mes_button|\.extraMesButtons|\.mes_edit/, '楼层按钮'],
+    [/\.swipe/, '左右切换箭头'],
+    [/\.mes_text/, '正文'],
+    [/\.last_mes/, '最后一楼'],
+    [/\.mes_block|\.mes(?![-\w])/, '楼层气泡'],
+    [/#send_textarea/, '输入框'],
+    [/#send_form|#form_sheld|#send_but|#options_button|#leftSendForm|#rightSendForm/, '输入栏'],
+    [/#top-bar|#top-settings-holder|\.drawer-icon|\.drawer-toggle/, '顶栏'],
+    [/\.drawer-content|#left-nav-panel|#right-nav-panel/, '侧栏面板'],
+    [/#chat(?![-\w])/, '聊天区'],
+    [/#sheld/, '聊天窗口'],
+    [/#bg1|#bg_custom/, '背景图'],
+    [/\.popup|dialog/, '弹窗'],
+    [/scrollbar/, '滚动条'],
+    [/#toast|\.toast/, '提示气泡'],
+    [/\.menu_button|(?:^|[\s>])button(?![-\w])/, '按钮'],
+    [/text_pole|(?:^|[\s>])(?:input|textarea|select)(?![-\w])/, '输入控件'],
+    [/^(?:body|html)(?![-\w])/, '整个页面'],
+];
+
+function tyWhere(sel) {
+    const parts = String(sel).split(',').map(part => {
+        const who = /is_user=["']?true/.test(part) ? 'u 的' : /is_user=["']?false/.test(part) ? '角色的' : '';
+        const hit = TY_WHERE.find(([re]) => re.test(part.trim()));
+        const name = hit ? hit[1] : part.trim().split(/\s*[\s>+~]\s*/).pop().slice(0, 24);
+        return who + name;
+    });
+    const list = [...new Set(parts)];
+    return list.slice(0, 2).join('、') + (list.length > 2 ? '等' : '');
+}
+
+function tyPaintName(name) {
+    const n = String(name).toLowerCase();
+    if (/shadow/.test(n)) return '阴影';
+    if (/border|outline/.test(n)) return '边框';
+    if (/background/.test(n)) return '底色';
+    if (/(^|-)color$|text-fill/.test(n)) return /caret/.test(n) ? '光标' : '字色';
+    return name;
+}
+
+function tyUses(decls) {
+    const all = bz.blocks.flatMap(block => bzDeclsIn(block, block.text, 0, '', [], true));
+    const seen = new Map();
+    for (const d of decls) {
+        const users = d.name.startsWith('--') ? all.filter(x => x.value.includes(`var(${d.name})`) || x.value.includes(`var(${d.name},`)) : [];
+        for (const x of users.length ? users : [d]) {
+            const label = x.name.startsWith('--') ? `变量 ${x.name}` : `${tyWhere(x.sel)} · ${tyPaintName(x.name)}`;
+            if (!seen.has(label)) seen.set(label, x.sel);
+        }
+    }
+    const labels = [...seen.keys()];
+    return { text: labels.slice(0, 3).join('／') + (labels.length > 3 ? ` 等 ${labels.length} 处` : ''), sels: [...new Set(seen.values())].join(', ') };
+}
+
+function tyPeekButton(sels) {
+    return `<button type="button" class="rs_icon rs_ty_peek fa-solid fa-eye" data-sel="${escapeHtml(sels)}" title="在页面上看位置" aria-label="在页面上看位置"></button>`;
+}
+
+function tyPeek(sels) {
+    const found = new Set();
+    for (const part of String(sels).replace(/ → /g, ' ').replace(/&/g, '').split(/,(?![^(]*\))/)) {
+        let css = part.replace(/::[-\w]+(\([^)]*\))?|:(?:hover|focus-visible|focus-within|focus|active|visited|before|after)(?![-\w])/g, '').trim();
+        if (!css || /[>+~]$/.test(css)) css += ' *';
+        try { document.querySelectorAll(css).forEach(el => found.add(el)); } catch { }
+    }
+    const panel = document.getElementById('rs_panel');
+    const rects = [...found].filter(el => !el.closest('#rs_panel, #rs_ball') && el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false)
+        .map(el => el.getBoundingClientRect())
+        .filter(r => r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)
+        .slice(0, 40);
+    if (!rects.length) return toastr.info('现在的页面上看不到它，可能在没打开的菜单里');
+    let root = panel;
+    while (root.parentElement && root.parentElement !== document.body && root.parentElement !== document.documentElement) root = root.parentElement;
+    root.classList.add('rs_peeking');
+    const marks = rects.map(r => {
+        const mark = document.createElement('div');
+        mark.className = 'rs_peek_mark';
+        Object.assign(mark.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+        document.body.append(mark);
+        return mark;
+    });
+    setTimeout(() => {
+        root.classList.remove('rs_peeking');
+        marks.forEach(mark => mark.remove());
+    }, 2500);
+}
+
 function tyCssHits(block) {
     const color = [];
     const image = [];
@@ -9285,14 +9390,14 @@ function tyCssHits(block) {
             if (!/^--|background|image|mask|list-style|border|content|cursor/i.test(name)) continue;
             if (/\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)/i.test(url)) continue;
             if (!/^data:image\/[a-z0-9.+-]+[;,]/i.test(url) && !tyImageUrl(url)) continue;
-            image.push({ s: url, i: vs + match.index + match[0].indexOf(url, 4) });
+            image.push({ s: url, i: vs + match.index + match[0].indexOf(url, 4), d: decl });
         }
         const paint = value.replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi, item => ' '.repeat(item.length));
-        color.push(...rtColorHits(paint).map(hit => ({ s: hit.s, i: vs + hit.i })));
+        color.push(...rtColorHits(paint).map(hit => ({ s: hit.s, i: vs + hit.i, d: decl })));
         const literal = paint.trim();
         if (/(?:^|-)color$/.test(name) && /^[a-z]+$/i.test(literal) &&
             !/^(?:inherit|initial|unset|revert|currentcolor)$/i.test(literal)) {
-            color.push({ s: literal, i: vs + paint.indexOf(literal) });
+            color.push({ s: literal, i: vs + paint.indexOf(literal), d: decl });
         }
     }
     return { color, image };
@@ -9311,18 +9416,25 @@ function tyCssAssetsRender(box) {
         const rules = tyCssRuleRows(block, index, TY_INLINE_TEXT);
         if (!colors.length && !images.length && !rules) return '';
         const name = block.name + (block.off ? '（关闭）' : '');
-        const swatches = colors.map(group => '<button type="button" class="rs_rx_sw rs_ty_asset_color" data-value="' +
-            escapeHtml(group.s) + '" style="--c:' + escapeHtml(rtFormat('rgb', group.color)) + '" title="' + escapeHtml(group.s) +
-            '" aria-label="调整颜色 ' + escapeHtml(group.s) + '"></button>').join('');
+        const uses = group => tyUses(group.ords.map(n => hits.color[n].d));
+        const swatches = colors.map(group => {
+            const use = uses(group);
+            return '<div class="rs_ty_color_row"><button type="button" class="rs_rx_sw rs_ty_asset_color" data-value="' +
+                escapeHtml(group.s) + '" style="--c:' + escapeHtml(rtFormat('rgb', group.color)) + '" title="' + escapeHtml(group.s) +
+                '" aria-label="调整颜色 ' + escapeHtml(group.s) + '"></button><span>' + escapeHtml(use.text) + '</span>' + tyPeekButton(use.sels) + '</div>';
+        }).join('');
+        const dots = colors.map(group => '<i style="background:' + escapeHtml(rtFormat('rgb', group.color)) + '"></i>').join('');
+        const where = [...new Set([...hits.color, ...hits.image].map(hit => hit.d.name.startsWith('--') ? '变量' : tyWhere(hit.d.sel)))];
         const thumbnails = images.map((group, i) => '<div class="rs_rx_irow rs_ty_asset_image" data-i="' + i + '">' +
+            '<div class="rs_ty_color_row"><span>' + escapeHtml(tyUses(group.ords.map(n => hits.image[n].d)).text) + '</span>' + tyPeekButton(tyUses(group.ords.map(n => hits.image[n].d)).sels) + '</div>' +
             '<img class="rs_rx_ithumb" loading="lazy" referrerpolicy="no-referrer" alt="CSS 图片预览" src="' + escapeHtml(group.s) + '">' +
             '<input type="text" inputmode="url" aria-label="替换 CSS 图片链接" class="rs_rx_iu" placeholder="粘贴新图片链接" value="' +
             escapeHtml(group.s.startsWith('data:') ? '' : group.s) + '">' +
             '<button type="button" class="rs_plain_action rs_ty_asset_link">换链接</button>' +
             '<button type="button" class="rs_plain_action rs_ty_asset_upload">传图片</button><input type="file" class="rs_ty_asset_file" accept="image/*" hidden></div>').join('');
         return '<details class="rs_ty_asset_block" data-block="' + index + '"' + (open.has(String(index)) ? ' open' : '') + '><summary>' + escapeHtml(name) + ' · ' +
-            [colors.length ? colors.length + ' 色' : '', images.length ? images.length + ' 图' : '', rules ? '文字样式' : ''].filter(Boolean).join(' · ') +
-            '</summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + rules + '</details>';
+            [where.slice(0, 3).join('、'), images.length ? images.length + ' 图' : '', rules ? '文字样式' : ''].filter(Boolean).map(escapeHtml).join(' · ') +
+            '<span class="rs_ty_dots">' + dots + '</span></summary>' + (swatches ? '<div class="rs_ty_asset_swatches">' + swatches + '</div>' : '') + thumbnails + rules + '</details>';
     };
     const groups = bzSections(bzGroups()).map(sec => {
         const rows = sec.list.flatMap(g => g.list).map(block => entry(block, bz.blocks.indexOf(block))).filter(Boolean);
@@ -9400,7 +9512,7 @@ function tyCssRuleRows(block, index, properties, matches = () => true) {
         if (!label || !matches(d)) return '';
         const location = [d.at, d.sel].filter(Boolean).join(' · ');
         return `<div class="rs_ty_rule" data-block="${index}" data-order="${order}" data-property="${property}">
-  <div class="rs_ty_rule_title"><b>${label}</b><code title="${escapeHtml(location)}">${escapeHtml(location)}</code></div>
+  <div class="rs_ty_rule_title"><b>${escapeHtml(tyWhere(d.sel))} · ${label}</b><code title="${escapeHtml(location)}">${escapeHtml(location)}</code>${tyPeekButton(d.sel)}</div>
   <div class="rs_ty_rule_edit"><input type="text" class="rs_ty_rule_value" aria-label="${label}" value="${escapeHtml(d.value)}"><button type="button" class="rs_plain_action rs_ty_rule_apply">应用</button></div>
   <div class="rs_ty_rule_preview">雨停了，街灯亮了。 Aa 123</div>
 </div>`;
@@ -9743,10 +9855,10 @@ function rangeDrag(e) {
     const max = Number(el.max || 100);
     const step = Number(el.step) || 1;
     const box = el.getBoundingClientRect();
-    let raf = 0;
+    let timer = 0;
     let fire = false;
     const flush = () => {
-        raf = 0;
+        timer = 0;
         if (!fire) return;
         fire = false;
         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -9757,13 +9869,13 @@ function rangeDrag(e) {
         if (Number(el.value) === v) return;
         el.value = String(+v.toFixed(6));
         fire = true;
-        if (!raf) raf = requestAnimationFrame(flush);
+        if (!timer) timer = setTimeout(flush, 60);
     };
     set(e.clientX);
     try { el.setPointerCapture(e.pointerId); } catch { }
     const move = ev => set(ev.clientX);
     const up = () => {
-        cancelAnimationFrame(raf);
+        clearTimeout(timer);
         flush();
         el.removeEventListener('pointermove', move);
         el.removeEventListener('pointerup', up);
@@ -13462,6 +13574,11 @@ function toggleEditorSize(field, button) {
 }
 
 function bindPanelEvents() {
+    for (const type of ['touchstart', 'touchmove', 'touchend']) {
+        window.addEventListener(type, event => {
+            if (event.target.matches?.('#rs_panel input[type="range"]')) event.stopPropagation();
+        }, { capture: true, passive: true });
+    }
     document.addEventListener('toggle', event => {
         if (event.target.matches?.('#rs_panel .rs_ty_assets') && !event.target.querySelector('.rs_ty_asset_list')?.childElementCount) {
             tyCssAssetsRender(event.target);
@@ -14021,6 +14138,7 @@ function bindPanelEvents() {
             bzRender();
         })
         .on('click', '#rs_panel .rs_ty_asset_color', function () { tyCssAssetColor(this); })
+        .on('click', '#rs_panel .rs_ty_peek', function () { tyPeek(this.dataset.sel); })
         .on('click', '#rs_panel .rs_ty_asset_link', function () {
             const input = this.closest('.rs_ty_asset_image').querySelector('.rs_rx_iu');
             const url = tyImageUrl(input.value);
