@@ -6082,7 +6082,6 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     box-sizing: border-box;
     border: 2px solid #ff2d55;
     border-radius: 4px;
-    background: rgba(255, 45, 85, 0.15);
     pointer-events: none;
 }
 #rs_panel input[type="range"] {
