@@ -5954,7 +5954,10 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     gap: 0;
     padding: 0;
 }
-#rs_panel .rs_in_bar .rs_quick_tools { flex: none; }
+#rs_panel .rs_in_bar .rs_quick_tools {
+    flex: 0 1 auto;
+    min-width: 0;
+}
 #rs_panel .rs_in_bar .rs_quick_tools > summary { display: none; }
 #rs_panel .rs_in_bar .rs_quick_choices {
     gap: 0;
@@ -5965,7 +5968,8 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     position: relative;
     display: grid;
     place-items: center;
-    width: 22px;
+    flex: 0 1 22px;
+    min-width: 17px;
     height: 32px;
 }
 #rs_panel .rs_in_bar .rs_qi > i { display: block; }
@@ -5981,7 +5985,10 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     font-size: 16px;
 }
 #rs_panel .rs_editor_tools.rs_in_bar > .rs_editor_full {
-    display: none;
+    flex: 0 1 22px;
+    min-width: 17px;
+    width: 22px;
+    padding-inline: 0;
 }
 #rs_panel .rs_bar:has(> .rs_in_bar) {
     flex-wrap: nowrap;
@@ -5993,6 +6000,11 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     min-width: 0;
 }
 #rs_panel .rs_bar:has(> .rs_in_bar) > * { flex-shrink: 0; }
+#rs_panel .rs_bar:has(> .rs_in_bar) > :is(.rs_editor_tools, .rs_icon) {
+    flex-shrink: 1;
+    min-width: 17px;
+}
+#rs_panel .rs_bar:has(> .rs_in_bar) > .rs_editor_tools { min-width: 0; }
 #rs_panel .rs_bar:has(> .rs_in_bar) > .rs_icon {
     width: 22px;
     padding-inline: 0;

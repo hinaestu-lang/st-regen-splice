@@ -2925,10 +2925,6 @@ function quickFlat() {
     const flat = ['char', 'persona', 'world'].includes(state.target?.kind);
     const tools = $('#rs_panel .rs_editor_tools[data-field=".rs_body_text"]')[0];
     if (!tools) return;
-    if (flat && !expandedEditor && document.activeElement?.tagName !== 'TEXTAREA') {
-        focusedEditor = bodyEl();
-        $('#rs_panel .rs_active_full').prop('hidden', false);
-    }
     if (tools.classList.contains('rs_in_bar') === flat) return;
     if (expandedEditor) shrinkEditor();
     tools.classList.toggle('rs_in_bar', flat);
@@ -13475,7 +13471,7 @@ function bindPanelEvents() {
         .on('focusin', '#rs_panel textarea', function () {
             if (expandedEditor || this.readOnly || this.disabled) return;
             focusedEditor = this;
-            const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => !tools.classList.contains('rs_in_bar') && quickField(tools) === this);
+            const hasLocal = Array.from(document.querySelectorAll('#rs_panel .rs_editor_tools')).some(tools => quickField(tools) === this);
             $('#rs_panel .rs_active_full').prop('hidden', hasLocal);
         })
         .on('change', '#rs_panel .rs_quick_format', function () {
