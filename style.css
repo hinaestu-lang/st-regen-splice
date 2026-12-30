@@ -6148,3 +6148,10 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     border: 2px solid currentColor;
     border-radius: 4px;
 }
+#rs_panel .rs_bar:has(> .rs_in_bar) > .rs_bar_spacer { display: none; }
+#rs_panel .rs_bar:has(> .rs_in_bar) > .rs_icon { flex: 1 1 0; }
+#rs_panel .rs_bar:has(> .rs_in_bar) > .rs_editor_tools.rs_in_bar { flex: 4 1 0; }
+#rs_panel .rs_in_bar .rs_quick_tools { flex: 3 1 0; }
+#rs_panel .rs_in_bar .rs_quick_choices { display: flex; width: 100%; }
+#rs_panel .rs_in_bar .rs_qi { flex: 1 1 0; }
+#rs_panel .rs_editor_tools.rs_in_bar > .rs_editor_full { flex: 1 1 0; width: auto; }
