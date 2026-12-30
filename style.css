@@ -123,45 +123,9 @@
     color: var(--rs-accent);
 }
 
-#rs_panel .rs_icon.rs_lib_btn.rs_on {
-    opacity: 1;
-    color: var(--rs-accent);
-}
-
 #rs_panel .rs_lib_list {
     max-height: 32dvh;
     overflow-y: auto;
-}
-
-#rs_panel .rs_lib_item {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    padding: 8px 4px;
-    border-bottom: 1px solid var(--rs-line);
-}
-
-#rs_panel .rs_lib_main {
-    flex: 1;
-    min-width: 0;
-    cursor: pointer;
-}
-
-#rs_panel .rs_lib_main:active {
-    opacity: 0.6;
-}
-
-#rs_panel .rs_lib_text {
-    font-size: 14px;
-    line-height: 1.7;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-#rs_panel .rs_lib_meta {
-    margin-top: 2px;
-    font-size: 11px;
-    opacity: 0.5;
 }
 
 #rs_panel .rs_find_row {
@@ -171,7 +135,6 @@
     margin-bottom: 6px;
 }
 
-#rs_panel .rs_lib_head input,
 #rs_panel .rs_find_row input {
     flex: 1;
     min-width: 0;
@@ -184,7 +147,6 @@
     font-size: 14px;
 }
 
-#rs_panel .rs_lib_head .menu_button,
 #rs_panel .rs_find_row .menu_button {
     flex: none;
     margin: 0;
@@ -3339,7 +3301,7 @@ body > #rs_cp {
 #rs_panel:not(.rs_ref_open) > :is(.rs_ref_controls,.rs_ref_pane,.rs_ref_grip) {
     display: none !important;
 }
-#rs_panel > :is(.rs_lib_box,.rs_find_box) {
+#rs_panel > .rs_find_box {
     flex: none;
     padding: 6px 12px;
     border-bottom: 1px solid var(--rs-line);
@@ -3353,8 +3315,6 @@ body > #rs_cp {
     gap: 8px;
     align-items: center;
 }
-#rs_panel .rs_lib_box .rs_empty { padding: 4px 8px; }
-#rs_panel .rs_lib_box .rs_lib_list { max-height: 105px; }
 #rs_panel .rs_pz > .rs_pz_sec > .rs_pz_head {
     flex-wrap: nowrap;
     gap: 4px;

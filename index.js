@@ -392,7 +392,6 @@ async function binDrop(ids) {
 
 const getSnaps = key => idbGet(key);
 const getLib = () => idbGet('library');
-const putLib = arr => idbPut('library', arr);
 const getVers = key => idbGet('ver:' + key);
 async function addSnaps(key, before, after) {
     const max = Math.max(2, parseInt(settings().snapKeep) || DEFAULTS.snapKeep);
@@ -3743,7 +3742,6 @@ function replaceAll() {
 const BOXES = {
     find: ['.rs_find_box', '.rs_find_btn'],
 
-    lib: ['.rs_lib_box', '.rs_lib_btn'],
 };
 const boxOpen = which => $(`#rs_panel ${BOXES[which][0]}`).is(':visible');
 
@@ -3755,7 +3753,6 @@ function toggleBox(which) {
         $(`#rs_panel ${btn}`).toggleClass('rs_on', on);
     }
     if (which === 'find' && willOpen) $('#rs_panel .rs_find_q').trigger('focus');
-    if (which === 'lib' && willOpen) renderLib();
     renderBack();
 }
 
@@ -3783,44 +3780,8 @@ async function collect(text, from, entry = null, extra = {}) {
         return alreadySaved ? list : [item, ...list].slice(0, max);
     });
     if (!saved) return toastr.error(entry ? '条目未能收录' : '句子未能收录');
-    if (alreadySaved) return toastr.info(entry ? '句子库里已经有这条了' : '素材库里已经有这句了');
-    toastr.success(entry ? '整条已收进句子库' : '已收进素材库');
-    if (boxOpen('lib')) renderLib();
-}
-
-async function renderLib() {
-    const q = String($('#rs_panel .rs_lib_box .rs_lib_q').val() ?? '').trim();
-    const lib = (await getLib()).filter(x => !q || x.text.includes(q));
-    $('#rs_panel .rs_lib_box .rs_lib_list').html(lib.length
-        ? lib.map(x => `
-<div class="rs_lib_item" data-id="${x.id}">
-  <div class="rs_lib_main">
-    <div class="rs_lib_text">${escapeHtml(x.text)}</div>
-    <div class="rs_lib_meta">${escapeHtml(x.from || '')} ${fmtTime(x.time)}</div>
-  </div>
-  <div class="rs_icon rs_lib_del fa-solid fa-xmark" title="删除"></div>
-</div>`).join('')
-        : `<div class="rs_empty">${q ? '没有找到' : '暂无素材'}</div>`);
-}
-
-async function useLibItem(id) {
-    const item = (await getLib()).find(x => x.id === id);
-    if (item) insertSentence(item.text);
-}
-
-async function deleteLibItem(id) {
-    await putLib((await getLib()).filter(x => x.id !== id));
-    renderLib();
-}
-
-function collectSelection() {
-    const ta = bodyEl();
-    const sel = state.caret && state.caret.e > state.caret.s ? ta.value.slice(state.caret.s, state.caret.e) : '';
-    if (!sel.trim()) {
-        toastr.info('先在正文里选中一段文字');
-        return;
-    }
-    collect(sel, sourceLabel('正文'));
+    if (alreadySaved) return toastr.info(entry ? '句子库里已经有这条了' : '句子库里已经有这句了');
+    toastr.success(entry ? '整条已收进句子库' : '已收进句子库');
 }
 
 let sel = null;
@@ -4122,18 +4083,10 @@ function ensureShell() {
 
       <div class="rs_bar_spacer"></div>
       <span class="rs_body_tok" style="display:none"></span><div class="rs_icon rs_io_more fa-solid fa-file-export" title="新建、导入、导出" style="display:none"></div><button type="button" class="rs_pz_card_btn rs_plain_action rs_body_changes" aria-pressed="false" style="display:none">改动</button><button type="button" class="rs_pz_card_btn rs_ref_fold" aria-expanded="false">参考</button><div class="rs_icon rs_find_btn fa-solid fa-magnifying-glass" title="查找替换"></div>
-      <div class="rs_icon rs_lib_btn fa-solid fa-box-archive" title="素材库"></div>
       <div class="rs_icon rs_undo fa-solid fa-rotate-left" title="撤回"></div>
       <div class="rs_icon rs_redo fa-solid fa-rotate-right" title="重做"></div>
       <div class="rs_icon rs_ver_add fa-solid fa-bookmark" title="存为版本"></div>
       <div class="menu_button rs_save">保存</div>
-    </div>
-    <div class="rs_lib_box" style="display:none">
-      <div class="rs_lib_head">
-        <input type="text" class="rs_lib_q" placeholder="搜素材">
-        <div class="menu_button rs_lib_add">收藏选中</div>
-      </div>
-      <div class="rs_lib_list"></div>
     </div>
     <div class="rs_find_box" style="display:none">
       <div class="rs_find_row">
@@ -4341,8 +4294,8 @@ function showTarget(t) {
     $('#rs_panel .rs_wi_depth').remove();
     $('#rs_panel').removeClass('rs_ref_open');
     $('#rs_panel .rs_ref_fold').attr('aria-expanded', 'false');
-    $('#rs_panel .rs_find_box, #rs_panel .rs_lib_box').hide();
-    $('#rs_panel .rs_find_btn, #rs_panel .rs_lib_btn').removeClass('rs_on');
+    $('#rs_panel .rs_find_box').hide();
+    $('#rs_panel .rs_find_btn').removeClass('rs_on');
     clearSel();
     if (state.target?.kind === 'preset' && t.kind !== 'preset') pzReset();
     if (state.target?.kind === 'regex' && t.kind !== 'regex') rxReset();
@@ -5279,7 +5232,6 @@ function pzLibNew(item = null) {
             }));
             if (!saved) return toastr.error('没能保存');
             toastr.success('已保存');
-            if (boxOpen('lib')) renderLib();
         } else if (entry) await collect(text, '自己写的', entry);
         else await collect(text, '自己写的', null, name ? { name } : {});
         await pzRefreshLibrary();
@@ -14975,11 +14927,6 @@ function bindPanelEvents() {
             this.setAttribute('aria-expanded', String(open));
             applySplitRatio();
         })
-        .on('click', '#rs_panel .rs_lib_btn', () => toggleBox('lib'))
-        .on('click', '#rs_panel .rs_lib_add', collectSelection)
-        .on('input', '#rs_panel .rs_lib_box .rs_lib_q', renderLib)
-        .on('click', '#rs_panel .rs_lib_main', function () { useLibItem($(this).closest('.rs_lib_item').data('id')); })
-        .on('click', '#rs_panel .rs_lib_del', function () { deleteLibItem($(this).closest('.rs_lib_item').data('id')); })
         .on('compositionstart', '#rs_panel .rs_body_text', function () {
             composingFields.add(this);
             clearTimeout(backTimer);
