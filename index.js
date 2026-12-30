@@ -2425,8 +2425,8 @@ const wiSchemeKey = book => 'wiSchemes:' + book;
 
 const WI_SCHEME_TEXT = ['content', 'comment'];
 
-function wiSchemeEntries(data, withText = false) {
-    const fields = withText ? [...WI_SCHEME_FIELDS, ...WI_SCHEME_TEXT] : WI_SCHEME_FIELDS;
+function wiSchemeEntries(data) {
+    const fields = [...WI_SCHEME_FIELDS, ...WI_SCHEME_TEXT];
     return Object.entries(data.entries).map(([id, entry]) => [id,
         Object.fromEntries(fields.filter(key => Object.hasOwn(entry, key))
             .map(key => [key, structuredClone(entry[key])])),
@@ -2465,7 +2465,6 @@ function wiSchemeControls(schemes, book) {
       <button type="button" class="rs_plain_action" data-scheme="bind">${wiBindLabel(book, wiBoundName(book))}</button>
       <button type="button" class="rs_plain_action" data-scheme="save">保存当前</button>
       <button type="button" class="rs_plain_action rs_pz_card_del" data-scheme="delete">删除</button>
-      <label class="rs_sch_text"><input type="checkbox" class="rs_wi_sch_text"> 保存时连条目内容一起存</label>
     </div>`;
 }
 
@@ -2497,9 +2496,8 @@ async function wiSchemeAction(button) {
             if (!stillHere()) return;
             const data = await ctx().loadWorldInfo(t.book);
             if (!data?.entries) return toastr.error('读不到这本世界书');
-            const withText = !!control.querySelector('.rs_wi_sch_text')?.checked;
-            const entries = wiSchemeEntries(data, withText);
-            const next = await idbUpdate(key, list => [...list.filter(x => x.name !== label), { name: label, entries, withText }]);
+            const entries = wiSchemeEntries(data);
+            const next = await idbUpdate(key, list => [...list.filter(x => x.name !== label), { name: label, entries, withText: true }]);
             if (!next) return toastr.error('未能保存方案');
             select.innerHTML = wiSchemeOptions(next, t.book, label);
             control.querySelector('[data-scheme="bind"]').textContent = wiBindLabel(t.book, label);
