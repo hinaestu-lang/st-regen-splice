@@ -231,10 +231,6 @@
     background: var(--rs-soft);
 }
 
-#rs_panel .rs_wfind_all {
-    flex: none;
-}
-
 #rs_panel .rs_wfind_list {
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -6120,3 +6116,20 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     padding: 6px 0;
 }
 #rs_panel .rs_sch_sheet .rs_shelf_act { margin: 6px 0; }
+#rs_panel .rs_sch_lamp {
+    flex: none;
+    padding: 6px 8px;
+    border: 1px solid var(--rs-line);
+    border-radius: 999px;
+    font-size: 12px;
+}
+#rs_panel .rs_sch_lamp::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-inline-end: 4px;
+    border-radius: 50%;
+    background: #4caf50;
+}
+#rs_panel .rs_sch_lamp.rs_blue::before { background: #2f80ed; }
