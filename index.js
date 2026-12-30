@@ -2855,8 +2855,10 @@ async function wiComboSheet() {
     const chat = bindScope('chat');
     const bound = chat ? bindGet('chat', chat.id).combo : '';
     $('#rs_menu').remove();
-    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书组合</b><div class="rs_pz_pv">记下现在开着哪几本，以及里面条目的开关和蓝绿灯</div></div></div><div class="rs_shelf_act rs_combo_new">＋ 把现在开着的存成组合</div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    const on = wiGlobalNames();
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in rs_combo_sheet"><div class="rs_shelf_sheet_top"><div><b>世界书组合</b><div class="rs_pz_pv">记下现在开着哪几本，以及里面条目的开关和蓝绿灯</div></div></div><div class="rs_combo_on"></div><div class="rs_shelf_act rs_combo_new">＋ 把现在开着的存成组合</div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
     $m.find('.rs_wi_glist').html(list.map((x, i) => `<div class="rs_pz_row rs_wi_grow" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(x.name)}</div><div class="rs_pz_pv">${x.name === bound ? '绑了这个聊天 · ' : ''}${x.books.length} 本：${escapeHtml(x.books.join('、'))}</div></div><span class="rs_pz_card_btn" data-a="use">应用</span><span class="rs_pz_card_btn" data-a="more">···</span></div>`).join('') || '<div class="rs_empty">还没有组合</div>');
+    $m.find('.rs_combo_on').text(on.length ? `现在全局开着 ${on.length} 本：${on.join('、')}` : '现在没有全局开着的世界书');
     $m.on('click', '.rs_combo_new', () => { $m.remove(); wiComboNew(); });
     $m.on('click', '[data-a]', function () {
         const combo = list[Number(this.closest('.rs_wi_grow').dataset.i)];
