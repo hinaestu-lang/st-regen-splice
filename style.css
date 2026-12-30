@@ -4305,20 +4305,6 @@ body > #rs_cp {
     appearance: none;
 }
 
-#rs_panel .rs_sch_text {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    opacity: .85;
-    flex: 1 0 100%;
-}
-
-#rs_panel .rs_pz_sch_textopt {
-    flex: none;
-    padding: 4px 12px 8px;
-}
-
 #rs_panel input[type="range"]:is(.rs_bz_vr, .rs_set_rng) {
     -webkit-appearance: none;
     appearance: none;

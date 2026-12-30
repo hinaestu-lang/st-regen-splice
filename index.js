@@ -2518,7 +2518,7 @@ async function wiSchemeAction(button) {
             select.innerHTML = wiSchemeOptions(schemes, t.book, name);
             button.textContent = wiBindLabel(t.book, name);
             await bindApply();
-            return toastr.success(off ? `「${name}」不再绑这个聊天` : `「${name}」绑到了这个聊天：进来自动换开关和蓝绿灯，离开换回`);
+            return toastr.success(off ? `「${name}」不再绑这个聊天` : `「${name}」绑到了这个聊天：进来自动换开关、蓝绿灯和内容，离开换回`);
         }
         if (action === 'delete') {
             if (!(await askConfirm(`删除方案「${name}」？`)) || !stillHere()) return;
@@ -2536,6 +2536,8 @@ async function wiSchemeAction(button) {
             return toastr.success('已删除方案');
         }
         if (isDirty()) return toastr.info('请先保存正文');
+        const bound = wiBoundName(t.book);
+        if (bound && bound !== name) return toastr.info(`这个聊天绑着「${bound}」，先解绑再应用别的方案`);
         if (scheme.withText && !(await askConfirm(`「${name}」连内容一起存过，应用后这本书里的条目正文和名字也会换回存方案时的样子。继续吗？`))) return;
         const data = structuredClone(await ctx().loadWorldInfo(t.book));
         if (!stillHere() || isDirty() || wiHasSettingsEdits()) return;
@@ -2704,7 +2706,14 @@ function bindApplySoon() {
     bindTimer = setTimeout(bindApply, 400);
 }
 
-async function bindApply() {
+let bindChain = Promise.resolve();
+
+function bindApply() {
+    bindChain = bindChain.then(bindRun).catch(e => console.warn('[重生成拼接] 应用绑定失败', e));
+    return bindChain;
+}
+
+async function bindRun() {
     const s = settings();
     const comboName = bindScope('chat') ? bindGet('chat', bindScope('chat').id).combo : '';
     const combo = comboName ? (await idbGet(WI_COMBO_KEY)).find(x => x.name === comboName) : null;
@@ -2732,15 +2741,41 @@ async function bindApply() {
 
 const WI_BIND_FIELDS = ['disable', 'constant', 'vectorized'];
 
+function wiHomeRead(home) {
+    if (!Array.isArray(home)) return home || null;
+    return { name: '', e: Object.fromEntries(home.map(([id, v]) => [id, Object.fromEntries(Object.entries(v).map(([k, x]) => [k, [x]]))])) };
+}
+
+async function wiHomeRestore(book, home, data) {
+    const edits = {};
+    for (const [id, fields] of Object.entries(home.e)) {
+        const e = data.entries[id];
+        if (!e) continue;
+        for (const [k, pair] of Object.entries(fields)) {
+            const applied = pair[pair.length - 1];
+            if (WI_SCHEME_TEXT.includes(k) && (e[k] ?? '') !== applied && (e[k] ?? '') !== pair[0]) (edits[id] ||= {})[k] = e[k] ?? '';
+            else e[k] = pair[0];
+        }
+    }
+    if (!Object.keys(edits).length) return;
+    let kept = false;
+    await idbUpdate(wiSchemeKey(book), list => list.map(x => {
+        if (x.name !== home.name) return x;
+        kept = true;
+        return { ...x, entries: x.entries.map(([id, v]) => [id, edits[id] ? { ...v, ...edits[id] } : v]) };
+    }));
+    if (!kept) return toastr.warning(`「${book}」里改过的字没能存回方案「${home.name}」，先保留在条目里`);
+    for (const [id, fields] of Object.entries(edits)) {
+        for (const k of Object.keys(fields)) data.entries[id][k] = home.e[id][k][0];
+    }
+}
+
 async function bindWi(want, snaps = {}) {
     const s = settings();
     const books = new Set([...Object.keys(want), ...Object.keys(snaps), ...Object.keys(s.wiHome || {})]);
     for (const book of books) {
-        const scheme = want[book] ? (await idbGet(wiSchemeKey(book))).find(x => x.name === want[book]) : null;
-        const home = s.wiHome?.[book];
-        const use = scheme ? scheme.entries : snaps[book];
-        const entries = use || home;
-        if (!entries || !worldNames().includes(book)) continue;
+        const home = wiHomeRead(s.wiHome?.[book]);
+        if ((!want[book] && !snaps[book] && !home) || !worldNames().includes(book)) continue;
         const t = state.target?.kind === 'world' && state.target.book === book ? state.target : null;
         if (t && (isDirty() || wiHasSettingsEdits())) {
             toastr.warning(`「${book}」还有没保存的改动，方案先没换`);
@@ -2749,23 +2784,35 @@ async function bindWi(want, snaps = {}) {
         const data = structuredClone(await ctx().loadWorldInfo(book));
         if (!data?.entries) continue;
         const before = JSON.stringify(data);
-        if (use && !home) {
-            s.wiHome = { ...s.wiHome, [book]: Object.entries(data.entries).map(([id, e]) => [id, Object.fromEntries(WI_BIND_FIELDS.map(k => [k, !!e[k]]))]) };
-        }
-        for (const [id, snap] of entries) {
+        if (home) await wiHomeRestore(book, home, data);
+        const scheme = want[book] ? (await idbGet(wiSchemeKey(book))).find(x => x.name === want[book]) : null;
+        const use = scheme ? scheme.entries : snaps[book];
+        const next = { name: scheme?.name || '', e: {} };
+        const fields = scheme?.withText ? [...WI_BIND_FIELDS, ...WI_SCHEME_TEXT] : WI_BIND_FIELDS;
+        for (const [id, snap] of use || []) {
             const e = data.entries[id];
             if (!e) continue;
-            for (const k of WI_BIND_FIELDS) if (k in snap) e[k] = !!snap[k];
+            next.e[id] = {};
+            for (const k of fields) {
+                if (!(k in snap)) continue;
+                const text = WI_SCHEME_TEXT.includes(k);
+                const orig = text ? e[k] ?? '' : !!e[k];
+                const value = text ? snap[k] ?? '' : !!snap[k];
+                next.e[id][k] = orig === value ? [orig] : [orig, value];
+                e[k] = value;
+            }
         }
         const changed = JSON.stringify(data) !== before;
         if (changed && !await pzWriteWorld(book, data)) continue;
-        if (!use) delete s.wiHome[book];
+        s.wiHome = { ...s.wiHome };
+        if (use) s.wiHome[book] = next;
+        else delete s.wiHome[book];
         ctx().saveSettingsDebounced();
         if (!changed || !t || state.target !== t) continue;
         const open = document.querySelector('#rs_panel .rs_wi_scheme')?.hidden === false;
-        const next = await worldTarget(book, t.uid);
-        if (!next || state.target !== t) continue;
-        showTarget(next);
+        const fresh = await worldTarget(book, t.uid);
+        if (!fresh || state.target !== t) continue;
+        showTarget(fresh);
         if (open) $('#rs_panel .rs_wi_scheme_toggle').trigger('click');
     }
 }
@@ -2814,7 +2861,10 @@ async function wiComboApply(combo) {
             if (data.entries[id]) Object.assign(data.entries[id], snap);
         }
         if (JSON.stringify(data) !== before && !(await pzWriteWorld(book, data))) return;
-        delete settings().wiHome?.[book];
+        const home = wiHomeRead(settings().wiHome?.[book]);
+        if (!home) continue;
+        for (const fields of Object.values(home.e)) for (const k of WI_BIND_FIELDS) delete fields[k];
+        settings().wiHome[book] = home;
     }
     settings().comboHome = null;
     ctx().saveSettingsDebounced();
@@ -2878,31 +2928,85 @@ function wiBoundName(book) {
     return chat ? bindGet('chat', chat.id).wi[book] || '' : '';
 }
 
+async function schTextRevert(pm) {
+    const s = settings();
+    const h = s.schHome?.text;
+    if (!h) return true;
+    if (pm.getSelectedPresetName() === h.preset) {
+        const live = await pzLive(pm);
+        if (!live?.prompts) return false;
+        const key = `pzsch:${h.preset}:${h.name}`;
+        const texts = await idbGet(key);
+        const file = structuredClone(pzStored(pm, h.preset)?.preset || null);
+        let edited = false;
+        let stale = false;
+        for (const [id, [orig, applied = orig]] of Object.entries(h.e)) {
+            const p = live.prompts.find(x => x.identifier === id);
+            if (!p) continue;
+            const now = p.content ?? '';
+            if (now !== applied.content && now !== orig.content) {
+                const t = texts.find(x => x.id === id);
+                if (!t) continue;
+                Object.assign(t, { content: now, name: p.name, role: p.role });
+                edited = true;
+            }
+            const q = file?.prompts?.find(x => x.identifier === id);
+            if (q && applied !== orig && (q.content ?? '') === applied.content) {
+                q.content = orig.content;
+                if (orig.name) q.name = orig.name;
+                if (orig.role) q.role = orig.role;
+                stale = true;
+            }
+            p.content = orig.content;
+            if (orig.name) p.name = orig.name;
+            if (orig.role) p.role = orig.role;
+        }
+        if (edited && !await idbPut(key, texts)) return false;
+        if (stale) await presetSave(pm, h.preset, file);
+    }
+    s.schHome.text = null;
+    ctx().saveSettingsDebounced();
+    return true;
+}
+
+async function schTextApply(live, want) {
+    const e = {};
+    for (const t of await idbGet(`pzsch:${want.preset}:${want.name}`)) {
+        const p = live.prompts?.find(x => x.identifier === t.id);
+        if (!p || p.marker) continue;
+        const orig = { content: p.content ?? '', name: p.name, role: p.role };
+        e[t.id] = orig.content === t.content ? [orig] : [orig, { content: t.content }];
+        p.content = t.content;
+        if (t.name) p.name = t.name;
+        if (t.role) p.role = t.role;
+    }
+    settings().schHome.text = { preset: want.preset, name: want.name, e };
+}
+
 async function bindSch(want) {
     const s = settings();
     if (!want && !s.schHome) return;
     const pm = await pzPM();
     if (!pm) return;
-    let preset, on;
-    if (want) {
-        const x = s.pzSchemes?.[want.preset]?.find(y => y.name === want.name);
-        if (!x) return;
-        if (!s.schHome) {
-            const name = pm.getSelectedPresetName();
-            const live = await pzLive(pm);
-            if (!Array.isArray(live?.prompt_order)) return;
-            s.schHome = { preset: name, on: pzOrder(live, false)?.order.filter(o => o.enabled).map(o => o.identifier) || [] };
-        }
-        ({ preset } = want);
-        ({ on } = x);
-    } else ({ preset, on } = s.schHome);
+    const x = want ? s.pzSchemes?.[want.preset]?.find(y => y.name === want.name) : null;
+    if (want && !x) return;
     if (state.target?.kind === 'preset' && pz.tgt?.dirty) return toastr.warning('预设缝合里还有没保存的改动，开关方案先没换');
+    if (!(await schTextRevert(pm))) return toastr.error('方案里改过的内容没能存回去，先没换');
+    if (want && !s.schHome) {
+        const name = pm.getSelectedPresetName();
+        const live = await pzLive(pm);
+        if (!Array.isArray(live?.prompt_order)) return;
+        s.schHome = { preset: name, on: pzOrder(live, false)?.order.filter(o => o.enabled).map(o => o.identifier) || [] };
+    }
+    const preset = want ? want.preset : s.schHome.preset;
+    const on = want ? x.on : s.schHome.on;
     if (!(await presetSwitch(preset))) return;
     const live = await pzLive(pm);
     const order = live && pzOrder(live, false)?.order;
     if (!order) return;
     const set = new Set(on);
     order.forEach(o => { o.enabled = set.has(o.identifier); });
+    if (x?.withText) await schTextApply(live, want);
     if (!want) s.schHome = null;
     ctx().saveSettingsDebounced();
     try { (await import('/scripts/openai.js')).promptManager?.render?.(false); } catch { }
@@ -3986,7 +4090,6 @@ function ensureShell() {
       <div class="rs_pz_sch">
         <div class="rs_bar"><div class="rs_bar_title rs_pz_sch_title"></div><div class="rs_icon rs_pz_sch_close fa-solid fa-xmark" title="关闭"></div></div>
         <div class="rs_pz_sch_new menu_button">把现在的开关存成新方案</div>
-        <label class="rs_sch_text rs_pz_sch_textopt"><input type="checkbox" class="rs_pz_sch_text"> 连条目内容一起存（切换方案时内容也会换）</label>
         <div class="rs_pz_list rs_pz_sch_list"></div>
       </div>
       <div class="rs_pz_pick">
@@ -6595,7 +6698,7 @@ async function pzSchAct(i, a) {
         bindSet('chat', here.id, { sch: off ? null : { preset: pz.tgt.name, name: x.name } });
         await bindApply();
         pzRenderSch();
-        return toastr.success(off ? `「${x.name}」不再绑这个聊天` : `「${x.name}」绑到了这个聊天：进来自动换上，离开换回原来的开关`);
+        return toastr.success(off ? `「${x.name}」不再绑这个聊天` : `「${x.name}」绑到了这个聊天：进来自动换上开关和内容，离开换回`);
     }
     if (a === 'del') {
         if (!(await askConfirm(`删除方案「${x.name}」？`))) return;
@@ -6606,9 +6709,10 @@ async function pzSchAct(i, a) {
         }
         await bindApply();
     } else if (a === 'upd') {
-        if (!(await askConfirm(`用现在的${x.withText ? '开关和条目内容' : '开关状态'}覆盖方案「${x.name}」？`))) return;
+        if (!(await askConfirm(`用现在的开关和条目内容覆盖方案「${x.name}」？`))) return;
+        if (!await idbPut(textKey(x.name), pzSchTexts())) return toastr.error('内容没能存上');
         x.on = pzOnIds();
-        if (x.withText && !await idbPut(textKey(x.name), pzSchTexts())) return toastr.error('内容没能存上');
+        x.withText = true;
     } else if (a === 'ren') {
         const name = await pzAskText('新名字', x.name);
         if (!name) return;
@@ -6620,6 +6724,8 @@ async function pzSchAct(i, a) {
         for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
             if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet('chat', id, { sch: { preset: pz.tgt.name, name } });
         }
+        const held = settings().schHome?.text;
+        if (held && held.preset === pz.tgt.name && held.name === x.name) held.name = name;
         x.name = name;
     } else return pzApplySch(x);
     ctx().saveSettingsDebounced();
@@ -6642,15 +6748,18 @@ function pzSchTexts() {
 async function pzNewSch() {
     const name = await pzAskText('方案名字', `方案 ${pzSchemes().length + 1}`);
     if (!name) return;
-    const withText = !!$('#rs_panel .rs_pz_sch_text').prop('checked');
-    if (withText && !await idbPut(`pzsch:${pz.tgt.name}:${name}`, pzSchTexts())) return toastr.error('内容没能存上');
-    pzSchemes().push({ name, on: pzOnIds(), ...(withText ? { withText: true } : {}) });
+    if (!await idbPut(`pzsch:${pz.tgt.name}:${name}`, pzSchTexts())) return toastr.error('内容没能存上');
+    pzSchemes().push({ name, on: pzOnIds(), withText: true });
     ctx().saveSettingsDebounced();
     pzRenderSch();
     toastr.success(`存好了「${name}」`);
 }
 
 async function pzApplySch(x) {
+    const chat = bindScope('chat');
+    const bound = chat && bindGet('chat', chat.id).sch;
+    if (bound && bound.preset === pz.tgt.name && bound.name !== x.name) return toastr.info(`这个聊天绑着「${bound.name}」，先解绑再应用别的方案`);
+    if (x.withText && !(await askConfirm(`「${x.name}」存了条目内容，应用后这个预设的条目正文会换回存方案时的样子。继续吗？`))) return;
     const wasDirty = pz.tgt.dirty;
     const set = new Set(x.on);
     const texts = x.withText ? await idbGet(`pzsch:${pz.tgt.name}:${x.name}`) : [];
