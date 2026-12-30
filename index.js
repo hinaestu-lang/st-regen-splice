@@ -2312,7 +2312,6 @@ async function worldTarget(book, uid) {
 
     const data = await c.loadWorldInfo(book);
     const entries = pzWorldList(data || {});
-    const schemes = entries.length ? await idbGet(wiSchemeKey(book)) : [];
 
     const owners = await worldOwners();
     const groups = names.reduce((out, name) => {
@@ -2345,7 +2344,7 @@ async function worldTarget(book, uid) {
 
     return savedTarget(key, initial, {
         kind: 'world',
-        pickers: `<div class="rs_wi_toolbar">${wiBookPick(bookOpts, worldSearchLabel(book, owners))}${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button" aria-expanded="false">方案</button>${WI_MORE}</div>${wiSchemeControls(schemes, book)}${roleLine}
+        pickers: `<div class="rs_wi_toolbar">${wiBookPick(bookOpts, worldSearchLabel(book, owners))}${wiGlobalBtn(book)}<span class="rs_icon rs_wi_find fa-solid fa-magnifying-glass" title="搜索条目"></span><button type="button" class="rs_plain_action rs_wi_depth_toggle" aria-expanded="false" title="深度总览">深度</button><button class="rs_plain_action rs_wi_scheme_toggle" type="button">方案</button>${WI_MORE}</div>${roleLine}
 <div class="rs_wi_toolbar"><select class="rs_pick text_pole" data-pick="entry" aria-label="条目">${entryOpts}</select>
 ${wiToggleHtml(!entry.disable)}${WI_REN}${WI_ADD}${WI_EDEL}<span class="rs_icon rs_wi_sort fa-solid fa-arrow-down-1-9${settings().wiByDepth ? ' rs_on' : ''}" title="${settings().wiByDepth ? '现在按深度排，点一下回到原顺序' : '条目按深度排序'}"></span></div>${wiFields(entry)}`,
         book,
@@ -2448,105 +2447,73 @@ function wiApplyScheme(data, entries) {
     return count;
 }
 
-function wiSchemeOptions(schemes, book, selected = wiBoundName(book)) {
-    const bound = wiBoundName(book);
-    return '<option value="">选择方案</option>' + schemes.map(x =>
-        `<option value="${escapeHtml(x.name)}"${x.name === selected ? ' selected' : ''}>${escapeHtml(x.name)}${x.withText ? '（含内容）' : ''}${x.name === bound ? ' · 绑了这个聊天' : ''}</option>`).join('');
-}
-
-function wiBindLabel(book, name) {
-    return name && wiBoundName(book) === name ? '解绑' : '绑聊天';
-}
-
-function wiSchemeControls(schemes, book) {
-    return `<div class="rs_wi_scheme" hidden>
-      <select class="text_pole" aria-label="世界书方案">${wiSchemeOptions(schemes, book)}</select>
-      <button type="button" class="rs_plain_action" data-scheme="apply">应用</button>
-      <button type="button" class="rs_plain_action" data-scheme="bind">${wiBindLabel(book, wiBoundName(book))}</button>
-      <button type="button" class="rs_plain_action" data-scheme="save">保存当前</button>
-      <button type="button" class="rs_plain_action rs_pz_card_del" data-scheme="delete">删除</button>
-    </div>`;
-}
-
 function wiHasSettingsEdits() {
     return $('#rs_panel .rs_wi_fields input, #rs_panel .rs_wi_fields select, #rs_panel .rs_wi_fields textarea').filter(function () {
         return this.matches('select') ? [...this.options].some(o => o.selected !== o.defaultSelected) : this.value !== this.defaultValue;
     }).length > 0;
 }
 
-async function wiSchemeAction(button) {
+async function wiSchemeAction(action, name) {
     const t = state.target;
-    if (t?.kind !== 'world' || button.disabled) return;
-    const control = button.closest('.rs_wi_scheme');
-    const select = control.querySelector('select');
-    const name = select.value;
-    const action = button.dataset.scheme;
+    if (t?.kind !== 'world') return;
     if (action !== 'delete' && wiHasSettingsEdits()) return toastr.info('请先保存条目设置');
+    if (['chat', 'char', 'apply'].includes(action) && isDirty()) return toastr.info('请先保存正文');
     const key = wiSchemeKey(t.book);
-    const buttons = [...control.querySelectorAll('button')];
-    buttons.forEach(b => { b.disabled = true; });
-    const stillHere = () => state.target === t && control.isConnected;
+    const stillHere = () => state.target === t;
     try {
         const schemes = await idbGet(key);
         if (!stillHere()) return;
         if (action === 'save') {
-            const label = await pzAskText('世界书方案名', name || `方案 ${schemes.length + 1}`);
+            const label = name || await pzAskText('世界书方案名', `方案 ${schemes.length + 1}`);
             if (!label || !stillHere()) return;
-            if (schemes.some(x => x.name === label) && !(await askConfirm(`更新「${label}」？`))) return;
+            if (schemes.some(x => x.name === label) && !(await askConfirm(`用现在的开关和内容覆盖「${label}」？`))) return;
             if (!stillHere()) return;
             const data = await ctx().loadWorldInfo(t.book);
             if (!data?.entries) return toastr.error('读不到这本世界书');
             const entries = wiSchemeEntries(data);
-            const next = await idbUpdate(key, list => [...list.filter(x => x.name !== label), { name: label, entries, withText: true }]);
+            const next = await idbUpdate(key, list => list.some(x => x.name === label)
+                ? list.map(x => x.name === label ? { name: label, entries, withText: true } : x)
+                : [...list, { name: label, entries, withText: true }]);
             if (!next) return toastr.error('未能保存方案');
-            select.innerHTML = wiSchemeOptions(next, t.book, label);
-            control.querySelector('[data-scheme="bind"]').textContent = wiBindLabel(t.book, label);
             if (wiBoundName(t.book) === label) await bindApply();
             return toastr.success(`已保存「${label}」`);
         }
         const scheme = schemes.find(x => x.name === name);
-        if (!scheme) return toastr.info('请先选择方案');
-        if (action === 'bind') {
-            const here = bindScope('chat');
-            if (!here) return toastr.warning('先打开一个聊天');
-            if (isDirty()) return toastr.info('请先保存正文');
-            const wi = bindGet('chat', here.id).wi;
+        if (!scheme) return toastr.info('这个方案已经不在了');
+        if (action === 'chat' || action === 'char') {
+            const here = bindScope(action);
+            if (!here) return toastr.warning(action === 'chat' ? '先打开一个聊天' : '先选一个角色');
+            const wi = bindGet(action, here.id).wi;
             const off = wi[t.book] === name;
             if (off) delete wi[t.book];
             else wi[t.book] = name;
-            bindSet('chat', here.id, { wi });
-            select.innerHTML = wiSchemeOptions(schemes, t.book, name);
-            button.textContent = wiBindLabel(t.book, name);
+            bindSet(action, here.id, { wi });
             await bindApply();
-            return toastr.success(off ? `「${name}」不再绑这个聊天` : `「${name}」绑到了这个聊天：进来自动换开关、蓝绿灯和内容，离开换回`);
+            return toastr.success(off ? `「${name}」不再绑${here.label}` : `「${name}」绑到了${here.label}：进来自动换上，离开换回`);
         }
         if (action === 'delete') {
             if (!(await askConfirm(`删除方案「${name}」？`)) || !stillHere()) return;
-            const next = await idbUpdate(key, list => list.filter(x => x.name !== name));
-            if (!next) return toastr.error('未能删除方案');
-            for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
-                if (b.wi?.[t.book] !== name) continue;
-                const wi = { ...b.wi };
-                delete wi[t.book];
-                bindSet('chat', id, { wi });
+            if (!(await idbUpdate(key, list => list.filter(x => x.name !== name)))) return toastr.error('未能删除方案');
+            for (const scope of ['chat', 'char']) {
+                for (const [id, b] of Object.entries(settings().binds?.[scope] || {})) {
+                    if (b.wi?.[t.book] !== name) continue;
+                    const wi = { ...b.wi };
+                    delete wi[t.book];
+                    bindSet(scope, id, { wi });
+                }
             }
-            select.innerHTML = wiSchemeOptions(next, t.book, '');
-            control.querySelector('[data-scheme="bind"]').textContent = '绑聊天';
             await bindApply();
             return toastr.success('已删除方案');
         }
-        if (isDirty()) return toastr.info('请先保存正文');
         const bound = wiBoundName(t.book);
         if (bound && bound !== name) {
-            if (wiHasSettingsEdits()) return toastr.info('请先保存条目设置');
-            const here = bindScope('chat');
-            bindSet('chat', here.id, { wi: { ...bindGet('chat', here.id).wi, [t.book]: name } });
-            select.innerHTML = wiSchemeOptions(schemes, t.book, name);
-            control.querySelector('[data-scheme="bind"]').textContent = wiBindLabel(t.book, name);
+            const scope = wiBoundAt('chat', t.book) ? 'chat' : 'char';
+            const here = bindScope(scope);
+            bindSet(scope, here.id, { wi: { ...bindGet(scope, here.id).wi, [t.book]: name } });
             await bindApply();
-            return toastr.success(`这个聊天改绑「${name}」了`);
+            return toastr.success(`${here.label}改绑「${name}」了`);
         }
-        if (scheme.withText && !(await askConfirm(`「${name}」连内容一起存过，应用后这本书里的条目正文和名字也会换回存方案时的样子。继续吗？`))) return;
+        if (scheme.withText && !(await askConfirm(`应用「${name}」会把这本书里的条目正文和名字换回存方案时的样子。继续吗？`))) return;
         const data = structuredClone(await ctx().loadWorldInfo(t.book));
         if (!stillHere() || isDirty() || wiHasSettingsEdits()) return;
         if (!data?.entries) return toastr.error('读不到这本世界书');
@@ -2559,12 +2526,46 @@ async function wiSchemeAction(button) {
     } catch (error) {
         console.error('[重生成拼接] 世界书方案失败', error);
         toastr.error('世界书方案处理失败');
-    } finally {
-        buttons.forEach(b => { b.disabled = false; });
     }
 }
 
-const WI_MORE = '<span class="rs_icon rs_wi_more fa-solid fa-ellipsis" title="全局开关、绑定、导入导出"></span>';
+async function wiSchemeSheet() {
+    const book = state.target?.kind === 'world' ? state.target.book : null;
+    if (!book) return;
+    const schemes = await idbGet(wiSchemeKey(book));
+    if (state.target?.kind !== 'world' || state.target.book !== book) return;
+    const scopes = [['chat', '这个聊天'], ['char', '这个角色']].map(([scope, word]) => ({ scope, word, here: bindScope(scope) })).filter(x => x.here);
+    const chip = (a, on, text) => `<span class="rs_pz_card_btn${on ? ' rs_on' : ''}" data-a="${a}">${text}</span>`;
+    $('#rs_menu').remove();
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in rs_sch_sheet"><div class="rs_shelf_sheet_top"><div><b>方案与绑定</b><div class="rs_pz_pv"></div></div></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    $m.find('.rs_shelf_sheet_top .rs_pz_pv').text(book);
+    const bindRow = scopes.length ? `<div class="rs_sch_head">绑定这本书（进来自动全局启用）</div><div class="rs_sch_btns">${scopes.map(x => chip(`book-${x.scope}`, bindGet(x.scope, x.here.id).books.includes(book), x.word)).join('')}</div>` : '';
+    const rows = schemes.map((x, i) => {
+        const bound = scopes.filter(sc => wiBoundAt(sc.scope, book) === x.name);
+        return `<div class="rs_sch_row" data-i="${i}"><div class="rs_pz_nm">${escapeHtml(x.name)}</div>${bound.length ? `<div class="rs_pz_pv">绑着${bound.map(sc => sc.word).join('、')}</div>` : ''}<div class="rs_sch_btns">${chip('apply', false, '应用')}${scopes.map(sc => chip(sc.scope, wiBoundAt(sc.scope, book) === x.name, sc.scope === 'chat' ? '绑聊天' : '绑角色')).join('')}${chip('save', false, '覆盖')}${chip('delete', false, '删除')}</div></div>`;
+    }).join('');
+    $m.find('.rs_wi_glist').html(`${bindRow}<div class="rs_sch_head">方案（这本书的条目开关、蓝绿灯和内容）</div><div class="rs_shelf_act rs_sch_new">＋ 把现在的存成方案</div>${rows}<div class="rs_shelf_act rs_sch_combo">世界书组合（多本一起换）</div>`);
+    const again = () => { if (state.target?.kind === 'world' && state.target.book === book) wiSchemeSheet(); };
+    $m.on('click', '.rs_sch_new', async () => {
+        $m.remove();
+        await wiSchemeAction('save');
+        again();
+    });
+    $m.on('click', '.rs_sch_combo', () => { $m.remove(); wiComboSheet(); });
+    $m.on('click', '[data-a]', async function () {
+        const a = this.dataset.a;
+        const row = this.closest('.rs_sch_row');
+        $m.remove();
+        if (a.startsWith('book-')) wiBind(a.slice(5), book);
+        else await wiSchemeAction(a, schemes[Number(row.dataset.i)].name);
+        again();
+    });
+    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
+    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    $('#rs_panel').append($m);
+}
+
+const WI_MORE = '<span class="rs_icon rs_wi_more fa-solid fa-ellipsis" title="全局开关、导入导出"></span>';
 const WI_REN = '<span class="rs_icon rs_wi_act fa-solid fa-pen" data-a="ren" title="改条目名字"></span>';
 const WI_ADD = '<span class="rs_icon rs_wi_act fa-solid fa-plus" data-a="add" title="新建条目"></span>';
 const WI_EDEL = '<span class="rs_icon rs_wi_act fa-solid fa-trash-can" data-a="del" title="删除这个条目"></span>';
@@ -2744,7 +2745,8 @@ async function bindRun() {
     await bindTheme(here.theme);
     const chat = bindScope('chat');
     await bindSch(chat ? bindGet('chat', chat.id).sch : null);
-    await bindWi(chat ? bindGet('chat', chat.id).wi : {}, combo?.entries);
+    const ch = bindScope('char');
+    await bindWi({ ...(ch ? bindGet('char', ch.id).wi : {}), ...(chat ? bindGet('chat', chat.id).wi : {}) }, combo?.entries);
 }
 
 const WI_BIND_FIELDS = ['disable', 'constant', 'vectorized'];
@@ -2817,11 +2819,9 @@ async function bindWi(want, snaps = {}) {
         else delete s.wiHome[book];
         ctx().saveSettingsDebounced();
         if (!changed || !t || state.target !== t) continue;
-        const open = document.querySelector('#rs_panel .rs_wi_scheme')?.hidden === false;
         const fresh = await worldTarget(book, t.uid);
         if (!fresh || state.target !== t) continue;
         showTarget(fresh);
-        if (open) $('#rs_panel .rs_wi_scheme_toggle').trigger('click');
     }
 }
 
@@ -2931,9 +2931,13 @@ async function wiComboSheet() {
     $('#rs_panel').append($m);
 }
 
+function wiBoundAt(scope, book) {
+    const here = bindScope(scope);
+    return here ? bindGet(scope, here.id).wi[book] || '' : '';
+}
+
 function wiBoundName(book) {
-    const chat = bindScope('chat');
-    return chat ? bindGet('chat', chat.id).wi[book] || '' : '';
+    return wiBoundAt('chat', book) || wiBoundAt('char', book);
 }
 
 async function schTextRevert(pm) {
@@ -3072,17 +3076,9 @@ function wiMore() {
     const book = state.target?.kind === 'world' ? state.target.book : null;
     if (!book) return;
     const on = wiGlobalNames().includes(book);
-    const chat = bindScope('chat');
-    const ch = bindScope('char');
-    const chatOn = chat && bindGet('chat', chat.id).books.includes(book);
-    const charOn = ch && bindGet('char', ch.id).books.includes(book);
     rsMenu(`世界书「${book}」`, [
         { t: '新建世界书', fn: wiCreate },
         { t: on ? '关掉全局启用' : '全局启用这本', fn: () => wiToggleGlobal(book) },
-        { t: '所有世界书的全局开关…', fn: wiGlobalSheet },
-        { t: '世界书组合（开哪几本 + 条目开关）…', fn: wiComboSheet },
-        chat && { t: chatOn ? '取消绑定这个聊天' : '绑定到这个聊天', fn: () => wiBind('chat', book) },
-        ch && { t: charOn ? `取消绑定${ch.label}` : `绑定到${ch.label}`, fn: () => wiBind('char', book) },
         { t: '导出这本（json）', fn: () => wiExport(book) },
         { t: '导入世界书（json，可多选）', fn: () => wiImport(ioPick('.json,application/json', true)) },
         { t: '删除这整本世界书', danger: true, fn: wiDeleteBook },
@@ -3172,15 +3168,34 @@ function wiBookSheet() {
     if (!select) return;
     const books = [...select.options].map(o => [o.value, o.textContent]);
     $('#rs_menu').remove();
-    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书</b></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜世界书名字"></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">取消</div></div></div>');
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书</b><div class="rs_pz_pv">点方框开关全局，点名字打开这本</div></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜世界书名字"><span class="rs_chip rs_wi_gonly"></span></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
     let q = '';
+    let only = false;
     const draw = () => {
-        const shown = books.filter(([, label]) => !q || label.toLowerCase().includes(q));
-        $m.find('.rs_wi_glist').html(shown.map(([n, label]) => `<div class="rs_pz_row rs_wi_grow${n === select.value ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(label)}</div></div></div>`).join('') || '<div class="rs_empty">没找到</div>');
+        const on = new Set(wiGlobalNames());
+        const shown = books.filter(([n, label]) => (!q || label.toLowerCase().includes(q)) && (!only || on.has(n)));
+        $m.find('.rs_wi_gonly').toggleClass('rs_on', only).text(`只看开着的（${on.size}）`);
+        $m.find('.rs_wi_glist').html(shown.map(([n, label]) => {
+            const tag = [bindTagText('chat', 'book', n), bindTagText('char', 'book', n)].filter(Boolean).join('；');
+            return `<div class="rs_pz_row rs_wi_grow${n === select.value ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck ${on.has(n) ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(label)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
+        }).join('') || '<div class="rs_empty">没找到</div>');
     };
     draw();
     $m.on('input', '.rs_wi_gq', function () {
         q = this.value.trim().toLowerCase();
+        draw();
+    });
+    $m.on('click', '.rs_wi_gonly', () => {
+        only = !only;
+        draw();
+    });
+    $m.on('click', '.rs_wi_gck', function (e) {
+        e.stopPropagation();
+        const n = this.closest('.rs_wi_grow').dataset.n;
+        const cur = wiGlobalNames();
+        if (!wiSetGlobalNames(cur.includes(n) ? cur.filter(x => x !== n) : [...cur, n])) return toastr.error('这个版本的酒馆找不到全局世界书开关');
+        if (bindAll().some(x => x.books.includes(n))) toastr.info(`「${n}」绑了聊天或角色，下次切聊天会按绑定重新开关`);
+        if (state.target?.kind === 'world' && state.target.book === n) $('#rs_panel .rs_wi_gbtn').replaceWith(wiGlobalBtn(n));
         draw();
     });
     $m.on('click', '.rs_wi_grow', function () {
@@ -3192,42 +3207,6 @@ function wiBookSheet() {
     $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
     $('#rs_panel').append($m);
     $m.find('.rs_wi_grow.rs_on')[0]?.scrollIntoView({ block: 'center' });
-}
-
-function wiGlobalSheet() {
-    const names = worldNames();
-    $('#rs_menu').remove();
-    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>全局世界书</b><div class="rs_pz_pv">点一下开或关，打勾的是全局启用的</div></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜世界书名字"><span class="rs_chip rs_wi_gonly">只看开着的</span></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
-    let q = '';
-    let only = false;
-    const draw = () => {
-        const on = new Set(wiGlobalNames());
-        const shown = names.filter(n => (!q || n.toLowerCase().includes(q)) && (!only || on.has(n)));
-        $m.find('.rs_wi_gonly').toggleClass('rs_on', only).text(`只看开着的（${on.size}）`);
-        $m.find('.rs_wi_glist').html(shown.map(n => {
-            const tag = [bindTagText('chat', 'book', n), bindTagText('char', 'book', n)].filter(Boolean).join('；');
-            return `<div class="rs_pz_row rs_wi_grow${on.has(n) ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck fa-solid ${on.has(n) ? 'fa-square-check' : 'fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(n)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
-        }).join('') || `<div class="rs_empty">${names.length ? '没找到' : '还没有世界书'}</div>`);
-    };
-    draw();
-    $m.on('input', '.rs_wi_gq', function () {
-        q = this.value.trim().toLowerCase();
-        draw();
-    });
-    $m.on('click', '.rs_wi_gonly', () => {
-        only = !only;
-        draw();
-    });
-    $m.on('click', '.rs_wi_grow', function () {
-        const n = this.dataset.n;
-        const cur = wiGlobalNames();
-        wiSetGlobalNames(cur.includes(n) ? cur.filter(x => x !== n) : [...cur, n]);
-        if (bindAll().some(x => x.books.includes(n))) toastr.info(`「${n}」绑了聊天或角色，下次切聊天会按绑定重新开关。不想这样就在世界书的 ··· 里取消绑定`);
-        draw();
-    });
-    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
-    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
-    $('#rs_panel').append($m);
 }
 
 function wiBind(scope, book) {
@@ -14807,15 +14786,7 @@ function bindPanelEvents() {
         .on('click', '#rs_panel .rs_wi_toggle', toggleWorldEntry)
         .on('click', '#rs_panel .rs_wi_book', wiBookSheet)
         .on('click', '#rs_panel .rs_wi_find', wfindToggle)
-        .on('click', '#rs_panel .rs_wi_scheme_toggle', function () {
-            const box = document.querySelector('#rs_panel .rs_wi_scheme');
-            box.hidden = !box.hidden;
-            this.setAttribute('aria-expanded', String(!box.hidden));
-        })
-        .on('click', '#rs_panel .rs_wi_scheme button', function () { wiSchemeAction(this); })
-        .on('change', '#rs_panel .rs_wi_scheme select', function () {
-            if (state.target?.kind === 'world') $(this).siblings('[data-scheme="bind"]').text(wiBindLabel(state.target.book, this.value));
-        })
+        .on('click', '#rs_panel .rs_wi_scheme_toggle', wiSchemeSheet)
         .on('click', '#rs_panel .rs_wi_more', wiMore)
         .on('click', '#rs_panel .rs_wi_gbtn', () => { if (state.target?.kind === 'world') wiToggleGlobal(state.target.book); })
         .on('click', '#rs_panel .rs_wi_act', function () { wiEntryAct(this.dataset.a); })

@@ -3479,17 +3479,6 @@ body > #rs_cp {
 #rs_panel .rs_pz_row.rs_pz_off:has(.rs_changed) .rs_pz_main {
     opacity: .8;
 }
-#rs_panel .rs_wi_scheme:not([hidden]) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--rs-line);
-}
-#rs_panel .rs_wi_scheme > select { flex: 1 1 9em; min-width: 0; width: 0; }
-#rs_panel .rs_wi_scheme > button { flex: none; white-space: nowrap; }
-
 #rs_panel .rs_pz_target_head > .rs_pz_save { margin-inline-start: auto; }
 #rs_panel .rs_pz_target_head > .rs_pz_tgt { flex: 1 1 5em; min-width: 3em; max-width: 40%; padding-inline: 6px; }
 #rs_panel .rs_pz_target_head > .rs_pz_q { flex: 1 1 4em; width: 0; min-width: 2.6em; margin: 0; }
@@ -3963,12 +3952,13 @@ body > #rs_cp {
 }
 
 #rs_panel .rs_wi_grow .rs_wi_gck {
+    padding: 6px 4px;
     flex: none;
     font-size: 18px;
     opacity: 0.55;
 }
 
-#rs_panel .rs_wi_grow.rs_on .rs_wi_gck {
+#rs_panel .rs_wi_grow .rs_wi_gck.fa-square-check {
     color: var(--rs-accent);
     opacity: 1;
 }
@@ -6117,3 +6107,19 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     padding: 4px 4px 8px;
     font-size: 13px;
 }
+#rs_panel .rs_sch_head {
+    padding: 10px 4px 4px;
+    font-size: 13px;
+    opacity: .7;
+}
+#rs_panel .rs_sch_row {
+    padding: 8px 4px;
+    border-bottom: 1px solid var(--rs-line);
+}
+#rs_panel .rs_sch_btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 6px;
+}
+#rs_panel .rs_sch_sheet .rs_shelf_act { margin: 6px 0; }
