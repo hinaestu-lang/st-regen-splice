@@ -2958,7 +2958,7 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
         let hits = new Map(rest.map(n => [n, '']));
         let seq = 0;
         $m.find('.rs_wi_glist').html('<div class="rs_pz_filter"><input type="text" class="rs_wi_gq rs_sch_q" placeholder="搜书名、角色、条目、内容"></div><div class="rs_sch_found"></div><div class="rs_sch_btns"><span class="rs_pz_card_btn" data-b="ok">加进方案</span><span class="rs_pz_card_btn" data-b="back">返回</span></div>');
-        const list$ = () => $m.find('.rs_sch_found').html(rest.filter(n => hits.has(n)).map(n => `<div class="rs_pz_row rs_wi_grow rs_sch_cand" data-n="${escapeHtml(n)}"><span class="rs_wi_gck ${chosen.has(n) ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(worldSearchLabel(n, owners))}</div>${hits.get(n) ? `<div class="rs_pz_pv">${escapeHtml(hits.get(n))}</div>` : ''}</div></div>`).join('') || '<div class="rs_empty">没找到</div>');
+        const list$ = () => $m.find('.rs_sch_found').html(rest.filter(n => hits.has(n)).map(n => `<div class="rs_pz_row rs_wi_grow rs_sch_cand" data-n="${escapeHtml(n)}"><span class="rs_wi_gck ${chosen.has(n) ? 'fa-solid fa-square-check' : 'rs_wi_box'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(worldSearchLabel(n, owners))}</div>${hits.get(n) ? `<div class="rs_pz_pv">${escapeHtml(hits.get(n))}</div>` : ''}</div></div>`).join('') || '<div class="rs_empty">没找到</div>');
         list$();
         $m.find('.rs_shelf_sheet_in').scrollTop(0);
         $m.off('.pick');
@@ -3275,7 +3275,7 @@ function wiBookSheet() {
     if (!select) return;
     const books = [...select.options].map(o => [o.value, o.textContent]);
     $('#rs_menu').remove();
-    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书</b><div class="rs_pz_pv">点方框开关全局，点名字打开这本</div></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜书名、角色、条目、内容"><span class="rs_chip rs_wi_gonly"></span></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
+    const $m = $('<div id="rs_menu"><div class="rs_shelf_sheet_in"><div class="rs_shelf_sheet_top"><div><b>世界书</b><div class="rs_pz_pv">点方框开关全局，点名字打开这本</div></div></div><div class="rs_pz_filter"><input type="text" class="rs_wi_gq" placeholder="搜书名、角色、条目、内容"><span class="rs_chip rs_wi_gonly"></span></div><div class="rs_wi_glist"></div><div class="rs_shelf_act rs_wi_goff">关掉所有全局世界书</div><div class="rs_shelf_act rs_shelf_cancel">完成</div></div></div>');
     let q = '';
     let only = false;
     let hits = new Map(books.map(([n]) => [n, '']));
@@ -3286,7 +3286,7 @@ function wiBookSheet() {
         $m.find('.rs_wi_gonly').toggleClass('rs_on', only).text(`只看开着的（${on.size}）`);
         $m.find('.rs_wi_glist').html(shown.map(([n, label]) => {
             const tag = [hits.get(n), bindTagText('chat', 'book', n), bindTagText('char', 'book', n)].filter(Boolean).join('；');
-            return `<div class="rs_pz_row rs_wi_grow${n === select.value ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck ${on.has(n) ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(label)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
+            return `<div class="rs_pz_row rs_wi_grow${n === select.value ? ' rs_on' : ''}" data-n="${escapeHtml(n)}"><span class="rs_wi_gck ${on.has(n) ? 'fa-solid fa-square-check' : 'rs_wi_box'}"></span><div class="rs_pz_main"><div class="rs_pz_nm">${escapeHtml(label)}</div>${tag ? `<div class="rs_pz_pv">${escapeHtml(tag)}</div>` : ''}</div></div>`;
         }).join('') || '<div class="rs_empty">没找到</div>');
     };
     draw();
@@ -3300,6 +3300,14 @@ function wiBookSheet() {
     });
     $m.on('click', '.rs_wi_gonly', () => {
         only = !only;
+        draw();
+    });
+    $m.on('click', '.rs_wi_goff', () => {
+        const cur = wiGlobalNames();
+        if (!cur.length) return toastr.info('没有全局开着的世界书');
+        if (!wiSetGlobalNames([])) return toastr.error('这个版本的酒馆找不到全局世界书开关');
+        toastr.success(`关掉了 ${cur.length} 本${bindAll().some(x => x.books.some(n => cur.includes(n))) || wiComboBound() ? '。有绑定的书下次切聊天还会自动开' : ''}`);
+        if (state.target?.kind === 'world') $('#rs_panel .rs_wi_gbtn').replaceWith(wiGlobalBtn(state.target.book));
         draw();
     });
     $m.on('click', '.rs_wi_gck', function (e) {

@@ -6133,3 +6133,12 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     background: #4caf50;
 }
 #rs_panel .rs_sch_lamp.rs_blue::before { background: #2f80ed; }
+#rs_panel .rs_wi_grow .rs_wi_box::before {
+    content: '';
+    display: block;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-radius: 4px;
+}
