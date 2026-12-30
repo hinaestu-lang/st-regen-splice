@@ -2596,8 +2596,7 @@ async function bindRun() {
         wiSetGlobalNames([...new Set([...keep, ...here.books])].filter(n => names.includes(n)));
     }
     await bindTheme(here.theme);
-    const chat = bindScope('chat');
-    await bindSch(chat ? bindGet('chat', chat.id).sch : null);
+    await bindSch(pzSchBound('chat') || pzSchBound('char'));
     await bindWi(combo);
 }
 
@@ -6779,16 +6778,21 @@ function pzOpenSch(on) {
     if (pz.sch) pzRenderSch();
 }
 
+function pzSchBound(scope) {
+    const here = bindScope(scope);
+    return here ? bindGet(scope, here.id).sch : null;
+}
+
 function pzRenderSch() {
     const list = pzSchemes();
     const cur = pzOnIds().sort().join('\n');
-    const chat = bindScope('chat');
-    const bound = chat ? bindGet('chat', chat.id).sch : null;
-    const isBound = x => bound?.preset === pz.tgt.name && bound.name === x.name;
+    const scopes = [['chat', '聊天'], ['char', '角色']].map(([scope, word]) => ({ scope, word, sch: pzSchBound(scope) }));
+    const isBound = (x, sc) => sc.sch?.preset === pz.tgt.name && sc.sch.name === x.name;
     $('#rs_panel .rs_pz_sch_title').text(`开关方案 · ${pz.tgt.name}`);
     $('#rs_panel .rs_pz_sch_list').html(list.length ? list.map((x, i) => {
         const now = [...x.on].sort().join('\n') === cur;
-        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条${x.withText ? ' · 含内容' : ''}${isBound(x) ? ' · 绑了这个聊天' : ''}</div></div><span class="rs_pz_card_btn${isBound(x) ? ' rs_on' : ''}" data-a="bind">${isBound(x) ? '解绑' : '绑聊天'}</span><span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
+        const at = scopes.filter(sc => isBound(x, sc)).map(sc => sc.word);
+        return `<div class="rs_pz_row rs_pz_sch_row${now ? ' rs_pz_sel' : ''}" data-i="${i}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(x.name)}</span>${now ? '<span class="rs_pz_tag rs_pz_same">正在用</span>' : ''}</div><div class="rs_pz_pv">开 ${x.on.length} 条${x.withText ? ' · 含内容' : ''}${at.length ? ` · 绑了这个${at.join('和')}` : ''}</div></div>${scopes.map(sc => `<span class="rs_pz_card_btn${isBound(x, sc) ? ' rs_on' : ''}" data-a="${sc.scope}">${isBound(x, sc) ? '解绑' : '绑'}${sc.word}</span>`).join('')}<span class="rs_pz_card_btn" data-a="upd">更新</span><span class="rs_pz_card_btn" data-a="ren">改名</span><span class="rs_pz_card_btn rs_pz_card_del" data-a="del">删除</span></div>`;
     }).join('') : '<div class="rs_empty">还没有方案。先在目标里把条目开关调好，再点上面的按钮存成方案。</div>');
 }
 
@@ -6797,22 +6801,24 @@ async function pzSchAct(i, a) {
     const x = list[i];
     if (!x) return;
     const textKey = name => `pzsch:${pz.tgt.name}:${name}`;
-    if (a === 'bind') {
-        const here = bindScope('chat');
-        if (!here) return toastr.warning('先打开一个聊天');
-        const cur = bindGet('chat', here.id).sch;
+    if (a === 'chat' || a === 'char') {
+        const here = bindScope(a);
+        if (!here) return toastr.warning(a === 'chat' ? '先打开一个聊天' : '先选一个角色');
+        const cur = bindGet(a, here.id).sch;
         const off = cur?.preset === pz.tgt.name && cur.name === x.name;
-        bindSet('chat', here.id, { sch: off ? null : { preset: pz.tgt.name, name: x.name } });
+        bindSet(a, here.id, { sch: off ? null : { preset: pz.tgt.name, name: x.name } });
         await bindApply();
         pzRenderSch();
-        return toastr.success(off ? `「${x.name}」不再绑这个聊天` : `「${x.name}」绑到了这个聊天：进来自动换上开关和内容，离开换回`);
+        return toastr.success(off ? `「${x.name}」不再绑${here.label}` : `「${x.name}」绑到了${here.label}：进来自动换上开关和内容，离开换回`);
     }
     if (a === 'del') {
         if (!(await askConfirm(`删除方案「${x.name}」？`))) return;
         list.splice(i, 1);
         if (x.withText) idbPut(textKey(x.name), []);
-        for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
-            if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet('chat', id, { sch: null });
+        for (const scope of ['chat', 'char']) {
+            for (const [id, b] of Object.entries(settings().binds?.[scope] || {})) {
+                if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet(scope, id, { sch: null });
+            }
         }
         await bindApply();
     } else if (a === 'upd') {
@@ -6828,8 +6834,10 @@ async function pzSchAct(i, a) {
             if (!await idbPut(textKey(name), texts)) return toastr.error('改名失败');
             idbPut(textKey(x.name), []);
         }
-        for (const [id, b] of Object.entries(settings().binds?.chat || {})) {
-            if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet('chat', id, { sch: { preset: pz.tgt.name, name } });
+        for (const scope of ['chat', 'char']) {
+            for (const [id, b] of Object.entries(settings().binds?.[scope] || {})) {
+                if (b.sch?.preset === pz.tgt.name && b.sch.name === x.name) bindSet(scope, id, { sch: { preset: pz.tgt.name, name } });
+            }
         }
         const held = settings().schHome?.text;
         if (held && held.preset === pz.tgt.name && held.name === x.name) held.name = name;
@@ -6863,14 +6871,15 @@ async function pzNewSch() {
 }
 
 async function pzApplySch(x) {
-    const chat = bindScope('chat');
-    const bound = chat && bindGet('chat', chat.id).sch;
+    const scope = pzSchBound('chat') ? 'chat' : 'char';
+    const bound = pzSchBound(scope);
     if (bound && bound.preset === pz.tgt.name && bound.name !== x.name) {
         if (pz.tgt.dirty) return toastr.info('请先保存预设里的改动');
-        bindSet('chat', chat.id, { sch: { preset: pz.tgt.name, name: x.name } });
+        const here = bindScope(scope);
+        bindSet(scope, here.id, { sch: { preset: pz.tgt.name, name: x.name } });
         pzOpenSch(false);
         await bindApply();
-        return toastr.success(`这个聊天改绑「${x.name}」了`);
+        return toastr.success(`${here.label}改绑「${x.name}」了`);
     }
     if (x.withText && !(await askConfirm(`「${x.name}」存了条目内容，应用后这个预设的条目正文会换回存方案时的样子。继续吗？`))) return;
     const wasDirty = pz.tgt.dirty;

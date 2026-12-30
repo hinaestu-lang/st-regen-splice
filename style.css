@@ -1820,6 +1820,12 @@
 
 #rs_panel .rs_pz_sch_row {
     cursor: pointer;
+    flex-wrap: wrap;
+    gap: 8px 6px;
+}
+
+#rs_panel .rs_pz_sch_row > .rs_pz_main {
+    flex: 1 1 100%;
 }
 
 #rs_panel .rs_pz_sch_row .rs_pz_card_btn {
