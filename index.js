@@ -10978,6 +10978,7 @@ function extRender() {
     }
     $('#rs_panel .rs_ext').html(`${tabs}
 <div class="rs_bar rs_ext_head"><input type="search" class="text_pole rs_ext_q" placeholder="搜插件名或仓库名" value="${escapeHtml(ext.q)}"><span class="rs_icon rs_ext_check fa-solid fa-rotate" title="重新检查更新"></span></div>
+<div class="rs_bar rs_ext_head"><input type="url" class="text_pole rs_ext_q rs_ext_url" placeholder="贴仓库地址装新插件" autocapitalize="off" autocorrect="off"><span class="rs_pz_card_btn rs_ext_add">安装</span></div>
 <div class="rs_ext_top"></div>
 <div class="rs_pz_list rs_ext_list"></div>`);
     extRenderList();
@@ -11029,6 +11030,27 @@ async function extUpdateAll() {
     let n = 0;
     for (const x of todo) if (await extUpdate(x)) n++;
     if (n) toastr.success(`更新了 ${n} 个插件，刷新页面后生效`);
+}
+
+async function extAdd() {
+    const input = document.querySelector('#rs_panel .rs_ext_url');
+    const url = input?.value.trim();
+    if (!url) return toastr.info('先贴仓库地址');
+    if (!/^https?:\/\/[^\s/]+\/\S+/.test(url)) return toastr.warning('地址要以 https:// 开头');
+    const $btn = $('#rs_panel .rs_ext_add');
+    if ($btn.data('busy')) return;
+    if (!(await askConfirm(`安装 ${extRepo(url)}？第三方插件能读写酒馆里的东西，只装信得过的。`))) return;
+    $btn.data('busy', true).text('安装中…');
+    const r = await apiPost('/api/extensions/install', { url, global: false });
+    if (!r?.ok) {
+        const why = r ? await r.text().catch(() => '') : '';
+        toastr.error(why.slice(0, 200) || '请求没成功', '没装上');
+        $btn.data('busy', false).text('安装');
+        return;
+    }
+    ext.reload = true;
+    toastr.success('装好了，刷新页面后生效');
+    await extLoad();
 }
 
 async function extInstall(d) {
@@ -13786,7 +13808,7 @@ const LOADERS = {
         return { kind: 'cut', subtitle: '点楼层或输入楼号', initial: '' };
     },
     toc: async () => ({ kind: 'toc', subtitle: '按状态栏或首句列出楼层', initial: '' }),
-    ext: async () => ({ kind: 'ext', subtitle: '更新、删除插件，清理残留', initial: '' }),
+    ext: async () => ({ kind: 'ext', subtitle: '安装、更新、删除插件，清理残留', initial: '' }),
     bin: async () => ({ kind: 'bin', subtitle: '删掉的东西先放这里', initial: '' }),
 };
 
@@ -14137,10 +14159,11 @@ function bindPanelEvents() {
             binRender();
         })
         .on('click', '#rs_panel .rs_ext_list [data-a]', function () { extAct(this.closest('[data-n]').dataset.n, this.dataset.a); })
-        .on('input', '#rs_panel .rs_ext_q', function () {
+        .on('input', '#rs_panel .rs_ext_q:not(.rs_ext_url)', function () {
             ext.q = this.value;
             extRenderList();
         })
+        .on('click', '#rs_panel .rs_ext_add', extAdd)
         .on('click', '#rs_panel .rs_ext_all', extUpdateAll)
         .on('click', '#rs_panel .rs_ext_check', () => extCheck(true))
         .on('click', '#rs_panel .rs_ext_reload_btn', () => location.reload())
