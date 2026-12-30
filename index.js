@@ -2537,7 +2537,15 @@ async function wiSchemeAction(button) {
         }
         if (isDirty()) return toastr.info('请先保存正文');
         const bound = wiBoundName(t.book);
-        if (bound && bound !== name) return toastr.info(`这个聊天绑着「${bound}」，先解绑再应用别的方案`);
+        if (bound && bound !== name) {
+            if (wiHasSettingsEdits()) return toastr.info('请先保存条目设置');
+            const here = bindScope('chat');
+            bindSet('chat', here.id, { wi: { ...bindGet('chat', here.id).wi, [t.book]: name } });
+            select.innerHTML = wiSchemeOptions(schemes, t.book, name);
+            control.querySelector('[data-scheme="bind"]').textContent = wiBindLabel(t.book, name);
+            await bindApply();
+            return toastr.success(`这个聊天改绑「${name}」了`);
+        }
         if (scheme.withText && !(await askConfirm(`「${name}」连内容一起存过，应用后这本书里的条目正文和名字也会换回存方案时的样子。继续吗？`))) return;
         const data = structuredClone(await ctx().loadWorldInfo(t.book));
         if (!stillHere() || isDirty() || wiHasSettingsEdits()) return;
@@ -6758,7 +6766,13 @@ async function pzNewSch() {
 async function pzApplySch(x) {
     const chat = bindScope('chat');
     const bound = chat && bindGet('chat', chat.id).sch;
-    if (bound && bound.preset === pz.tgt.name && bound.name !== x.name) return toastr.info(`这个聊天绑着「${bound.name}」，先解绑再应用别的方案`);
+    if (bound && bound.preset === pz.tgt.name && bound.name !== x.name) {
+        if (pz.tgt.dirty) return toastr.info('请先保存预设里的改动');
+        bindSet('chat', chat.id, { sch: { preset: pz.tgt.name, name: x.name } });
+        pzOpenSch(false);
+        await bindApply();
+        return toastr.success(`这个聊天改绑「${x.name}」了`);
+    }
     if (x.withText && !(await askConfirm(`「${x.name}」存了条目内容，应用后这个预设的条目正文会换回存方案时的样子。继续吗？`))) return;
     const wasDirty = pz.tgt.dirty;
     const set = new Set(x.on);
