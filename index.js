@@ -11543,7 +11543,9 @@ async function genSaved() {
 
 function genAll() {
     const ids = new Set(gen.list.map(x => x.id));
-    return [...gen.list, ...(gen.saved || []).filter(x => !ids.has(x.id))].sort((a, b) => b.at - a.at);
+    return [...gen.list, ...(gen.saved || []).filter(x => !ids.has(x.id))]
+        .filter(x => x.main || x.lite || x.type !== 'normal' || x.parts.filter(p => p.src === '预设').length > 4)
+        .sort((a, b) => b.at - a.at);
 }
 
 async function genKeep(r) {
@@ -11603,15 +11605,22 @@ function genSnapExt(cur) {
     cur.ext = [...map.values()];
 }
 
+function genArm(data) {
+    if (data?.dryRun || !gen.cur || gen.cur.parts) return;
+    if (gen.quiet) gen.quiet = false;
+    else genArmed.add(gen.cur);
+}
+
 function genStart(type, _opts, dryRun) {
-    if (dryRun || type === 'quiet') return;
-    gen.cur = { id: pzUid(), at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
+    if (dryRun) return;
+    gen.quiet = type === 'quiet';
+    if (gen.quiet) return;
+    gen.cur = { id: pzUid(), main: true, at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
     genSnapExt(gen.cur);
     const last = ctx().chat?.at(-1);
     if (last) genLastBefore.set(gen.cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
 }
 
-let genLastWi = { at: 0, chat: null, wi: [] };
 
 function genKeyMatch(text, key, e) {
     const re = /^\/(.+)\/([a-z]*)$/s.exec(key);
@@ -11681,8 +11690,8 @@ function genWiHit(e, list) {
 }
 
 function genWi(list) {
-    if (!Array.isArray(list)) return;
-    const wi = list.map(e => ({
+    if (!Array.isArray(list) || !gen.cur || gen.cur.parts || genArmed.has(gen.cur)) return;
+    gen.cur.wi = list.map(e => ({
         world: String(e?.world ?? ''),
         uid: e?.uid,
         name: String(e?.comment || ''),
@@ -11695,14 +11704,13 @@ function genWi(list) {
         content: String(e?.content ?? ''),
         hit: genWiHit(e, list),
     }));
-    genLastWi = { at: Date.now(), chat: favChatId(), wi };
-    if (gen.cur && !gen.cur.parts) gen.cur.wi = wi;
 }
 
 function genSource(src) {
     return ({ '扩展': '插件注入', '聊天': '聊天记录', '其他': '来源不明' })[src] || src || '来源不明';
 }
 
+const genArmed = new WeakSet();
 const genDrafts = new WeakMap();
 const genReady = new WeakMap();
 const genPreMerged = new WeakMap();
@@ -12028,7 +12036,7 @@ function genPromptOf(data) {
 
 function genData(data, dryRun) {
     const cur = gen.cur;
-    if (dryRun || !cur || cur.parts) return;
+    if (dryRun || !cur || cur.parts || !genArmed.has(cur)) return;
     genSnapExt(cur);
     const prompt = genPromptOf(data);
     if (prompt) genDrafts.set(cur, structuredClone(prompt));
@@ -12036,7 +12044,7 @@ function genData(data, dryRun) {
 
 function genChatRequest(data) {
     const cur = gen.cur;
-    if (!cur || cur.parts || cur.chat !== favChatId()) return;
+    if (!cur || cur.parts || !genArmed.has(cur) || data?.type === 'quiet' || cur.chat !== favChatId()) return;
     genSnapExt(cur);
     const prompt = genPromptOf(data);
     if (Array.isArray(prompt)) genReady.set(cur, structuredClone(prompt));
@@ -12044,7 +12052,7 @@ function genChatRequest(data) {
 
 function genPromptReady(data) {
     const cur = gen.cur;
-    if (!cur || cur.parts || data?.dryRun || cur.chat !== favChatId()) return;
+    if (!cur || cur.parts || data?.dryRun || !genArmed.has(cur) || cur.chat !== favChatId()) return;
     genSnapExt(cur);
     const prompt = genPromptOf(data?.chat ?? data);
     if (Array.isArray(prompt)) {
@@ -12068,19 +12076,14 @@ function bindGenRequestCapture() {
         try {
             const prompt = genRequestPrompt(input, init);
             if (prompt) {
-                let cur = gen.cur;
-                if (!cur || genWrites.has(cur) || cur.chat !== favChatId()) {
-                    const lastWi = genLastWi.chat === favChatId() && Date.now() - genLastWi.at < 120000 ? genLastWi.wi : [];
-                    cur = { id: pzUid(), at: Date.now(), type: 'normal', chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: lastWi, ext: [], parts: null, mesid: null };
-                    genSnapExt(cur);
-                    const last = ctx().chat?.at(-1);
-                    if (last) genLastBefore.set(cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
-                    gen.cur = cur;
+                const cur = gen.cur;
+                const chatApi = /chat-completions/.test(String(input?.url ?? input));
+                const own = cur && !genWrites.has(cur) && genArmed.has(cur) && cur.chat === favChatId() && (!chatApi || genReady.has(cur));
+                if (own) {
+                    genWrites.set(cur, genRecordPrompt(cur, prompt).catch(error => {
+                        console.warn('[重生成拼接] 请求正文记录失败', error);
+                    }));
                 }
-                const write = genRecordPrompt(cur, prompt).catch(error => {
-                    console.warn('[重生成拼接] 请求正文记录失败', error);
-                });
-                genWrites.set(cur, write);
             }
         } catch { }
         return Reflect.apply(fetch, this, arguments);
@@ -12139,7 +12142,6 @@ async function genEnd() {
     const cur = gen.cur;
     if (!cur) return;
     if (!cur.parts && !genWrites.has(cur) && !genReady.has(cur) && !genDrafts.has(cur) && $('#mes_stop').is(':visible')) return;
-    gen.cur = null;
     await genWrites.get(cur);
     const ready = genReady.get(cur);
     const draft = genDrafts.get(cur);
@@ -12156,6 +12158,7 @@ async function genEnd() {
     if (!latest || latest.is_user) return;
     const before = genLastBefore.get(cur);
     if (before?.last === latest && before.text === latest.mes && before.date === latest.send_date && before.swipe === latest.swipe_id) return;
+    if (gen.cur === cur) gen.cur = null;
     cur.mesid = i;
     cur.date = String(chat[i].send_date ?? '');
     if (cur.parts.length === 1 && cur.parts[0].name === '整个提示词') {
@@ -17659,6 +17662,7 @@ jQuery(() => {
     c.eventSource.on(ev.GENERATION_ENDED, rtyEnded);
     if (ev.WORLD_INFO_ACTIVATED) c.eventSource.on(ev.WORLD_INFO_ACTIVATED, genWi);
     try { bindGenRequestCapture(); } catch { }
+    if (ev.GENERATE_AFTER_COMBINE_PROMPTS) c.eventSource.on(ev.GENERATE_AFTER_COMBINE_PROMPTS, genArm);
     if (ev.GENERATE_AFTER_DATA) c.eventSource.on(ev.GENERATE_AFTER_DATA, genData);
     if (ev.CHAT_COMPLETION_PROMPT_READY) c.eventSource.on(ev.CHAT_COMPLETION_PROMPT_READY, genPromptReady);
     if (ev.CHAT_COMPLETION_SETTINGS_READY) {
