@@ -11613,6 +11613,73 @@ function genStart(type, _opts, dryRun) {
 
 let genLastWi = { at: 0, chat: null, wi: [] };
 
+function genKeyMatch(text, key, e) {
+    const re = /^\/(.+)\/([a-z]*)$/s.exec(key);
+    if (re) {
+        try {
+            const m = new RegExp(re[1], re[2].replace('g', '')).exec(text);
+            if (m) return m[0];
+            return null;
+        } catch {
+            return null;
+        }
+    }
+    const exact = e?.caseSensitive ?? $('#world_info_case_sensitive').prop('checked');
+    const hay = exact ? text : text.toLowerCase();
+    const needle = exact ? key : key.toLowerCase();
+    const whole = e?.matchWholeWords ?? $('#world_info_match_whole_words').prop('checked');
+    const found = whole && !/\s/.test(needle)
+        ? new RegExp(`(?:^|\\W)(${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:$|\\W)`).test(hay)
+        : hay.includes(needle);
+    return found ? key : null;
+}
+
+function genWiSources(e, list) {
+    const c = ctx();
+    const depth = Number(e?.scanDepth ?? $('#world_info_depth').val() ?? 2);
+    const names = $('#world_info_include_names').prop('checked') !== false;
+    const chat = (c.chat || []).map((m, i) => ({ m, i })).filter(x => !x.m.is_system);
+    if (gen.cur?.type === 'swipe' && chat.length && !chat[chat.length - 1].m.is_user) chat.pop();
+    const out = depth > 0 ? chat.slice(-depth).reverse().map(({ m, i }) => ({ where: `第 ${i} 楼（${m.name || (m.is_user ? '用户' : '角色')}）`, text: `${names && m.name ? `${m.name}: ` : ''}${m.mes || ''}` })) : [];
+    const d = currentChar()?.data || {};
+    for (const [flag, where, text] of [
+        ['matchPersonaDescription', '用户人设', c.powerUserSettings?.persona_description],
+        ['matchCharacterDescription', '角色描述', d.description],
+        ['matchCharacterPersonality', '角色性格', d.personality],
+        ['matchCharacterDepthPrompt', '角色深度提示', d.extensions?.depth_prompt?.prompt],
+        ['matchScenario', '场景', d.scenario],
+        ['matchCreatorNotes', '创作者注释', d.creator_notes],
+    ]) {
+        if (e?.[flag] && text) out.push({ where, text: String(text) });
+    }
+    if (!e?.excludeRecursion && $('#world_info_recursive').prop('checked') !== false) {
+        for (const o of list) {
+            if (o !== e && !o?.preventRecursion && o?.content) out.push({ where: `条目「${o.comment || o.uid}」的正文`, text: String(o.content) });
+        }
+    }
+    return out;
+}
+
+function genWiHit(e, list) {
+    if (e?.constant) return '蓝灯常驻';
+    const sources = genWiSources(e, list);
+    const sub = k => String(ctx().substituteParams?.(k) ?? k).trim();
+    const find = keys => {
+        for (const src of sources) {
+            for (const raw of keys || []) {
+                const key = sub(raw);
+                const got = key && genKeyMatch(src.text, key, e);
+                if (got) return { key, got, src };
+            }
+        }
+        return null;
+    };
+    const hit = find(e?.key);
+    if (!hit) return e?.vectorized ? '向量匹配' : '没在楼层和设定里找到关键词（可能来自作者注释、插件注入或黏性延续）';
+    const second = e?.selective && e?.keysecondary?.length ? find(e.keysecondary) : null;
+    return `关键词「${hit.key}」← ${hit.src.where}：${wfindSnip(hit.src.text, hit.got.toLowerCase())}${second ? `；次要词「${second.key}」← ${second.src.where}` : ''}`;
+}
+
 function genWi(list) {
     if (!Array.isArray(list)) return;
     const wi = list.map(e => ({
@@ -11626,6 +11693,7 @@ function genWi(list) {
         depth: e?.depth,
         order: e?.order,
         content: String(e?.content ?? ''),
+        hit: genWiHit(e, list),
     }));
     genLastWi = { at: Date.now(), chat: favChatId(), wi };
     if (gen.cur && !gen.cur.parts) gen.cur.wi = wi;
@@ -12090,7 +12158,7 @@ function genGroupHtml(r) {
     r.wi.forEach((entry, index) => {
         const name = entry.world || '未识别世界书';
         const found = matches[index];
-        const fields = [name, '世界书', entry.name, entry.content, ...(entry.keys || []), ...found.parts.map(part => part.text)];
+        const fields = [name, '世界书', entry.name, entry.content, entry.hit, ...(entry.keys || []), ...found.parts.map(part => part.text)];
         if (query && !fields.some(match)) return;
         if (!books.has(name)) books.set(name, []);
         books.get(name).push([entry, index, found]);
@@ -12117,7 +12185,7 @@ function genGroupHtml(r) {
                     const tok = wiTok(entry, found);
                     const status = (tok ? `约 ${tok} token · ` : '') + (found.parts.length ? '已对应发送原文' : found.matchingText ? '发送中找到相同正文' : '未定位发送原文');
                     const inner = gen.exp.has(id) ? `<pre class="rs_fav_raw">${escapeHtml(text)}</pre>` : '';
-                    return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || ('条目 ' + (entry.uid ?? index + 1)))} ${genWiTag(entry)}</div><div class="rs_pz_pv">${status}</div>${expanded(id, inner)}</div></div>`;
+                    return `<div class="rs_pz_row rs_gen_item" data-k="${id}"><div class="rs_pz_main"><div class="rs_pz_name">${escapeHtml(entry.name || ('条目 ' + (entry.uid ?? index + 1)))} ${genWiTag(entry)}</div><div class="rs_pz_pv">${status}</div>${entry.hit ? `<div class="rs_pz_pv rs_gen_hit">触发：${escapeHtml(entry.hit)}</div>` : ''}${expanded(id, inner)}</div></div>`;
                 }).join('');
             }
             if (parts.length && books.size) rows += '<div class="rs_fav_note">未对应到具体条目的发送片段</div>';
