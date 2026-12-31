@@ -9736,173 +9736,253 @@ function tyUses(decls) {
     return labels.slice(0, 3).join('／') + (labels.length > 3 ? ` 等 ${labels.length} 处` : '');
 }
 
-function tyPeekButton(sels = '') {
-    return `<button type="button" class="rs_icon rs_ty_peek fa-solid fa-eye" data-sel="${escapeHtml(sels)}" title="在页面上看位置" aria-label="在页面上看位置"></button>`;
+function tyPeekButton() {
+    return `<button type="button" class="rs_icon rs_ty_peek fa-solid fa-eye" title="看它在哪" aria-label="看它在哪"></button>`;
 }
 
-function tyPeekRoot() {
-    let root = document.getElementById('rs_panel');
-    while (root.parentElement && root.parentElement !== document.body && root.parentElement !== document.documentElement) root = root.parentElement;
-    return root;
+function tyFind(part, root = document) {
+    let css = part.replace(/:not\(\s*:[-\w]+\s*\)/g, '').replace(/::[-\w]+(\([^)]*\))?|:(?:hover|focus-visible|focus-within|focus|active|visited|before|after)(?![-\w])/g, '').trim();
+    if (!css) return [];
+    if (/[>+~]$/.test(css)) css += ' *';
+    try { return [...root.querySelectorAll(css)].filter(el => !el.closest('#rs_panel, #rs_ball, #rs_menu, #rs_overlay')); } catch { return []; }
 }
 
-function tyFind(sels, root = document) {
-    const found = new Set();
-    for (const sel of sels) {
-        for (const part of tySplit(tyFlatSel(sel), ch => ch === ',')) {
-            let css = part.replace(/:not\(\s*:[-\w]+\s*\)/g, '').replace(/::[-\w]+(\([^)]*\))?|:(?:hover|focus-visible|focus-within|focus|active|visited|before|after)(?![-\w])/g, '').trim();
-            if (!css) continue;
-            if (/[>+~]$/.test(css)) css += ' *';
-            try { root.querySelectorAll(css).forEach(el => found.add(el)); } catch { }
-        }
+const TY_SHELL = '#bg1, #bg_custom, #top-bar, #top-settings-holder, #sheld, #chat, #form_sheld';
+const TY_VIEW_H = 240;
+const TY_VIEW_KIDS = 24;
+
+function tyCopy(node, spot) {
+    if (node.nodeType === 3) return node.cloneNode();
+    if (node.nodeType !== 1 || /^(?:script|iframe|video|audio|canvas|template|noscript|object|embed)$/i.test(node.localName) || node.id?.startsWith('rs_')) return null;
+    const holds = node.contains(spot);
+    const out = node.cloneNode();
+    if (node === spot) out.setAttribute('data-rs-spot', '');
+    if (node.classList.contains('drawer-content') && !holds) {
+        out.classList.replace('openDrawer', 'closedDrawer');
+        return out;
     }
-    return [...found].filter(el => !el.closest('#rs_panel, #rs_ball, #rs_menu, #rs_overlay'));
+    let kids = [...node.childNodes];
+    if (node === document.body) kids = kids.filter(x => x.nodeType === 1 && (x.contains(spot) || x.matches(TY_SHELL) || x.querySelector(TY_SHELL)));
+    else if (node.id === 'chat') {
+        const floors = [...node.querySelectorAll(':scope > .mes')];
+        const own = floors.find(x => x.contains(spot));
+        kids = own ? [own] : kids.filter(x => x.contains?.(spot)).concat(floors.slice(-2));
+    } else if (kids.length > TY_VIEW_KIDS && !node.closest('.mes_text')) kids = kids.filter((x, i) => i < TY_VIEW_KIDS || x.contains(spot));
+    for (const kid of kids) {
+        const copy = tyCopy(kid, spot);
+        if (copy) out.append(copy);
+    }
+    return out;
 }
 
-const tyShown = el => el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false && el.getBoundingClientRect().width > 1 && el.getBoundingClientRect().height > 1;
-const tyInView = el => {
-    const r = el.getBoundingClientRect();
-    return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
-};
-
-function tyReveal(el, undo) {
-    for (let up = el; up && up !== document.body; up = up.parentElement) {
-        const closed = up.classList.contains('closedDrawer');
-        if (!closed && getComputedStyle(up).display !== 'none') continue;
-        const style = up.getAttribute('style');
-        undo.push(() => {
-            if (closed) up.classList.replace('openDrawer', 'closedDrawer');
-            if (style === null) up.removeAttribute('style');
-            else up.setAttribute('style', style);
-        });
-        if (closed) up.classList.replace('closedDrawer', 'openDrawer');
+function tyOpenUp(el) {
+    const win = el.ownerDocument.defaultView;
+    for (let up = el; up && up !== el.ownerDocument.body; up = up.parentElement) {
+        if (up.classList.contains('closedDrawer')) up.classList.replace('closedDrawer', 'openDrawer');
+        if (win.getComputedStyle(up).display !== 'none') continue;
         up.style.removeProperty('display');
-        if (getComputedStyle(up).display === 'none') up.style.setProperty('display', 'block', 'important');
+        if (win.getComputedStyle(up).display === 'none') up.style.setProperty('display', 'block', 'important');
     }
 }
 
-function tySample(sels, undo) {
-    const page = document.getElementById('popup_template')?.content;
-    if (page && tyFind(sels, page).length) {
-        const pop = page.querySelector('.popup')?.cloneNode(true);
-        if (!pop) return;
-        pop.querySelector('.popup-content').innerHTML = '<h3>弹窗示例</h3><div>这是临时摆出来给你看颜色的。</div>';
-        pop.querySelectorAll('.popup-crop-wrap').forEach(x => x.remove());
-        pop.style.zIndex = '2147483000';
-        document.body.append(pop);
-        pop.setAttribute('open', '');
-        undo.push(() => pop.remove());
-    } else if (sels.some(sel => /toast/.test(sel))) {
-        const $toast = toastr.info('这是临时摆出来给你看颜色的', '提示示例', { timeOut: 0, extendedTimeOut: 0 });
-        undo.push(() => $toast?.remove?.());
-    }
+function tySamples(doc) {
+    const text = '<h1>大标题</h1><h3>小标题</h3><p>正文，<q>“引号里的话”</q>，<em>斜体</em>，<strong>加粗</strong>，<u>下划线</u>，<a href="#">链接</a>。</p><blockquote>引用块</blockquote><hr><pre><code>代码块</code></pre><table><tr><th>表头</th><td>表格</td></tr></table>';
+    const floor = document.querySelector('#chat .mes:last-of-type') || document.querySelector('#chat .mes');
+    return [
+        () => {
+            const pop = document.getElementById('popup_template')?.content.querySelector('.popup');
+            if (!pop) return null;
+            const out = doc.importNode(pop, true);
+            out.querySelector('.popup-content').innerHTML = '<h3>弹窗示例</h3><div>弹窗里的文字</div>';
+            out.querySelectorAll('.popup-crop-wrap').forEach(x => x.remove());
+            out.setAttribute('open', '');
+            return out;
+        },
+        () => {
+            const out = doc.createElement('div');
+            out.id = 'toast-container';
+            out.className = 'toast-top-center';
+            out.innerHTML = '<div class="toast toast-info" style="display:block"><div class="toast-title">提示示例</div><div class="toast-message">提示里的文字</div></div>';
+            return out;
+        },
+        () => {
+            const copy = floor && doc.adoptNode(tyCopy(floor, floor));
+            const body = copy?.querySelector('.mes_text');
+            if (!body) return null;
+            body.innerHTML = text;
+            copy.removeAttribute('data-rs-spot');
+            return copy;
+        },
+    ];
 }
 
-let tyShowing = null;
+async function tyFrame(box, spot) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.setAttribute('scrolling', 'no');
+    frame.tabIndex = -1;
+    frame.style.width = `${innerWidth}px`;
+    frame.style.height = `${innerHeight}px`;
+    const attrs = el => [...el.attributes].map(x => ` ${x.name}="${escapeHtml(x.value)}"`).join('');
+    const sheets = [...document.querySelectorAll('link[rel~="stylesheet"], style')].map(el => el.outerHTML).join('');
+    frame.srcdoc = `<!doctype html><html${attrs(document.documentElement)}><head><base href="${escapeHtml(document.baseURI)}">${sheets}<style>*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}html,body{overflow:hidden!important}</style></head><body${attrs(document.body)}></body></html>`;
+    await new Promise(resolve => {
+        frame.onload = resolve;
+        setTimeout(resolve, 3000);
+        box.replaceChildren(frame);
+    });
+    const doc = frame.contentDocument;
+    if (!doc?.body) return null;
+    const page = tyCopy(document.body, spot);
+    doc.body.append(...page.childNodes);
+    return { frame, doc };
+}
+
+let tyView = null;
+
+function tyViewClose() {
+    if (!tyView) return;
+    clearInterval(tyView.timer);
+    tyView.box.remove();
+    tyView = null;
+}
 
 async function tyShow(button) {
-    tyShowing?.();
+    const again = tyView?.button === button;
+    tyViewClose();
+    if (again) return;
     const rule = button.closest('.rs_ty_rule');
     let css = [];
-    let sels;
-    let label;
+    let users;
     if (rule) {
-        sels = [button.dataset.sel];
-        label = rule.querySelector('.rs_ty_rule_title b').textContent;
+        const d = bzDeclsIn(bz.blocks[Number(rule.dataset.block)], bz.blocks[Number(rule.dataset.block)].text, 0, '', [], true)[Number(rule.dataset.order)];
+        users = d ? [d] : [];
     } else {
         const image = !!button.closest('.rs_ty_asset_image');
         const target = tyCssTarget(image ? button : button.parentElement.querySelector('.rs_ty_asset_color'), image ? 'image' : 'color');
         if (!target) return;
-        if (target.block.off) return toastr.info('这一段是关闭的，页面上没有效果');
-        const users = tyUsers(target.group.ords.map(n => target.hits[n].d));
-        sels = [...new Set(users.filter(d => !d.name.startsWith('--')).map(d => d.sel))];
-        label = button.parentElement.querySelector('span').textContent;
-        css = ['#ff00ff', '#00e676'].map(color => image
-            ? `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="${color}"/></svg>`)}`
-            : color).map(paint => bzJoin(bz.blocks.map(block => block === target.block
-            ? { ...block, text: rtSwap(target.original, target.hits, target.group.ords, paint) }
-            : block)));
+        users = tyUsers(target.group.ords.map(n => target.hits[n].d)).filter(d => !d.name.startsWith('--'));
+        const paint = image ? `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff00ff"/></svg>')}` : '#ff00ff';
+        css = [bzText(), bzJoin(bz.blocks.map(block => block === target.block
+            ? { ...block, text: rtSwap(target.original, target.hits, target.group.ords, paint) } : block))];
     }
-    if (!sels.length) return toastr.info('CSS 里没有地方用到它');
-    const undo = [];
-    const root = tyPeekRoot();
-    let live = true;
-    let timer = 0;
-    const cover = document.createElement('div');
-    cover.className = 'rs_peek_cover';
-    cover.innerHTML = `<div class="rs_peek_tip"><b>${escapeHtml(label)}</b><span></span></div>`;
-    const end = () => {
-        if (!live) return;
-        live = false;
-        tyShowing = null;
-        clearTimeout(timer);
-        cover.remove();
-        undo.reverse().forEach(fn => fn());
-        if (css.length) bzStyle(bzText());
-        root.classList.remove('rs_peeking');
+    const spots = [];
+    for (const d of users) {
+        for (const part of tySplit(tyFlatSel(d.sel), ch => ch === ',')) {
+            const label = `${tyWhere(part, true)} · ${tyPaintName(d.name)}`;
+            if (spots.length < 8 && !spots.some(x => x.label === label)) spots.push({ part, label, d, state: tyName(part).state });
+        }
+    }
+    const box = document.createElement('div');
+    box.className = 'rs_ty_view';
+    box.innerHTML = `<div class="rs_ty_view_tabs">${spots.map((x, i) => `<span class="rs_chip" data-i="${i}">${escapeHtml(x.label)}</span>`).join('')}</div><div class="rs_ty_view_box"></div><div class="rs_ty_view_note"></div>`;
+    (rule ? rule.querySelector('.rs_ty_rule_title') : button.closest('.rs_ty_color_row')).after(box);
+    const me = tyView = { button, box, timer: 0 };
+    const draw = i => tyViewDraw(me, spots[i], css).catch(error => {
+        console.warn('[重生成拼接] 位置预览失败', error);
+        if (tyView === me) box.querySelector('.rs_ty_view_note').textContent = '画不出来';
+    });
+    box.querySelector('.rs_ty_view_tabs').addEventListener('click', e => {
+        const chip = e.target.closest('.rs_chip');
+        if (chip) draw(Number(chip.dataset.i));
+    });
+    if (!spots.length) {
+        box.querySelector('.rs_ty_view_note').textContent = 'CSS 里没有地方用到它';
+        return;
+    }
+    let first = 0;
+    const live = spots.findIndex(x => tyFind(x.part).some(el => el.closest('#chat .mes, #form_sheld')));
+    if (live > 0) first = live;
+    await draw(first);
+}
+
+async function tyViewDraw(me, spot, css) {
+    clearInterval(me.timer);
+    const turn = me.turn = (me.turn || 0) + 1;
+    const stale = () => tyView !== me || me.turn !== turn;
+    const view = me.box.querySelector('.rs_ty_view_box');
+    const note = me.box.querySelector('.rs_ty_view_note');
+    me.box.querySelectorAll('.rs_chip').forEach(x => x.classList.toggle('rs_on', x.textContent === spot.label));
+    note.textContent = '正在画…';
+    const found = tyFind(spot.part);
+    const real = found.filter(el => el.checkVisibility?.() !== false).at(-1) || found.at(-1) || null;
+    const made = await tyFrame(view, real);
+    if (stale()) return;
+    if (!made) {
+        note.textContent = '画不出来';
+        return;
+    }
+    const { frame, doc } = made;
+    let el = doc.querySelector('[data-rs-spot]');
+    let says = '';
+    if (!el) {
+        for (const make of tySamples(doc)) {
+            const item = make();
+            if (!item) continue;
+            (item.classList.contains('mes') ? doc.getElementById('chat') || doc.body : doc.body).append(item);
+            const inside = tyFind(spot.part, doc).filter(x => item.contains(x));
+            if (inside.length) {
+                el = inside[0];
+                if (item.classList.contains('mes')) doc.querySelectorAll('#chat > .mes').forEach(x => { if (x !== item) x.remove(); });
+                says = '现在页面上没有，这是示例';
+                break;
+            }
+            item.remove();
+        }
+    }
+    if (!el && /^(?:html|body|:root|\*)/.test(spot.part)) el = doc.body;
+    if (!el) {
+        view.replaceChildren();
+        note.textContent = '现在页面上没有它，要等它出现才画得出来';
+        return;
+    }
+    el.setAttribute('data-rs-spot', '');
+    tyOpenUp(el);
+    for (let up = el.parentElement; up && up !== doc.body; up = up.parentElement) {
+        if (up.scrollHeight <= up.clientHeight + 2) continue;
+        const r = el.getBoundingClientRect();
+        const q = up.getBoundingClientRect();
+        up.scrollTop += r.top - q.top - Math.max(0, (up.clientHeight - r.height) / 2);
+    }
+    const extra = doc.createElement('style');
+    doc.head.append(extra);
+    let custom = doc.getElementById('custom-style');
+    if (!custom) {
+        custom = doc.createElement('style');
+        doc.head.append(custom);
+        custom.textContent = bzText();
+    }
+    const forced = /按住|选中时|勾选后|不能点/.test(spot.state);
+    const show = `[data-rs-spot]{${spot.d.name}:${spot.d.value} !important}`;
+    let on = false;
+    const flip = () => {
+        if (!me.box.isConnected) return tyView === me ? tyViewClose() : clearInterval(me.timer);
+        on = !on;
+        if (forced) extra.textContent = on ? show : '';
+        else if (css.length) custom.textContent = css[on ? 1 : 0];
     };
-    tyShowing = end;
-    try {
-        let all = tyFind(sels);
-        let note = '';
-        if (!all.length) {
-            tySample(sels, undo);
-            all = tyFind(sels);
-            note = '平时不显示，先摆个示例';
-        }
-        if (!all.length) {
-            end();
-            return toastr.info(`「${label}」现在页面上没有，要等它出现才看得到`);
-        }
-        root.classList.add('rs_peeking');
-        const chat = chatEl();
-        const top = chat?.scrollTop;
-        if (!all.some(el => tyShown(el) && tyInView(el))) {
-            const away = all.filter(tyShown);
-            const one = away.at(-1) || all[0];
-            if (!away.length) {
-                tyReveal(one, undo);
-                note ||= '平时是收起来的，先帮你打开';
-                await new Promise(resolve => setTimeout(resolve, 450));
-                if (!live) return;
-            } else note ||= '不在当前画面，先滚过去';
-            one.scrollIntoView({ block: 'center', inline: 'nearest' });
-            window.scrollTo(0, 0);
-            if (chat) undo.push(() => { chat.scrollTop = top; });
-        }
-        const rects = all.filter(el => tyShown(el) && tyInView(el)).slice(0, 40).map(el => el.getBoundingClientRect());
-        if (!rects.length) {
-            end();
-            return toastr.info(`「${label}」现在显示不出来，可能被这份美化藏起来了`);
-        }
-        const state = tyName(tySplit(tyFlatSel(sels[0]), ch => ch === ',')[0] || '').state;
-        if (/按住|选中时|勾选后|不能点/.test(state)) note = [note, `${state}才变成这个颜色`].filter(Boolean).join('；');
-        cover.querySelector('span').textContent = `${note ? note + ' · ' : ''}点任意处返回`;
-        for (const r of rects) {
-            const mark = document.createElement('div');
-            mark.className = 'rs_peek_mark';
-            const left = Math.max(2, r.left);
-            const y = Math.max(2, r.top);
-            Object.assign(mark.style, { left: `${left}px`, top: `${y}px`, width: `${Math.min(innerWidth - 2, r.right) - left}px`, height: `${Math.min(innerHeight - 2, r.bottom) - y}px` });
-            cover.append(mark);
-        }
-        const middle = (Math.min(...rects.map(r => Math.max(0, r.top))) + Math.max(...rects.map(r => Math.min(innerHeight, r.bottom)))) / 2;
-        cover.classList.toggle('rs_peek_low', middle < innerHeight / 2);
-        document.body.append(cover);
-        setTimeout(() => cover.addEventListener('click', end), 250);
-        let step = 0;
-        const tick = () => {
-            if (!live) return;
-            if (!button.isConnected || step >= 40) return end();
-            if (css.length) bzStyle(css[step % 2]);
-            step++;
-            timer = setTimeout(tick, 500);
-        };
-        tick();
-    } catch (error) {
-        console.warn('[重生成拼接] 预览位置失败', error);
-        end();
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) {
+        view.replaceChildren();
+        note.textContent = '它现在显示不出来，可能被这份美化藏起来了';
+        return;
     }
+    const left = Math.max(1, r.left - 5);
+    const top = Math.max(1, r.top - 5);
+    const right = Math.min(innerWidth - 1, r.right + 5);
+    const bottom = Math.min(innerHeight - 1, r.bottom + 5);
+    const mark = doc.createElement('div');
+    mark.setAttribute('style', `all:initial;position:fixed;z-index:2147483647;box-sizing:border-box;left:${left}px;top:${top}px;width:${Math.max(8, right - left)}px;height:${Math.max(8, bottom - top)}px;border:3px solid #ff2d55;border-radius:6px;box-shadow:0 0 0 1px #fff;pointer-events:none`);
+    doc.body.append(mark);
+    const wide = view.clientWidth;
+    const k = Math.max(TY_VIEW_H / innerHeight, Math.min(wide / innerWidth, TY_VIEW_H / (bottom - top + 60)));
+    const x = Math.max(0, (wide - innerWidth * k) / 2);
+    const y = Math.min(0, Math.max(TY_VIEW_H - innerHeight * k, TY_VIEW_H / 2 - (top + bottom) / 2 * k));
+    frame.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    frame.classList.add('rs_on');
+    note.textContent = [says, forced ? `${spot.state}是这样` : '', css.length && !forced ? '闪粉色的就是它' : '红框里就是它'].filter(Boolean).join('，');
+    flip();
+    if (css.length || forced) me.timer = setInterval(flip, 700);
 }
 
 function tyCssHits(block) {
@@ -10042,7 +10122,7 @@ function tyCssRuleRows(block, index, properties, matches = () => true) {
         if (!label || !matches(d)) return '';
         const location = [d.at, d.sel].filter(Boolean).join(' · ');
         return `<div class="rs_ty_rule" data-block="${index}" data-order="${order}" data-property="${property}">
-  <div class="rs_ty_rule_title"><b>${escapeHtml(tyWhere(d.sel, true))} · ${label}</b><code title="${escapeHtml(location)}">${escapeHtml(location)}</code>${tyPeekButton(d.sel)}</div>
+  <div class="rs_ty_rule_title"><b>${escapeHtml(tyWhere(d.sel, true))} · ${label}</b><code title="${escapeHtml(location)}">${escapeHtml(location)}</code>${tyPeekButton()}</div>
   <div class="rs_ty_rule_edit"><input type="text" class="rs_ty_rule_value" aria-label="${label}" value="${escapeHtml(d.value)}"><button type="button" class="rs_plain_action rs_ty_rule_apply">应用</button></div>
   <div class="rs_ty_rule_preview">雨停了，街灯亮了。 Aa 123</div>
 </div>`;

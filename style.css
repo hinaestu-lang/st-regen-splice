@@ -5993,44 +5993,37 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     border: 1px solid var(--rs-line);
     border-radius: 50%;
 }
-.rs_peeking {
-    opacity: 0 !important;
-    pointer-events: none !important;
-}
-.rs_peek_cover {
-    position: fixed;
-    inset: 0;
-    z-index: 2147483647;
-}
-.rs_peek_mark {
-    position: absolute;
-    box-sizing: border-box;
-    border: 3px solid #ff2d55;
-    border-radius: 6px;
-    box-shadow: 0 0 0 1px #fff;
-}
-.rs_peek_tip {
-    position: absolute;
-    top: calc(env(safe-area-inset-top, 0px) + 60px);
-    left: 50%;
-    z-index: 1;
+#rs_panel .rs_ty_view { padding: 4px 0 10px; }
+#rs_panel .rs_ty_view_tabs {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: max-content;
-    max-width: calc(100vw - 40px);
-    padding: 10px 16px;
-    border-radius: 14px;
-    background: rgba(0, 0, 0, 0.82);
-    color: #fff;
-    font-size: 14px;
-    text-align: center;
-    transform: translateX(-50%);
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 6px;
 }
-.rs_peek_tip span { font-size: 12px; opacity: 0.75; }
-.rs_peek_cover.rs_peek_low .rs_peek_tip {
-    top: auto;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 60px);
+#rs_panel .rs_ty_view_tabs:not(:has(.rs_chip + .rs_chip)) { display: none; }
+#rs_panel .rs_ty_view_box {
+    position: relative;
+    height: 240px;
+    overflow: hidden;
+    border: 1px solid var(--rs-line);
+    border-radius: 12px;
+}
+#rs_panel .rs_ty_view_box:empty { display: none; }
+#rs_panel .rs_ty_view_box iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none;
+    border: 0;
+    opacity: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+#rs_panel .rs_ty_view_box iframe.rs_on { opacity: 1; }
+#rs_panel .rs_ty_view_note {
+    padding-top: 4px;
+    font-size: 12px;
+    opacity: .7;
 }
 #rs_panel input[type="range"] {
     min-height: 40px;
