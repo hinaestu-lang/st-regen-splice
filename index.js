@@ -127,7 +127,7 @@ function onGenStarted(type, _opts, dryRun) {
     pending = { chat, chatId: favChatId(), index: chat.length - 1, swipes, info, msg: structuredClone(last) };
 }
 
-async function onCharRendered(messageId) {
+function onCharRendered(messageId) {
     if (!pending || pending.chat !== ctx().chat || pending.chatId !== favChatId()) return;
     const id = Number(messageId);
     if (id !== pending.index) return;
@@ -164,7 +164,10 @@ async function onCharRendered(messageId) {
     msg.swipe_id = swipes.length - 1;
 
     refreshSwipeUI(id, msg);
-    await c.saveChat();
+    const chat = c.chat;
+    setTimeout(() => {
+        if (ctx().chat === chat) Promise.resolve(ctx().saveChat()).catch(error => console.warn('[重生成拼接] 保存旧版本失败', error));
+    }, 1500);
 }
 
 function onGenEnded() {
@@ -11639,7 +11642,9 @@ function genSnapExt(cur) {
     cur.ext = [...map.values()];
 }
 
-async function genArm(data) {
+let genApi = null;
+
+function genArm(data) {
     if (data?.dryRun || !gen.cur || gen.cur.parts) return;
     if (gen.quiet) {
         gen.quiet = false;
@@ -11647,7 +11652,7 @@ async function genArm(data) {
     }
     const cur = gen.cur;
     genArmed.add(cur);
-    try { genWatch((await import('/scripts/openai.js')).promptManager); } catch { }
+    genWatch(genApi?.promptManager);
 }
 
 function genWatch(pm) {
@@ -11682,6 +11687,7 @@ function genStart(type, _opts, dryRun) {
     gen.quiet = type === 'quiet';
     if (gen.quiet) return;
     fmtEngineLoad();
+    if (!genApi) import('/scripts/openai.js').then(m => { genApi = m; }).catch(() => {});
     gen.cur = { id: pzUid(), main: true, ver: GEN_VER, at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
     genSnapExt(gen.cur);
     const last = ctx().chat?.at(-1);
@@ -11710,9 +11716,10 @@ function genKeyMatch(text, key, e) {
     return found ? key : null;
 }
 
-function genWiSources(e, list) {
+function genWiChat(depth, cache) {
+    if (depth <= 0) return [];
+    if (cache.has(depth)) return cache.get(depth);
     const c = ctx();
-    const depth = Number(e?.scanDepth ?? $('#world_info_depth').val() ?? 2);
     const names = $('#world_info_include_names').prop('checked') !== false;
     const chat = (c.chat || []).map((m, i) => ({ m, i })).filter(x => !x.m.is_system);
     if (gen.cur?.type === 'swipe' && chat.length && !chat[chat.length - 1].m.is_user) chat.pop();
@@ -11723,7 +11730,14 @@ function genWiSources(e, list) {
         } catch { }
         return m.mes || '';
     };
-    const out = depth > 0 ? chat.slice(-depth).reverse().map(({ m, i }, back) => ({ where: `第 ${i} 楼（${m.name || (m.is_user ? '用户' : '角色')}）`, text: `${names && m.name ? `${m.name}: ` : ''}${sent(m, back)}` })) : [];
+    const out = chat.slice(-depth).reverse().map(({ m, i }, back) => ({ where: `第 ${i} 楼（${m.name || (m.is_user ? '用户' : '角色')}）`, text: `${names && m.name ? `${m.name}: ` : ''}${sent(m, back)}` }));
+    cache.set(depth, out);
+    return out;
+}
+
+function genWiSources(e, list, cache) {
+    const c = ctx();
+    const out = [...genWiChat(Number(e?.scanDepth ?? $('#world_info_depth').val() ?? 2), cache)];
     const d = currentChar()?.data || {};
     for (const [flag, where, text] of [
         ['matchPersonaDescription', '用户人设', c.powerUserSettings?.persona_description],
@@ -11746,10 +11760,10 @@ function genWiSources(e, list) {
     return out;
 }
 
-function genWiHit(e, list) {
+function genWiHit(e, list, cache = new Map()) {
     if (e?.constant) return '蓝灯常驻';
-    const sources = genWiSources(e, list);
-    const sub = k => String(ctx().substituteParams?.(k) ?? k).trim();
+    const sources = genWiSources(e, list, cache);
+    const sub = k => genSub(k).trim();
     const find = keys => {
         for (const src of sources) {
             for (const raw of keys || []) {
@@ -11768,6 +11782,7 @@ function genWiHit(e, list) {
 
 function genWi(list) {
     if (!Array.isArray(list) || !gen.cur || gen.cur.parts || genArmed.has(gen.cur)) return;
+    const cache = new Map();
     gen.cur.wi = list.map(e => ({
         world: String(e?.world ?? ''),
         uid: e?.uid,
@@ -11779,7 +11794,7 @@ function genWi(list) {
         depth: e?.depth,
         order: e?.order,
         content: String(e?.content ?? ''),
-        hit: genWiHit(e, list),
+        hit: genWiHit(e, list, cache),
     }));
 }
 
