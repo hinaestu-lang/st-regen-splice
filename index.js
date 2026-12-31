@@ -11682,7 +11682,7 @@ function genStart(type, _opts, dryRun) {
     gen.quiet = type === 'quiet';
     if (gen.quiet) return;
     fmtEngineLoad();
-    gen.cur = { id: pzUid(), main: true, at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
+    gen.cur = { id: pzUid(), main: true, ver: GEN_VER, at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
     genSnapExt(gen.cur);
     const last = ctx().chat?.at(-1);
     if (last) genLastBefore.set(gen.cur, { last, text: last.mes, date: last.send_date, swipe: last.swipe_id });
@@ -11794,14 +11794,14 @@ const genDrafts = new WeakMap();
 const genReady = new WeakMap();
 const genWrites = new WeakMap();
 
-async function genParts(msgs, cur) {
+async function genParts(msgs, cur, replay = false) {
     const c = ctx();
-    genSnapExt(cur);
+    if (!replay) genSnapExt(cur);
     let pm;
     try { pm = (await import('/scripts/openai.js')).promptManager; } catch { }
     const prompts = pm?.serviceSettings?.prompts || [];
     const presets = new Map(prompts.map(p => [p.identifier, p.name]));
-    const truth = genTruth.get(cur) || (pm?.serviceSettings?.squash_system_messages ? null : genFlat(pm?.messages?.collection || []));
+    const truth = genTruth.get(cur) || (replay || pm?.serviceSettings?.squash_system_messages ? null : genFlat(pm?.messages?.collection || []));
     const history = { id: 'chatHistory', name: '聊天记录', src: '聊天记录' };
     const unknown = genTruth.has(cur)
         ? { id: 'dynamic_inject', name: '酒馆拼好之后才加进来的', src: '插件注入' }
@@ -11823,20 +11823,22 @@ async function genParts(msgs, cur) {
         candidates.push({ text, info, tokens, priority });
     };
 
-    const wiTexts = [];
+    const wiCands = [];
     for (const entry of cur?.wi || []) {
         if (!entry.content?.trim()) continue;
         const info = { id: `wi:${entry.world}:${entry.uid}`, name: [entry.world, entry.name || `条目 ${entry.uid ?? ''}`].filter(Boolean).join(' · '), src: '世界书' };
         const text = lf(genSub(entry.content)).trim();
         add(text, info, { priority: 8 });
-        if (text.length >= 2) wiTexts.push(text);
+        wiCands.push({ text, info, priority: 8 });
     }
-    wiTexts.sort((x, y) => y.length - x.length);
+    const wiLines = genLineIndex(wiCands);
+    const holdsWi = info => (info.src === '世界书' && !info.id.startsWith('wi:')) || ['2_floating_prompt', 'authorsNote'].includes(info.id);
     const addAround = (raw, info, opt) => {
-        let rest = [lf(raw)];
-        for (const t of wiTexts) rest = rest.flatMap(x => x.split(t));
-        if (rest.length === 1) return add(raw, info, opt);
-        for (const x of rest) if (x.trim().length >= GEN_MIN_PIECE) add(x, info, opt);
+        if (!wiCands.length || !holdsWi(info)) return add(raw, info, opt);
+        for (const x of genSplit(lf(raw), wiCands, new Set())) {
+            if (x.item) continue;
+            for (const y of genByLine(x.text, wiLines, info)) add(y.text, y.info, { ...opt, tokens: 0 });
+        }
     };
 
     const ext = new Map();
@@ -12439,6 +12441,7 @@ function genChatGroups(records, currentChat, currentLabel) {
 }
 
 const GEN_ROOT_NAMES = { tavern_helper: '酒馆助手', TavernHelper: '酒馆助手', note: '作者注释', memory: '总结', variables: '变量' };
+const GEN_VER = 2;
 const genAttrBusy = new Set();
 
 function genNeedle(line) {
@@ -12467,10 +12470,28 @@ async function genPluginFiles() {
         .filter(n => n.startsWith('third-party/') && !off.includes(n) && !n.endsWith('/st-regen-splice'));
 }
 
+async function genReplay(r) {
+    if (r.ver === GEN_VER || !r.rawMsgs?.length || r.chat !== favChatId() || r.parts.some(p => p.name === '整个提示词')) return false;
+    const loose = parts => parts.filter(p => !p.id || p.id === 'dynamic_inject').reduce((n, p) => n + genLen(p.msgs), 0);
+    const parts = await genParts(r.rawMsgs.map(m => ({ role: m.role, content: m.text })), r, true);
+    r.ver = GEN_VER;
+    if (!parts.length || loose(parts) > loose(r.parts) + 200) return false;
+    r.parts = parts;
+    r.attr = 0;
+    for (const k of [...gen.exp]) if (k.startsWith(`${r.id}:p`)) gen.exp.delete(k);
+    await genCount(r);
+    return true;
+}
+
 async function genAttr(r) {
-    if (!r || r.lite || r.attr || genAttrBusy.has(r.id) || (!r.counted && Date.now() - r.at < 60000)) return;
+    if (!r || r.lite || (r.attr && r.ver === GEN_VER) || genAttrBusy.has(r.id) || (!r.counted && Date.now() - r.at < 60000)) return;
     genAttrBusy.add(r.id);
     try {
+        if (await genReplay(r)) {
+            await genKeep(r);
+            genRefresh();
+        }
+        if (r.attr) return;
         const loose = r.parts.filter(p => (!p.id || p.id === 'dynamic_inject') && p.name !== '整个提示词');
         const named = r.parts.filter(p => genSource(p.src) === '插件注入' && p.id && p.id !== 'dynamic_inject' && !GEN_EXT_NAMES[p.id] && !p.plug);
         const needles = new Map();
