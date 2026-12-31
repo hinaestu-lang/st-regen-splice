@@ -11961,7 +11961,7 @@ function genByLine(text, index, fallback) {
         const before = rows[i - 1]?.at || '';
         const after = rows[j]?.at || '';
         const size = rows.slice(i, j).reduce((n, x) => n + x.k.length, 0);
-        const fill = before && before === after && size <= 400 ? before : size <= 20 ? before || after : '';
+        const fill = before && before === after && size <= 400 ? before : size <= 8 || rows.slice(i, j).every(x => !x.k || /^\s*<[^<>]*>\s*$/.test(x.line)) ? before || after : '';
         for (let n = i; n < j; n++) rows[n].at = fill;
         i = j - 1;
     }
@@ -12262,7 +12262,18 @@ function genGroupHtml(r) {
             }
             if (parts.length && books.size) rows += '<div class="rs_fav_note">未对应到具体条目的发送片段</div>';
         }
-        if (open) rows += parts.map(([i, p]) => renderPart(src, i, p)).join('');
+        if (open && src === '插件注入') {
+            const plugs = new Map();
+            for (const x of parts) {
+                const plug = x[1].plug || (GEN_EXT_NAMES[x[1].id] ? '酒馆自带' : '没认出是哪个插件');
+                if (!plugs.has(plug)) plugs.set(plug, []);
+                plugs.get(plug).push(x);
+            }
+            for (const [plug, list] of plugs) {
+                const tok = list.reduce((sum, [, p]) => sum + genTok(p.msgs), 0);
+                rows += `<div class="rs_fav_note">${escapeHtml(plug)}${tok ? ` · 约 ${tok} token` : ''}</div>${list.map(([i, p]) => renderPart(src, i, p)).join('')}`;
+            }
+        } else if (open) rows += parts.map(([i, p]) => renderPart(src, i, p)).join('');
         const total = [...books.values()].reduce((sum, entries) => sum + entries.length, 0);
         const count = isWorld && total ? `${total} 条` : `${parts.length} 段`;
         const tokens = parts.reduce((sum, [, p]) => sum + genTok(p.msgs), 0)
@@ -12282,7 +12293,7 @@ function genGroupHtml(r) {
         const inner = !gen.exp.has(k) ? '' : !p.msgs.some(m => typeof m.text === 'string') ? (typeof preview === 'string'
             ? `<div class="rs_fav_note">当前预设对照</div><pre class="rs_fav_raw">${escapeHtml(preview)}</pre>`
             : '<div class="rs_fav_note">没有保存这段正文</div>') : p.msgs.filter(m => typeof m.text === 'string').map(m => `${m.role && p.msgs.length > 1 ? `<div class="rs_gen_role">${escapeHtml(m.role)}</div>` : ''}<pre class="rs_fav_raw">${escapeHtml(m.text)}</pre>`).join('');
-        return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
+        return `<div class="rs_pz_row rs_gen_item" data-k="${k}"><div class="rs_pz_main"><div class="rs_pz_name"><span class="rs_pz_nm">${escapeHtml(p.sub || p.name)}</span>${roles ? `<span class="rs_pz_cat_tag">${escapeHtml(roles)}</span>` : ''}</div><div class="rs_pz_pv">${p.msgs.length > 1 ? `${p.msgs.length} 条 · ` : ''}${genSize(p.msgs)}</div>${expanded(k, inner)}</div></div>`;
     }
 
     function expanded(k, html) {
@@ -12377,6 +12388,146 @@ function genChatGroups(records, currentChat, currentLabel) {
     return [...groups.values()].sort((a, b) => Number(b.current) - Number(a.current));
 }
 
+const GEN_ROOT_NAMES = { tavern_helper: '酒馆助手', TavernHelper: '酒馆助手', note: '作者注释', memory: '总结', variables: '变量' };
+const genAttrBusy = new Set();
+
+function genNeedle(line) {
+    const best = line.split(/[`'"\\{}$*#<>|\d]+/).map(x => x.trim()).sort((a, b) => b.length - a.length)[0] || '';
+    return best.length >= 8 ? best.slice(0, 40) : '';
+}
+
+function genWalk(value, sub, visit, depth = 0) {
+    if (typeof value === 'string') {
+        if (value.length >= 8) visit(value, sub);
+        return;
+    }
+    if (!value || typeof value !== 'object' || depth > 8) return;
+    const name = typeof value.name === 'string' && value.name.trim() ? value.name.trim() : sub;
+    for (const x of Object.values(value)) genWalk(x, name, visit, depth + 1);
+}
+
+async function genPluginFiles() {
+    let list = [];
+    try {
+        const r = await fetch('/api/extensions/discover', { headers: ctx().getRequestHeaders() });
+        if (r.ok) list = await r.json();
+    } catch { }
+    const off = ctx().extensionSettings?.disabledExtensions || [];
+    return (Array.isArray(list) ? list : []).map(x => String(x?.name || ''))
+        .filter(n => n.startsWith('third-party/') && !off.includes(n) && !n.endsWith('/st-regen-splice'));
+}
+
+async function genAttr(r) {
+    if (!r || r.lite || r.attr || genAttrBusy.has(r.id) || (!r.counted && Date.now() - r.at < 60000)) return;
+    genAttrBusy.add(r.id);
+    try {
+        const loose = r.parts.filter(p => (!p.id || p.id === 'dynamic_inject') && p.name !== '整个提示词');
+        const named = r.parts.filter(p => genSource(p.src) === '插件注入' && p.id && p.id !== 'dynamic_inject' && !GEN_EXT_NAMES[p.id] && !p.plug);
+        const needles = new Map();
+        for (const p of loose) {
+            const own = new Map();
+            for (const m of p.msgs) {
+                for (const line of String(m.text ?? '').split('\n')) {
+                    const k = genNeedle(line);
+                    if (k && !own.has(k)) own.set(k, line);
+                }
+            }
+            for (const [k, line] of [...own].sort((a, b) => b[0].length - a[0].length).slice(0, 24)) {
+                if (needles.size < 80 && !needles.has(k)) needles.set(k, { line, at: null });
+            }
+        }
+        const ids = new Map(named.map(p => [p.id, { at: null, owners: [] }]));
+        if (!needles.size && !ids.size) {
+            r.attr = 1;
+            return;
+        }
+        const c = ctx();
+        const roots = [];
+        const add = (obj, skip = []) => {
+            for (const [k, v] of Object.entries(obj || {})) if (!skip.includes(k)) roots.push([k, v]);
+        };
+        add(c.extensionSettings, [MODULE, 'regex', 'disabledExtensions']);
+        add(currentChar()?.data?.extensions, ['regex_scripts', 'depth_prompt', 'world']);
+        add(c.chatCompletionSettings?.extensions, ['regex_scripts']);
+        add(c.chatMetadata);
+        const keys = new Map();
+        for (const [root, value] of roots) {
+            genWalk(value, '', (text, sub) => {
+                for (const [k, x] of needles) {
+                    if (!x.at && text.includes(k)) x.at = { root, sub };
+                }
+                for (const [id, x] of ids) {
+                    if (!x.at && id.length >= 4 && text !== id && text.includes(id)) x.at = { root, sub };
+                }
+            });
+            await new Promise(resolve => setTimeout(resolve));
+        }
+        for (const x of [...needles.values(), ...ids.values()]) {
+            if (x.at && !GEN_ROOT_NAMES[x.at.root]) keys.set(x.at.root, []);
+        }
+        const left = [...needles.values()].some(x => !x.at) || [...ids.values()].some(x => !x.at) || keys.size;
+        for (const name of left ? await genPluginFiles() : []) {
+            let man = null;
+            try { man = JSON.parse(await loText(`/scripts/extensions/${name}/manifest.json`)); } catch { }
+            if (!man?.js) continue;
+            const code = await loText(`/scripts/extensions/${name}/${man.js}`);
+            if (!code) continue;
+            const plug = { title: String(man.display_name || name.slice(12)), folder: name.slice(12) };
+            const quoted = k => [`'${k}'`, `"${k}"`, `\`${k}\``].some(q => code.includes(q));
+            for (const [k, x] of needles) if (!x.at && code.includes(k)) x.at = { plug: plug.title, sub: '' };
+            for (const [id, x] of ids) if (!x.at && quoted(id)) x.owners.push(plug);
+            for (const [k, owners] of keys) if (quoted(k) || code.includes(`.${k}`)) owners.push(plug);
+        }
+        const flat = t => String(t).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+        const pick = (owners, k) => (owners.length === 1 ? owners[0] : owners.find(o => flat(k) && [o.folder, o.title].some(t => flat(t).includes(flat(k)))))?.title || '';
+        const plugOf = at => at.plug || GEN_ROOT_NAMES[at.root] || pick(keys.get(at.root) || [], at.root) || at.root;
+        for (const p of named) {
+            const x = ids.get(p.id);
+            const plug = x.at ? plugOf(x.at) : pick(x.owners, p.id);
+            if (!plug) continue;
+            Object.assign(p, { plug, sub: [x.at?.sub, p.id].filter(Boolean).join(' · ') });
+            p.name = `${plug} · ${p.sub}`;
+        }
+        const lines = genLineIndex([...needles.values()].filter(x => x.at).map(x => {
+            const plug = plugOf(x.at);
+            const sub = x.at.sub || '注入内容';
+            return { text: x.line, priority: 1, info: { id: `plug:${plug}:${sub}`, name: `${plug} · ${sub}`, src: '插件注入', plug, sub } };
+        }), new Set());
+        let moved = false;
+        if (lines.size) {
+            const parts = [];
+            for (const p of r.parts) {
+                if (!loose.includes(p)) {
+                    parts.push(p);
+                    continue;
+                }
+                const { msgs, ...info } = p;
+                for (const m of msgs) {
+                    const runs = typeof m.text === 'string' ? genByLine(m.text, lines, info) : [{ info, text: m.text }];
+                    if (runs.some(x => x.info !== info)) moved = true;
+                    for (const x of runs) {
+                        if (!parts.length || parts.at(-1).id !== x.info.id || parts.at(-1).name !== x.info.name) parts.push({ ...x.info, msgs: [] });
+                        parts.at(-1).msgs.push({ ...m, text: x.text, tokens: runs.length === 1 ? m.tokens : 0 });
+                    }
+                }
+            }
+            if (moved) {
+                r.parts = parts;
+                for (const k of [...gen.exp]) if (k.startsWith(`${r.id}:p`)) gen.exp.delete(k);
+                await genCount(r);
+            }
+        }
+        r.attr = 1;
+        await genKeep(r);
+        if (moved || named.some(p => p.plug)) genRefresh();
+    } catch (error) {
+        r.attr = 1;
+        console.warn('[重生成拼接] 插件来源识别失败', error);
+    } finally {
+        genAttrBusy.delete(r.id);
+    }
+}
+
 async function genRender() {
     await genSaved();
     const $box = $('#rs_panel .rs_gen');
@@ -12429,6 +12580,7 @@ async function genRender() {
         $box.find('.rs_gen_search').val(gen.keyword);
         $box.find('.rs_gen_groups').html(genDetailHtml(r));
         $box.find('.rs_gen_scroll').scrollTop(detailTop);
+        genAttr(r);
     }
 }
 
