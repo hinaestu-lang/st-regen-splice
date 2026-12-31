@@ -11876,6 +11876,14 @@ async function genParts(msgs, cur) {
         parts.at(-1).msgs.push({ role, text, tokens: tok || 0 });
     };
 
+    const enabled = new Set((pm?.serviceSettings?.prompt_order || []).flatMap(o => (o.order || []).filter(x => x.enabled).map(x => x.identifier)));
+    const lines = genLineIndex(candidates.filter(x => x.info.id && x.info.id !== 'dynamic_inject'), enabled);
+    const pushLoose = (info, role, text, tok) => {
+        if (info.id && info.id !== 'dynamic_inject') return pushPart(info, role, text, tok);
+        const runs = genByLine(text, lines, info);
+        for (const x of runs) pushPart(x.info, role, x.text, runs.length === 1 ? tok : 0);
+    };
+
     const usedCand = new Set();
     for (const m of msgs) {
         const role = String(m?.role || '');
@@ -11890,18 +11898,82 @@ async function genParts(msgs, cur) {
         }
         const pieces = genSplit(text, candidates, usedCand, exact);
         if (!pieces.some(x => x.item)) {
-            pushPart(exact || unknown, role, text, tokens.get(k) || 0);
+            pushLoose(exact || unknown, role, text, tokens.get(k) || 0);
             continue;
         }
         for (const x of pieces) {
-            if (x.item) pushPart(x.item.info, role, x.text, x.item.tokens);
-            else if (x.text.trim()) pushPart(exact || unknown, role, x.text.trim(), 0);
+            if (x.item) pushLoose(x.item.info, role, x.text, x.item.tokens);
+            else if (x.text.trim()) pushLoose(exact || unknown, role, x.text.trim(), 0);
         }
     }
     return parts;
 }
 
 const GEN_MIN_PIECE = 12;
+
+const genLineKey = line => line
+    .replace(/\{\{(?:set|add)(?:global)?var::[^:{}]*::/gi, '')
+    .replace(/\{\{\/\/[^{}]*\}\}|\{\{(?:trim|noop|newline)\}\}/gi, '')
+    .replace(/[\s*#_`~>|\\-]+/g, '')
+    .replace(/\}\}$/, '')
+    .toLowerCase();
+
+function genLineIndex(candidates, enabled) {
+    const index = new Map();
+    for (const { text, info, priority } of candidates) {
+        const weight = info.src === '预设' ? (enabled.has(info.id) ? 1 : 0.2) : 1;
+        for (const line of text.split('\n')) {
+            const k = genLineKey(line);
+            if (k.length < 2) continue;
+            if (!index.has(k)) index.set(k, new Map());
+            const at = `${info.id}|${info.name}`;
+            if (!index.get(k).has(at)) index.get(k).set(at, { info, weight: weight + priority / 100 });
+        }
+    }
+    return index;
+}
+
+function genByLine(text, index, fallback) {
+    const rows = text.split('\n').map(line => {
+        const k = genLineKey(line);
+        return { line, k, found: index.get(k) || null, at: '' };
+    });
+    const score = new Map();
+    for (const { k, found } of rows) {
+        for (const [at, x] of found || []) {
+            const old = score.get(at) || { info: x.info, n: 0 };
+            old.n += k.length * x.weight / found.size;
+            score.set(at, old);
+        }
+    }
+    const least = Math.min(6, rows.reduce((n, x) => n + x.k.length, 0) * 0.8);
+    for (const [at, x] of score) if (x.n < least) score.delete(at);
+    let prev = '';
+    for (const row of rows) {
+        const own = [...(row.found?.keys() || [])].filter(at => score.has(at));
+        if (own.length) row.at = own.includes(prev) ? prev : own.sort((a, b) => score.get(b).n - score.get(a).n)[0];
+        if (row.at) prev = row.at;
+    }
+    for (let i = 0; i < rows.length; i++) {
+        if (rows[i].at) continue;
+        let j = i;
+        while (j < rows.length && !rows[j].at) j++;
+        const before = rows[i - 1]?.at || '';
+        const after = rows[j]?.at || '';
+        const size = rows.slice(i, j).reduce((n, x) => n + x.k.length, 0);
+        const fill = before && before === after && size <= 400 ? before : size <= 20 ? before || after : '';
+        for (let n = i; n < j; n++) rows[n].at = fill;
+        i = j - 1;
+    }
+    const out = [];
+    let last = null;
+    for (const { line, at } of rows) {
+        if (last === null || at !== last) out.push({ info: at ? score.get(at).info : fallback, lines: [] });
+        out.at(-1).lines.push(line);
+        last = at;
+    }
+    return out.map(x => ({ info: x.info, text: x.lines.join('\n') })).filter(x => x.text.trim());
+}
 
 function genSplit(text, candidates, used, skip = null) {
     const hits = [];
