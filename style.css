@@ -5997,13 +5997,40 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     opacity: 0 !important;
     pointer-events: none !important;
 }
-.rs_peek_mark {
+.rs_peek_cover {
     position: fixed;
+    inset: 0;
     z-index: 2147483647;
+}
+.rs_peek_mark {
+    position: absolute;
     box-sizing: border-box;
-    border: 2px solid #ff2d55;
-    border-radius: 4px;
-    pointer-events: none;
+    border: 3px solid #ff2d55;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px #fff;
+}
+.rs_peek_tip {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 60px);
+    left: 50%;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: max-content;
+    max-width: calc(100vw - 40px);
+    padding: 10px 16px;
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+    font-size: 14px;
+    text-align: center;
+    transform: translateX(-50%);
+}
+.rs_peek_tip span { font-size: 12px; opacity: 0.75; }
+.rs_peek_cover.rs_peek_low .rs_peek_tip {
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 60px);
 }
 #rs_panel input[type="range"] {
     min-height: 40px;
