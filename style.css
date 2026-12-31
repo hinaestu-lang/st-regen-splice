@@ -116,8 +116,6 @@
     pointer-events: none;
 }
 
-#rs_panel .rs_bodyonly,
-
 #rs_panel .rs_icon.rs_find_btn.rs_on {
     opacity: 1;
     color: var(--rs-accent);
@@ -637,7 +635,6 @@
     font-size: 16px;
 }
 
-#rs_panel .rs_bodyonly,
 #rs_panel .rs_bar:has(.rs_save) {
     gap: 6px;
     padding: 10px 12px;
@@ -1000,14 +997,6 @@
     font-size: 12px;
     font-weight: normal;
     opacity: 0.55;
-}
-
-#rs_panel .rs_pz_dl {
-    padding: 1px 10px;
-    font-size: 13px;
-    line-height: 1.65;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 #rs_panel .rs_pz_ed_foot {
@@ -5866,8 +5855,6 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
-#rs_panel .rs_quick_tools.rs_flat > summary { display: none; }
-#rs_panel .rs_quick_tools.rs_flat > .rs_quick_choices { padding-block: 0; }
 #rs_panel .rs_wi_owner {
     display: flex;
     align-items: baseline;
@@ -5880,10 +5867,6 @@ body.rs_wl_noasst #chat > .mes.rs_wl_asst {
     text-overflow: ellipsis;
 }
 #rs_panel .rs_wi_tok { flex: none; }
-#rs_panel .rs_quick_tools.rs_flat .rs_quick_choices select {
-    flex: 1 1 0;
-    min-width: 0;
-}
 #rs_panel .rs_qi { display: contents; }
 #rs_panel .rs_qi > i { display: none; }
 #rs_panel .rs_editor_tools.rs_in_bar {

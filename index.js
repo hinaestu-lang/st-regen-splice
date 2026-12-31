@@ -2603,7 +2603,11 @@ const WI_BIND_FIELDS = ['disable', 'constant', 'vectorized'];
 const WI_TEXT_FIELDS = ['content', 'comment'];
 const WI_COMBO_KEY = 'wiCombos';
 
+const WI_SNAP_FIELDS = [...WI_BIND_FIELDS, ...WI_TEXT_FIELDS];
+
 const wiSnapValue = (k, v) => WI_TEXT_FIELDS.includes(k) ? String(v ?? '') : !!v;
+const wiSnap = e => Object.fromEntries(WI_SNAP_FIELDS.map(k => [k, wiSnapValue(k, e[k])]));
+const wiSnapAll = data => Object.entries(data.entries).map(([id, e]) => [id, wiSnap(e)]);
 
 function wiHomeRead(home) {
     if (!Array.isArray(home)) return home || null;
@@ -2612,14 +2616,13 @@ function wiHomeRead(home) {
 
 async function wiHomeSync(book, home, data) {
     const edits = {};
-    for (const [id, fields] of Object.entries(home.e)) {
-        const e = data.entries[id];
-        if (!e) continue;
-        for (const k of WI_TEXT_FIELDS) {
-            const pair = fields[k];
-            const now = String(e[k] ?? '');
-            if (pair && now !== pair[pair.length - 1] && now !== pair[0]) (edits[id] ||= {})[k] = now;
-        }
+    const all = Object.entries(home.e).flatMap(([id, fields]) => data.entries[id]
+        ? Object.entries(fields).map(([k, pair]) => ({ id, k, pair, now: wiSnapValue(k, data.entries[id][k]) })) : []);
+    const swapped = all.filter(x => x.pair.length > 1);
+    const landed = !swapped.length || swapped.some(x => x.now === x.pair[1]);
+    for (const { id, k, pair, now } of all) {
+        const edited = now !== pair[pair.length - 1] && (WI_TEXT_FIELDS.includes(k) ? now !== pair[0] : landed);
+        if (edited) (edits[id] ||= {})[k] = now;
     }
     if (!Object.keys(edits).length) return edits;
     let kept = false;
@@ -2629,7 +2632,7 @@ async function wiHomeSync(book, home, data) {
         return { ...x, entries: { ...x.entries, [book]: x.entries[book].map(([id, v]) => [id, edits[id] ? { ...v, ...edits[id] } : v]) } };
     }));
     if (!kept) {
-        toastr.warning(`「${book}」里改过的字没能存回方案「${home.name}」，先保留在条目里`);
+        toastr.warning(`「${book}」里改过的内容没能存回方案「${home.name}」，先保留在条目里`);
         return null;
     }
     for (const [id, fields] of Object.entries(edits)) {
@@ -2644,10 +2647,14 @@ async function wiHomeRestore(book, home, data) {
         const e = data.entries[id];
         if (!e) continue;
         for (const [k, pair] of Object.entries(fields)) {
-            if (!edits && String(e[k] ?? '') !== pair[pair.length - 1] && WI_TEXT_FIELDS.includes(k)) continue;
+            if (!edits && wiSnapValue(k, e[k]) !== pair[pair.length - 1]) continue;
             e[k] = pair[0];
         }
     }
+}
+
+async function saveSettingsNow() {
+    try { await (await import('/script.js')).saveSettings(); } catch { ctx().saveSettingsDebounced(); }
 }
 
 async function bindWi(combo) {
@@ -2672,7 +2679,7 @@ async function bindWi(combo) {
             const e = data.entries[id];
             if (!e) continue;
             next.e[id] = {};
-            for (const k of [...WI_BIND_FIELDS, ...WI_TEXT_FIELDS]) {
+            for (const k of WI_SNAP_FIELDS) {
                 if (!(k in snap)) continue;
                 const orig = wiSnapValue(k, e[k]);
                 const value = wiSnapValue(k, snap[k]);
@@ -2681,10 +2688,19 @@ async function bindWi(combo) {
             }
         }
         const changed = JSON.stringify(data) !== before;
-        if (changed && !await pzWriteWorld(book, data)) continue;
+        const old = s.wiHome?.[book];
         s.wiHome = { ...s.wiHome };
-        if (use) s.wiHome[book] = next;
-        else delete s.wiHome[book];
+        if (use) {
+            s.wiHome[book] = next;
+            if (changed) await saveSettingsNow();
+        }
+        if (changed && !await pzWriteWorld(book, data)) {
+            if (old) s.wiHome[book] = old;
+            else delete s.wiHome[book];
+            ctx().saveSettingsDebounced();
+            continue;
+        }
+        if (!use) delete s.wiHome[book];
         ctx().saveSettingsDebounced();
         if (!changed || !t || state.target !== t) continue;
         const fresh = await worldTarget(book, t.uid);
@@ -2716,7 +2732,7 @@ async function wiComboSave(name) {
     for (const book of new Set([...books, ...char])) {
         const data = await ctx().loadWorldInfo(book);
         if (!data?.entries) return toastr.error(`读不到「${book}」，没有保存`);
-        entries[book] = Object.entries(data.entries).map(([id, e]) => [id, Object.fromEntries([...WI_BIND_FIELDS, ...WI_TEXT_FIELDS].map(k => [k, wiSnapValue(k, e[k])]))]);
+        entries[book] = wiSnapAll(data);
     }
     if (!Object.keys(entries).length) return toastr.info('没有全局开着的书，这个角色也没有世界书');
     const combo = { name, books, char, entries };
@@ -2800,7 +2816,7 @@ async function wiComboMembers(name, change) {
 async function wiComboAddBook(name, book) {
     const data = await ctx().loadWorldInfo(book);
     if (!data?.entries) return toastr.error(`读不到「${book}」`);
-    const list = Object.entries(data.entries).map(([id, e]) => [id, Object.fromEntries([...WI_BIND_FIELDS, ...WI_TEXT_FIELDS].map(k => [k, wiSnapValue(k, e[k])]))]);
+    const list = wiSnapAll(data);
     const isChar = (await wiCharBooks()).includes(book);
     return wiComboMembers(name, x => ({
         ...x,
@@ -2849,7 +2865,7 @@ async function wiComboNewEntry(name, book) {
     });
     if (!made) return null;
     const id = String(made.uid);
-    const snap = Object.fromEntries([...WI_BIND_FIELDS, ...WI_TEXT_FIELDS].map(k => [k, wiSnapValue(k, made[k])]));
+    const snap = wiSnap(made);
     if (!(await wiComboMembers(name, x => ({ ...x, entries: { ...x.entries, [book]: [...x.entries[book], [id, snap]] } })))) return null;
     return id;
 }
@@ -2915,28 +2931,38 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
     const reopen = () => { if (state.target?.kind === 'world') wiSchemeSheet({ ...view, top: $m.find('.rs_shelf_sheet_in').scrollTop() }); };
     const comboOf = el => list[Number(el.closest('.rs_sch_row').dataset.i)];
     $m.on('click', '.rs_sch_new', async () => {
+        if (!(await leave())) return;
         const name = await pzAskText('世界书方案名', `方案 ${list.length + 1}`);
         if (!name) return;
         if (list.some(x => x.name === name) && !(await askConfirm(`覆盖「${name}」？`))) return;
         await wiComboSave(name);
         reopen();
     });
-    $m.on('click', '.rs_sch_top', function () {
+    $m.on('click', '.rs_sch_top', async function () {
+        if (!(await leave())) return;
         const i = Number(this.closest('.rs_sch_row').dataset.i);
         view = { ...view, combo: view.combo === i ? -1 : i, book: '', entry: null };
         draw();
     });
-    $m.on('click', '.rs_sch_book > .rs_sch_line', function () {
+    $m.on('click', '.rs_sch_book > .rs_sch_line', async function () {
+        if (!(await leave())) return;
         const book = this.parentElement.dataset.book;
         view = { ...view, book: view.book === book ? '' : book, entry: null };
         draw();
     });
-    $m.on('click', '.rs_sch_entry .rs_sch_name', function () {
+    $m.on('click', '.rs_sch_entry .rs_sch_name', async function () {
+        if (!(await leave())) return;
         const id = this.closest('.rs_sch_entry').dataset.id;
         view.entry = view.entry === id ? null : id;
         draw();
     });
+    const draft = () => {
+        const ta = $m.find('.rs_sch_text')[0];
+        return ta && ta.value !== ta.defaultValue ? ta.value : null;
+    };
+    const leave = async () => draft() === null || await askConfirm('条目正文改了还没保存，要丢掉吗？');
     const patch = async (el, make) => {
+        const text = el.dataset.b === 'keep' ? null : draft();
         const combo = comboOf(el);
         const book = el.closest('.rs_sch_book').dataset.book;
         const id = el.closest('.rs_sch_entry').dataset.id;
@@ -2944,6 +2970,7 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
         if (!(await wiComboPatch(combo.name, book, id, make(entry)))) return false;
         list = await idbGet(WI_COMBO_KEY);
         draw();
+        if (text !== null) $m.find('.rs_sch_text').val(text);
         return true;
     };
     $m.on('click', '.rs_sch_sw', function () { patch(this, v => ({ disable: !v.disable })); });
@@ -2989,6 +3016,7 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
             if (await patch(this, () => ({ content }))) toastr.success('内容存进方案了');
             return;
         }
+        if (act !== 'del' && !(await leave())) return;
         const combo = comboOf(this);
         if (act === 'pick') return pick(combo);
         const book = this.closest('.rs_sch_book').dataset.book;
@@ -3007,6 +3035,7 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
     });
     $m.on('click', '[data-a]', async function () {
         const a = this.dataset.a;
+        if (!(await leave())) return;
         if (a.startsWith('book-')) {
             wiBind(a.slice(5), curBook);
             return draw();
@@ -3018,8 +3047,9 @@ async function wiSchemeSheet(view = { combo: -1, book: '', entry: null, top: 0 }
         else await wiComboBind(a, combo.name);
         reopen();
     });
-    $m.on('click', '.rs_shelf_cancel', () => $m.remove());
-    $m.on('click', e => { if (e.target === $m[0]) $m.remove(); });
+    const close = async () => { if (await leave()) $m.remove(); };
+    $m.on('click', '.rs_shelf_cancel', close);
+    $m.on('click', e => { if (e.target === $m[0]) close(); });
     $('#rs_panel').append($m);
     $m.find('.rs_shelf_sheet_in').scrollTop(view.top);
 }
@@ -7299,8 +7329,6 @@ function fmtTagNames(scripts) {
     for (const sc of scripts) {
         for (const m of String(sc.findRegex || '').matchAll(/<\\?\/([^\s<>\\/()[\]{}|*+?.^$]{1,30})>/g)) names.add(m[1]);
     }
-    const body = String(settings().bodyTag || '').trim().replace(/[<>/]/g, '');
-    if (body) names.add(body);
     return [...names].filter(n => !FMT_HTML.has(n.toLowerCase()));
 }
 
@@ -11528,8 +11556,8 @@ const GEN_KEY = 'gens';
 const GEN_KEEP = 100;
 const GEN_TYPES = { normal: '新回复', regenerate: '重新生成', swipe: '换一版', continue: '继续', impersonate: '代写', quiet: '后台生成' };
 const GEN_WI_POS = ['角色前', '角色后', '作者注释前', '作者注释后', '按深度插入', '示例前', '示例后', '出口'];
-const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文' };
-const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展' };
+const GEN_NAMES = { main: '主提示', nsfw: '辅助提示', jailbreak: '后置指令', enhanceDefinitions: '增强定义', worldInfoBefore: '世界书（角色前）', worldInfoAfter: '世界书（角色后）', charDescription: '角色描述', charPersonality: '角色性格', scenario: '场景', personaDescription: '用户人设', dialogueExamples: '对话示例', chatHistory: '聊天记录', impersonate: '代写指令', quietPrompt: '后台指令', bias: '开头引导', groupNudge: '群聊提示', continueNudge: '继续提示', summary: '总结', authorsNote: '作者注释', vectorsMemory: '向量记忆', vectorsDataBank: '资料库', smartContext: '智能上下文', newMainChat: '新对话标记', newChat: '示例标记', continuePrefill: '继续的开头' };
+const GEN_SRC = { main: '预设', nsfw: '预设', jailbreak: '预设', enhanceDefinitions: '预设', impersonate: '预设', continueNudge: '预设', groupNudge: '预设', bias: '预设', worldInfoBefore: '世界书', worldInfoAfter: '世界书', charDescription: '角色卡', charPersonality: '角色卡', scenario: '角色卡', dialogueExamples: '角色卡', personaDescription: '人设', chatHistory: '聊天', summary: '扩展', authorsNote: '扩展', vectorsMemory: '扩展', vectorsDataBank: '扩展', smartContext: '扩展', newMainChat: '预设', newChat: '预设', continuePrefill: '聊天' };
 const GEN_TC = [['instruction', '系统提示', '预设'], ['charDescription', '角色描述', '角色卡'], ['charPersonality', '角色性格', '角色卡'], ['scenarioText', '场景', '角色卡'], ['userPersona', '用户人设', '人设'], ['worldInfoString', '世界书', '世界书'], ['examplesString', '对话示例', '角色卡'], ['summarizeString', '总结', '扩展'], ['authorsNoteString', '作者注释', '扩展'], ['chatVectorsString', '向量记忆', '扩展'], ['dataBankVectorsString', '资料库', '扩展'], ['mesSendString', '聊天记录', '聊天']];
 const gen = { list: [], saved: null, cur: null, open: null, chatGroups: new Map(), keyword: '', view: 'group', presetPreview: null, groups: new Set(), searchClosed: new Set(), exp: new Set() };
 
@@ -11576,9 +11604,15 @@ const GEN_EXT_NAMES = {
     '__STORY_STRING__': ['故事串', '酒馆内置'],
 };
 
+const GEN_MUTATES = /\{\{\s*(?:(?:set|add|inc|dec|delete|flush)(?:global|chat)?var|[.$][\w-]+\s*(?:\+\+|--|[-+|?]*=(?!=)))/i;
+
 function genSub(text) {
     const raw = String(text ?? '');
     if (!raw || !raw.includes('{{')) return raw;
+    if (GEN_MUTATES.test(raw)) {
+        const c = ctx();
+        return raw.replace(/\{\{user\}\}/gi, () => c.name1 || '').replace(/\{\{char\}\}/gi, () => c.name2 || '');
+    }
     try { return String(ctx().substituteParams?.(raw) ?? raw); } catch { return raw; }
 }
 
@@ -11605,16 +11639,49 @@ function genSnapExt(cur) {
     cur.ext = [...map.values()];
 }
 
-function genArm(data) {
+async function genArm(data) {
     if (data?.dryRun || !gen.cur || gen.cur.parts) return;
-    if (gen.quiet) gen.quiet = false;
-    else genArmed.add(gen.cur);
+    if (gen.quiet) {
+        gen.quiet = false;
+        return;
+    }
+    const cur = gen.cur;
+    genArmed.add(cur);
+    try { genWatch((await import('/scripts/openai.js')).promptManager); } catch { }
+}
+
+function genWatch(pm) {
+    if (!pm || genWatched.has(pm) || typeof pm.setMessages !== 'function') return;
+    genWatched.add(pm);
+    const set = pm.setMessages;
+    pm.setMessages = function (messages) {
+        try {
+            const cur = gen.cur;
+            if (cur && !cur.parts && genArmed.has(cur) && !genTruth.has(cur)) {
+                const list = genFlat(messages?.collection || []);
+                if (list.length) genTruth.set(cur, list);
+            }
+        } catch { }
+        return Reflect.apply(set, this, arguments);
+    };
+}
+
+function genFlat(items, parent = '') {
+    return items.flatMap(x => Array.isArray(x?.collection) ? genFlat(x.collection, x.identifier || parent) : x?.content == null ? [] : [{
+        id: String(x.identifier || ''),
+        parent,
+        role: String(x.role || ''),
+        text: lf(genText(x.content)),
+        tokens: Number(x.tokens) || 0,
+        pieces: Array.isArray(x.pieces) ? x.pieces.map(q => ({ type: q.type, id: String(q.identifier || ''), text: typeof q.text === 'string' ? lf(q.text) : null })) : null,
+    }]).filter(x => x.text.trim());
 }
 
 function genStart(type, _opts, dryRun) {
     if (dryRun) return;
     gen.quiet = type === 'quiet';
     if (gen.quiet) return;
+    fmtEngineLoad();
     gen.cur = { id: pzUid(), main: true, at: Date.now(), type: String(type || 'normal'), chat: favChatId(), chatOwner: currentChatOwner(), chatLabel: favChatLabel(), wi: [], ext: [], parts: null, mesid: null };
     genSnapExt(gen.cur);
     const last = ctx().chat?.at(-1);
@@ -11649,7 +11716,14 @@ function genWiSources(e, list) {
     const names = $('#world_info_include_names').prop('checked') !== false;
     const chat = (c.chat || []).map((m, i) => ({ m, i })).filter(x => !x.m.is_system);
     if (gen.cur?.type === 'swipe' && chat.length && !chat[chat.length - 1].m.is_user) chat.pop();
-    const out = depth > 0 ? chat.slice(-depth).reverse().map(({ m, i }) => ({ where: `第 ${i} 楼（${m.name || (m.is_user ? '用户' : '角色')}）`, text: `${names && m.name ? `${m.name}: ` : ''}${m.mes || ''}` })) : [];
+    const sent = (m, back) => {
+        try {
+            const out = fmtEngine?.getRegexedString?.(m.mes || '', m.is_user ? 1 : 2, { isPrompt: true, depth: back });
+            if (typeof out === 'string') return out;
+        } catch { }
+        return m.mes || '';
+    };
+    const out = depth > 0 ? chat.slice(-depth).reverse().map(({ m, i }, back) => ({ where: `第 ${i} 楼（${m.name || (m.is_user ? '用户' : '角色')}）`, text: `${names && m.name ? `${m.name}: ` : ''}${sent(m, back)}` })) : [];
     const d = currentChar()?.data || {};
     for (const [flag, where, text] of [
         ['matchPersonaDescription', '用户人设', c.powerUserSettings?.persona_description],
@@ -11660,6 +11734,9 @@ function genWiSources(e, list) {
         ['matchCreatorNotes', '创作者注释', d.creator_notes],
     ]) {
         if (e?.[flag] && text) out.push({ where, text: String(text) });
+    }
+    for (const [id, x] of Object.entries(c.extensionPrompts || {})) {
+        if (x?.scan && typeof x.value === 'string' && x.value.trim()) out.push({ where: `注入「${genExtInfo(id).name}」`, text: x.value });
     }
     if (!e?.excludeRecursion && $('#world_info_recursive').prop('checked') !== false) {
         for (const o of list) {
@@ -11684,7 +11761,7 @@ function genWiHit(e, list) {
         return null;
     };
     const hit = find(e?.key);
-    if (!hit) return e?.vectorized ? '向量匹配' : '没在楼层和设定里找到关键词（可能来自作者注释、插件注入或黏性延续）';
+    if (!hit) return e?.vectorized ? '向量匹配' : '没在楼层和设定里找到关键词（可能是黏性延续，或者插件强行开的）';
     const second = e?.selective && e?.keysecondary?.length ? find(e.keysecondary) : null;
     return `关键词「${hit.key}」← ${hit.src.where}：${wfindSnip(hit.src.text, hit.got.toLowerCase())}${second ? `；次要词「${second.key}」← ${second.src.where}` : ''}`;
 }
@@ -11711,9 +11788,10 @@ function genSource(src) {
 }
 
 const genArmed = new WeakSet();
+const genWatched = new WeakSet();
+const genTruth = new WeakMap();
 const genDrafts = new WeakMap();
 const genReady = new WeakMap();
-const genPreMerged = new WeakMap();
 const genWrites = new WeakMap();
 
 async function genParts(msgs, cur) {
@@ -11721,197 +11799,130 @@ async function genParts(msgs, cur) {
     genSnapExt(cur);
     let pm;
     try { pm = (await import('/scripts/openai.js')).promptManager; } catch { }
-    const presets = new Map((pm?.serviceSettings?.prompts || []).map(p => [p.identifier, p.name]));
-    const byId = new Map();
-    const byText = new Map();
-    const byLooseText = new Map();
-    const key = (role, text) => JSON.stringify([role, lf(text)]);
-    const looseKey = text => lf(text).trim();
-    const remember = (map, k, value) => {
-        if (!k) return;
-        const old = map.get(k);
-        map.set(k, old === undefined || old?.id === value.id ? value : null);
-    };
-    const registerText = (role, raw, info) => {
-        if (typeof raw !== 'string' || !raw.trim()) return;
-        const variants = [raw];
-        const subbed = genSub(raw);
-        if (subbed && subbed !== raw) variants.push(subbed);
-        for (const v of variants) {
-            if (role) remember(byText, key(role, v), info);
-            remember(byLooseText, looseKey(v), info);
-        }
-    };
-
+    const prompts = pm?.serviceSettings?.prompts || [];
+    const presets = new Map(prompts.map(p => [p.identifier, p.name]));
+    const truth = genTruth.get(cur) || (pm?.serviceSettings?.squash_system_messages ? null : genFlat(pm?.messages?.collection || []));
     const history = { id: 'chatHistory', name: '聊天记录', src: '聊天记录' };
-    for (const m of c.chat || []) {
-        registerText(m.is_user ? 'user' : 'assistant', m.mes, history);
-    }
+    const unknown = genTruth.has(cur)
+        ? { id: 'dynamic_inject', name: '酒馆拼好之后才加进来的', src: '插件注入' }
+        : { id: '', name: '未归类注入 / 发送内容', src: '来源不明' };
 
+    const exact = new Map();
     const candidates = [];
-    const seenCand = new Set();
-    const addCandidate = (role, raw, info, tok = 0, priority = 0) => {
-        if (typeof raw !== 'string') return;
-        const text = lf(raw);
-        const trimmed = text.trim();
-        if (trimmed.length < 2) return;
-        const sig = `${info.id}|${info.name}|${trimmed}`;
-        if (seenCand.has(sig)) return;
-        seenCand.add(sig);
-        candidates.push({ role: role || '', text, trimmed, info, tokens: Number(tok) || 0, priority });
+    const seen = new Set();
+    const add = (raw, info, { priority = 0, tokens = 0, whole = true } = {}) => {
+        const text = lf(raw).trim();
+        if (text.length < 2) return;
+        if (whole) {
+            const old = exact.get(text);
+            if (!old || old.priority < priority) exact.set(text, { info, priority, tokens });
+        }
+        const sig = `${info.id}|${text}`;
+        if (seen.has(sig)) return;
+        seen.add(sig);
+        candidates.push({ text, info, tokens, priority });
     };
-
-    for (const ext of cur?.ext || []) {
-        const info = { id: ext.id, name: ext.name, src: ext.src };
-        remember(byId, ext.id.replace(/\W/g, '_'), info);
-        remember(byId, ext.id, info);
-        registerText(ext.role, ext.raw, info);
-        registerText(ext.role, ext.value, info);
-        addCandidate(ext.role, ext.value, info, 0, 3);
-        if (ext.raw !== ext.value) addCandidate(ext.role, ext.raw, info, 0, 3);
-    }
 
     const wiTexts = [];
     for (const entry of cur?.wi || []) {
         if (!entry.content?.trim()) continue;
-        const label = [entry.world, entry.name || `条目 ${entry.uid ?? ''}`].filter(Boolean).join(' · ');
-        const info = { id: `wi:${entry.world}:${entry.uid}`, name: label, src: '世界书' };
-        const subbed = genSub(entry.content);
-        registerText('system', entry.content, info);
-        registerText('system', subbed, info);
-        addCandidate('system', subbed, info, 0, 5);
-        if (subbed !== entry.content) addCandidate('system', entry.content, info, 0, 5);
-        if (subbed.trim().length >= GEN_MIN_PIECE) wiTexts.push(subbed.trim());
+        const info = { id: `wi:${entry.world}:${entry.uid}`, name: [entry.world, entry.name || `条目 ${entry.uid ?? ''}`].filter(Boolean).join(' · '), src: '世界书' };
+        const text = lf(genSub(entry.content)).trim();
+        add(text, info, { priority: 8 });
+        if (text.length >= 2) wiTexts.push(text);
     }
+    wiTexts.sort((x, y) => y.length - x.length);
+    const addAround = (raw, info, opt) => {
+        let rest = [lf(raw)];
+        for (const t of wiTexts) rest = rest.flatMap(x => x.split(t));
+        if (rest.length === 1) return add(raw, info, opt);
+        for (const x of rest) if (x.trim().length >= GEN_MIN_PIECE) add(x, info, opt);
+    };
 
-    for (const p of pm?.serviceSettings?.prompts || []) {
-        if (p?.marker || typeof p?.content !== 'string' || !p.content.trim()) continue;
-        const info = { id: p.identifier, name: p.name || p.identifier, src: '预设' };
-        const role = p.role || 'system';
-        const subbed = genSub(p.content);
-        registerText(role, p.content, info);
-        registerText(role, subbed, info);
-        addCandidate(role, subbed, info, 0, 2);
-        if (subbed !== p.content) addCandidate(role, p.content, info, 0, 2);
+    const ext = new Map();
+    for (const x of cur?.ext || []) {
+        const info = { id: x.id, name: x.name, src: x.src };
+        ext.set(x.id, info);
+        ext.set(x.id.replace(/\W/g, '_'), info);
+        addAround(x.value, info, { priority: 5 });
     }
-
-    const unknown = { id: '', name: '未归类注入 / 发送内容', src: '来源不明' };
-    function identify(id) {
-        if (GEN_SRC[id]) return { id, name: GEN_NAMES[id] || id, src: genSource(GEN_SRC[id]) };
-        if (byId.has(id)) return byId.get(id);
+    const identify = (id, type) => {
+        if (type === 'chat') return history;
+        if (type === 'extensionPrompt') return ext.get(id) || genExtInfo(id);
+        if (ext.has(id)) return ext.get(id);
+        if (GEN_SRC[id]) return { id, name: (GEN_SRC[id] === '预设' && presets.get(id)) || GEN_NAMES[id] || id, src: genSource(GEN_SRC[id]) };
         if (presets.has(id)) return { id, name: presets.get(id) || id, src: '预设' };
-    }
-
-    const assembled = new Map();
-    const tokens = new Map();
-    function visit(x, parent) {
-        const id = x?.identifier;
-        const info = identify(id) || parent;
-        if (Array.isArray(x?.collection)) {
-            x.collection.forEach(child => visit(child, info));
-        } else if (x?.content !== undefined) {
-            const text = lf(genText(x.content));
-            const k = key(x.role, text);
-            const tok = Number(x.tokens) || 0;
-            tokens.set(k, tok);
-            const matched = byText.get(k) || byLooseText.get(looseKey(text));
-            const origin = info?.id === 'chatHistory' ? (matched || history) : (info || matched);
-            const resolved = origin || unknown;
-            remember(assembled, k, resolved);
-            const isWiBlob = (resolved.id === 'worldInfoBefore' || resolved.id === 'worldInfoAfter') && (cur?.wi?.length > 0);
-            if (!isWiBlob) addCandidate(x.role, text, resolved, tok, 4);
-        }
-    }
-    (pm?.messages?.collection || []).forEach(x => visit(x, null));
-
-    const preMerged = cur ? genPreMerged.get(cur) : null;
-    if (Array.isArray(preMerged)) {
-        for (const m of preMerged) {
-            const role = String(m?.role || '');
-            const text = lf(genText(m?.content));
-            if (!text.trim()) continue;
-            const k = key(role, text);
-            const known = (assembled.has(k) ? assembled.get(k) : null) || byText.get(k) || byLooseText.get(looseKey(text));
-            if (known) {
-                addCandidate(role, text, known, tokens.get(k) || 0, 3);
-            } else {
-                const dyn = { id: 'dynamic_inject', name: '动态注入内容', src: '插件注入' };
-                addCandidate(role, text, dyn, 0, 1);
-            }
-        }
-    }
-
-    const ch = currentChar();
-    if (ch) {
-        const chFields = [
-            ['charDescription', '角色描述', ch.description ?? ch.data?.description],
-            ['charPersonality', '角色性格', ch.personality ?? ch.data?.personality],
-            ['scenario', '场景', ch.scenario ?? ch.data?.scenario],
-            ['dialogueExamples', '对话示例', ch.mes_example ?? ch.data?.mes_example],
-            ['system_prompt', '角色系统提示词', ch.data?.system_prompt],
-            ['post_history_instructions', '角色后置指令', ch.data?.post_history_instructions],
-        ];
-        for (const [id, name, val] of chFields) {
-            if (typeof val !== 'string' || !val.trim()) continue;
-            const info = { id, name, src: '角色卡' };
-            const subbed = genSub(val);
-            registerText('system', val, info);
-            registerText('system', subbed, info);
-            addCandidate('system', subbed, info, 0, 2);
-            if (subbed !== val) addCandidate('system', val, info, 0, 2);
-        }
-    }
-    const personaText = c.powerUserSettings?.persona_description;
-    if (typeof personaText === 'string' && personaText.trim()) {
-        const info = { id: 'personaDescription', name: '用户人设', src: '人设' };
-        const subbed = genSub(personaText);
-        registerText('system', personaText, info);
-        registerText('system', subbed, info);
-        addCandidate('system', subbed, info, 0, 2);
-        if (subbed !== personaText) addCandidate('system', personaText, info, 0, 2);
-    }
+        return null;
+    };
 
     for (const m of c.chat || []) {
-        if (typeof m?.mes === 'string' && m.mes.trim()) {
-            addCandidate(m.is_user ? 'user' : 'assistant', m.mes, history, 0, 1);
+        if (typeof m?.mes === 'string' && !m.is_system) add(m.mes, history, { priority: 1 });
+    }
+    const ch = currentChar();
+    for (const [id, val] of [
+        ['charDescription', ch?.data?.description ?? ch?.description],
+        ['charPersonality', ch?.data?.personality ?? ch?.personality],
+        ['scenario', ch?.data?.scenario ?? ch?.scenario],
+        ['dialogueExamples', ch?.data?.mes_example ?? ch?.mes_example],
+        ['system_prompt', ch?.data?.system_prompt],
+        ['post_history_instructions', ch?.data?.post_history_instructions],
+    ]) {
+        if (typeof val === 'string') add(genSub(val), { id, name: GEN_NAMES[id] || (id === 'system_prompt' ? '角色系统提示词' : '角色后置指令'), src: '角色卡' }, { priority: 2 });
+    }
+    const persona = c.powerUserSettings?.persona_description;
+    if (typeof persona === 'string') add(genSub(persona), { id: 'personaDescription', name: '用户人设', src: '人设' }, { priority: 2 });
+
+    for (const x of truth || []) {
+        const inChat = x.parent === 'chatHistory' || /^(?:chatHistory|agentHistory)-/.test(x.id);
+        if (x.pieces?.length > 1) {
+            for (const q of x.pieces) {
+                const info = identify(q.id, q.type);
+                if (info && q.text) addAround(genSub(q.text), info, { priority: 9 });
+            }
+            continue;
+        }
+        const q = x.pieces?.[0];
+        const info = (q && identify(q.id, q.type)) || identify(x.id) || identify(x.parent);
+        if (!info || (inChat && info === history && q?.type !== 'chat') || (inChat && !q)) {
+            if (inChat && !exact.has(x.text.trim())) add(x.text, history, { priority: 0.5 });
+            continue;
+        }
+        addAround(x.text, info, { priority: 10, tokens: x.tokens });
+    }
+    const blind = !truth?.length;
+    const joined = !blind && truth.some(x => x.parent === 'chatHistory' && !x.pieces);
+    if (blind || joined) {
+        const on = new Set((pm?.serviceSettings?.prompt_order || []).flatMap(o => (o.order || []).filter(x => x.enabled).map(x => x.identifier)));
+        for (const x of prompts) {
+            if (x?.marker || typeof x?.content !== 'string') continue;
+            if (joined && !(on.has(x.identifier) && Number(x.injection_position) === 1)) continue;
+            add(genSub(x.content), { id: x.identifier, name: x.name || x.identifier, src: '预设' }, { priority: on.has(x.identifier) ? 3 : 0 });
         }
     }
 
+    const lines = genLineIndex(candidates);
     const parts = [];
-    const pushPart = (info, role, text, tok) => {
-        if (!text || !text.trim()) return;
+    const pushPart = (info, role, text, tokens = 0) => {
+        if (!text.trim()) return;
         if (!parts.length || parts.at(-1).id !== info.id || parts.at(-1).name !== info.name) parts.push({ ...info, msgs: [] });
-        parts.at(-1).msgs.push({ role, text, tokens: tok || 0 });
+        parts.at(-1).msgs.push({ role, text, tokens });
     };
-
-    const enabled = new Set((pm?.serviceSettings?.prompt_order || []).flatMap(o => (o.order || []).filter(x => x.enabled).map(x => x.identifier)));
-    const lines = genLineIndex(candidates.filter(x => x.info.id && x.info.id !== 'dynamic_inject'), enabled);
-    const pushLoose = (info, role, text, tok) => {
-        if (info.id && info.id !== 'dynamic_inject') return pushPart(info, role, text, tok);
-        const runs = genByLine(text, lines, info);
-        for (const x of runs) pushPart(x.info, role, x.text, runs.length === 1 ? tok : 0);
-    };
-
-    const usedCand = new Set();
+    const used = new Set();
     for (const m of msgs) {
         const role = String(m?.role || '');
         const text = lf(genText(m?.content));
         if (!text.trim()) continue;
-        const k = key(role, text);
-        const exact = (assembled.has(k) ? assembled.get(k) : null) || byText.get(k) || byLooseText.get(looseKey(text));
-        const hasWi = exact && !String(exact.id).startsWith('wi:') && wiTexts.some(t => text.includes(t));
-        if (exact && !hasWi) {
-            pushPart(exact, role, text, tokens.get(k) || 0);
+        const hit = exact.get(text.trim());
+        if (hit && hit.priority > 0.5) {
+            pushPart(hit.info, role, text, hit.tokens);
             continue;
         }
-        const pieces = genSplit(text, candidates, usedCand, exact);
-        if (!pieces.some(x => x.item)) {
-            pushLoose(exact || unknown, role, text, tokens.get(k) || 0);
-            continue;
-        }
-        for (const x of pieces) {
-            if (x.item) pushLoose(x.item.info, role, x.text, x.item.tokens);
-            else if (x.text.trim()) pushLoose(exact || unknown, role, x.text.trim(), 0);
+        for (const x of genSplit(text, candidates.filter(y => y.priority > 0.5), used)) {
+            if (x.item) {
+                pushPart(x.item.info, role, x.text, x.item.tokens);
+                continue;
+            }
+            for (const y of genByLine(x.text, lines, hit ? hit.info : unknown)) pushPart(y.info, role, y.text);
         }
     }
     return parts;
@@ -11926,25 +11937,56 @@ const genLineKey = line => line
     .replace(/\}\}$/, '')
     .toLowerCase();
 
-function genLineIndex(candidates, enabled) {
-    const index = new Map();
-    for (const { text, info, priority } of candidates) {
-        const weight = info.src === '预设' ? (enabled.has(info.id) ? 1 : 0.2) : 1;
+function genLineIndex(candidates) {
+    const lines = new Map();
+    for (const { text, info, priority } of [...candidates].sort((a, b) => (b.priority || 0) - (a.priority || 0))) {
+        const at = `${info.id}|${info.name}`;
         for (const line of text.split('\n')) {
             const k = genLineKey(line);
             if (k.length < 2) continue;
-            if (!index.has(k)) index.set(k, new Map());
-            const at = `${info.id}|${info.name}`;
-            if (!index.get(k).has(at)) index.get(k).set(at, { info, weight: weight + priority / 100 });
+            if (priority < 1 && lines.has(k)) continue;
+            if (!lines.has(k)) lines.set(k, new Map());
+            const old = lines.get(k).get(at);
+            if (!old || old.weight < 1 + priority / 5) lines.get(k).set(at, { info, weight: 1 + priority / 5 });
         }
     }
-    return index;
+    return { lines, grams: null };
+}
+
+function* genGrams(k) {
+    for (let i = 0; i + 8 <= k.length; i++) {
+        if ((k.charCodeAt(i) + k.charCodeAt(i + 3) * 7 + k.charCodeAt(i + 7) * 13) % 3 === 0) yield k.slice(i, i + 8);
+    }
+}
+
+function genGuess(k, index) {
+    if (k.length < 12) return null;
+    if (!index.grams) {
+        index.grams = new Map();
+        for (const [line, owners] of index.lines) {
+            if (line.length < 8) continue;
+            const [at, x] = [...owners].sort((a, b) => b[1].weight - a[1].weight)[0];
+            for (const g of genGrams(line)) if (!index.grams.has(g)) index.grams.set(g, [at, x]);
+        }
+    }
+    const votes = new Map();
+    let all = 0;
+    for (const g of genGrams(k)) {
+        all++;
+        const hit = index.grams.get(g);
+        if (!hit) continue;
+        const old = votes.get(hit[0]) || { x: hit[1], n: 0 };
+        old.n++;
+        votes.set(hit[0], old);
+    }
+    const [at, best] = [...votes].sort((a, b) => b[1].n - a[1].n)[0] || [];
+    return best && best.n >= Math.max(2, all * 0.4) ? new Map([[at, best.x]]) : null;
 }
 
 function genByLine(text, index, fallback) {
     const rows = text.split('\n').map(line => {
         const k = genLineKey(line);
-        return { line, k, found: index.get(k) || null, at: '' };
+        return { line, k, found: index.lines.get(k) || genGuess(k, index), at: '' };
     });
     const score = new Map();
     for (const { k, found } of rows) {
@@ -11956,12 +11998,22 @@ function genByLine(text, index, fallback) {
     }
     const least = Math.min(6, rows.reduce((n, x) => n + x.k.length, 0) * 0.8);
     for (const [at, x] of score) if (x.n < least) score.delete(at);
-    let prev = '';
     for (const row of rows) {
-        const own = [...(row.found?.keys() || [])].filter(at => score.has(at));
-        if (own.length) row.at = own.includes(prev) ? prev : own.sort((a, b) => score.get(b).n - score.get(a).n)[0];
-        if (row.at) prev = row.at;
+        row.own = [...(row.found?.keys() || [])].filter(at => score.has(at));
+        if (row.own.length === 1) row.at = row.own[0];
     }
+    const near = (i, step) => {
+        for (let j = i + step; rows[j]; j += step) {
+            if (rows[j].at) return rows[j].at;
+            if (rows[j].k && !rows[j].own.length) return '';
+        }
+        return '';
+    };
+    rows.forEach((row, i) => {
+        if (row.at || !row.own.length) return;
+        const sides = /^\s*<[^/!][^<>]*>\s*$/.test(row.line) ? [near(i, 1), near(i, -1)] : [near(i, -1), near(i, 1)];
+        row.at = sides.find(at => row.own.includes(at)) || row.own.sort((x, y) => score.get(y).n - score.get(x).n)[0];
+    });
     for (let i = 0; i < rows.length; i++) {
         if (rows[i].at) continue;
         let j = i;
@@ -11969,7 +12021,7 @@ function genByLine(text, index, fallback) {
         const before = rows[i - 1]?.at || '';
         const after = rows[j]?.at || '';
         const size = rows.slice(i, j).reduce((n, x) => n + x.k.length, 0);
-        const fill = before && before === after && size <= 400 ? before : size <= 8 || rows.slice(i, j).every(x => !x.k || /^\s*<[^<>]*>\s*$/.test(x.line)) ? before || after : '';
+        const fill = before && before === after && size <= 120 ? before : size <= 8 || rows.slice(i, j).every(x => !x.k || /^\s*<[^<>]*>\s*$/.test(x.line)) ? before || after : '';
         for (let n = i; n < j; n++) rows[n].at = fill;
         i = j - 1;
     }
@@ -11983,31 +12035,27 @@ function genByLine(text, index, fallback) {
     return out.map(x => ({ info: x.info, text: x.lines.join('\n') })).filter(x => x.text.trim());
 }
 
-function genSplit(text, candidates, used, skip = null) {
+function genSplit(text, candidates, used) {
     const hits = [];
-    candidates.forEach((item, i) => {
-        if (used.has(i) || (skip && item.info.id === skip.id && item.info.name === skip.name)) return;
-        for (const needle of item.trimmed !== item.text ? [item.text, item.trimmed] : [item.text]) {
-            if (needle.length < GEN_MIN_PIECE && needle.trim() !== text.trim()) continue;
-            const idx = text.indexOf(needle);
-            if (idx < 0) continue;
-            hits.push({ i, idx, end: idx + needle.length, needle, item });
-            break;
+    for (const item of candidates) {
+        if (used.has(item) || item.text.length < GEN_MIN_PIECE) continue;
+        for (let at = text.indexOf(item.text), n = 0; at >= 0 && n < 4; at = text.indexOf(item.text, at + 1), n++) {
+            hits.push({ at, end: at + item.text.length, item });
         }
-    });
-    hits.sort((a, b) => (b.end - b.idx) - (a.end - a.idx) || b.item.priority - a.item.priority || a.idx - b.idx);
+    }
+    hits.sort((a, b) => (b.end - b.at) - (a.end - a.at) || b.item.priority - a.item.priority || a.at - b.at);
     const taken = [];
     for (const h of hits) {
-        if (used.has(h.i) || taken.some(t => h.idx < t.end && t.idx < h.end)) continue;
+        if (used.has(h.item) || taken.some(t => h.at < t.end && t.at < h.end)) continue;
         taken.push(h);
-        used.add(h.i);
+        used.add(h.item);
     }
-    taken.sort((a, b) => a.idx - b.idx);
+    taken.sort((a, b) => a.at - b.at);
     const out = [];
     let pos = 0;
     for (const h of taken) {
-        if (h.idx > pos) out.push({ text: text.slice(pos, h.idx) });
-        out.push({ text: h.needle, item: h.item });
+        if (h.at > pos) out.push({ text: text.slice(pos, h.at) });
+        out.push({ text: h.item.text, item: h.item });
         pos = h.end;
     }
     if (pos < text.length) out.push({ text: text.slice(pos) });
@@ -12056,7 +12104,6 @@ function genPromptReady(data) {
     genSnapExt(cur);
     const prompt = genPromptOf(data?.chat ?? data);
     if (Array.isArray(prompt)) {
-        genPreMerged.set(cur, structuredClone(prompt));
         if (!genReady.has(cur)) genDrafts.set(cur, structuredClone(prompt));
     }
 }
@@ -12460,7 +12507,7 @@ async function genAttr(r) {
                     if (!x.at && text.includes(k)) x.at = { root, sub };
                 }
                 for (const [id, x] of ids) {
-                    if (!x.at && id.length >= 4 && text !== id && text.includes(id)) x.at = { root, sub };
+                    if (!x.at && id.length >= 4 && [`'${id}'`, `"${id}"`, `\`${id}\``].some(q => text.includes(q))) x.at = { root, sub };
                 }
             });
             await new Promise(resolve => setTimeout(resolve));
@@ -12495,9 +12542,9 @@ async function genAttr(r) {
             const plug = plugOf(x.at);
             const sub = x.at.sub || '注入内容';
             return { text: x.line, priority: 1, info: { id: `plug:${plug}:${sub}`, name: `${plug} · ${sub}`, src: '插件注入', plug, sub } };
-        }), new Set());
+        }));
         let moved = false;
-        if (lines.size) {
+        if (lines.lines.size) {
             const parts = [];
             for (const p of r.parts) {
                 if (!loose.includes(p)) {
